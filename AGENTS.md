@@ -1,6 +1,8 @@
 # Turndeck 开发入口
 
-Turndeck 是 ChatGPT 网页的问答分栏扩展。唯一长期主线是 `main`。开发目标以所有者最新明确要求为准。产品边界和已定取舍以设计中心的[产品规范](DESIGN_CENTER.md#产品规范)为准。1 版按[任务中心](TASK_CENTER.md#v1-work)并列优先处理五项 P0。在同一构建分别复验 [I61 失效重试](ISSUE_CENTER.md#td-i61)、[I68 发送或引用夺焦](ISSUE_CENTER.md#td-i68)、[I74 跨稿撤销](ISSUE_CENTER.md#td-i74)、[I75 提交期间换版](ISSUE_CENTER.md#td-i75)、[I76 打印泄露](ISSUE_CENTER.md#td-i76)。核对原稿、焦点、实际提交及打印文件。旧回归不能恢复已撤销的要求。已确认的缺陷见[问题中心](ISSUE_CENTER.md)，其他工作及待核风险见[任务中心](TASK_CENTER.md)。
+Turndeck 是 ChatGPT 网页的问答分栏扩展。唯一长期主线是 `main`。开发目标以所有者最新明确要求为准。产品边界和已定取舍以设计中心的[产品规范](DESIGN_CENTER.md#产品规范)为准。旧回归不能恢复已撤销的要求。已确认的缺陷见[问题中心](ISSUE_CENTER.md#v1-open)，其他工作及待核风险见[任务中心](TASK_CENTER.md)。
+
+**1 版先处理[并列的 11 项 P0](TASK_CENTER.md#v1-work)。** 同一构建分别复验 [I61 旧重试](ISSUE_CENTER.md#td-i61)、[I68 转焦](ISSUE_CENTER.md#td-i68)、[I74 撤销](ISSUE_CENTER.md#td-i74)、[I75 换版](ISSUE_CENTER.md#td-i75)、[I76 打印](ISSUE_CENTER.md#td-i76)、[I82 换写误删](ISSUE_CENTER.md#td-i82)、[I83 交接重复提交](ISSUE_CENTER.md#td-i83)、[I84 屏外稿](ISSUE_CENTER.md#td-i84)、[I85 折叠摘要](ISSUE_CENTER.md#td-i85)、[I86 临时稿](ISSUE_CENTER.md#td-i86)与 [I87 重复执行防护](ISSUE_CENTER.md#td-i87)。核对操作对象、原稿与恢复副本、实际提交、模拟执行次数、持久存储及打印结果。
 
 - 唯一正式版从 **0** 开始，下一版 **1**，之后每次递增 1。产品文案、安装包文件名和扩展 `version_name` 使用同一个整数。日常修复集中在当前版本，用提交区分，不另起小版本。浏览器不接受全零更新号，[Chrome 版本规则](https://developer.chrome.com/docs/extensions/reference/manifest/version)允许单独指定展示名称。正式版 0 使用比旧预览构建更高的内部更新号 `0.2.0`，以后按 `1.0.0`、`2.0.0` 递增，npm 元数据与内部号同步。命名不等于发行授权。
 - 开工先核对最新 GitHub 提交、在途工作及对应测试，对照问题中心的未结项和任务中心的实测缺口接续工作。纯维护也应判断是否影响已有体验。需要并行时用独立工作区，按影响范围分工，集成前检查共同起点、最终差异和修复是否完整继承。禁止强推、覆盖其他在途工作。
