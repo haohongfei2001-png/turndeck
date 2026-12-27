@@ -78,8 +78,11 @@ async function run(page) {
   await enable();
   assert.equal(await panel.locator('header:visible').count(), 0, 'No persistent branding or toolbar');
   await drafts.first().waitFor();
-  const compact = await root.locator('.draft').first().boundingBox();
-  assert.ok(compact.height <= 68, 'An idle composer should fit in one compact row');
+  assert.ok(await root.locator('.draft').first().evaluate(row=>{
+    const text=row.querySelector('textarea').getBoundingClientRect();
+    const action=row.querySelector('.send').getBoundingClientRect();
+    return text.height>=24 && action.top>=text.bottom && action.bottom<=innerHeight;
+  }), 'An idle composer needs a full writing area and reachable actions');
   assert.equal(await root.locator('[data-td-add]:visible').count(), 0);
   assert.equal(await turns.count(), 3);
   await turns.nth(0).click();

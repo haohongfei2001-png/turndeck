@@ -1,7 +1,7 @@
 // Check what the local form received. Never upload a real file.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const root=p.locator('#turndeck-root'),entry=root.locator('.entry'),inputs=root.locator('textarea');
-  const sent=()=>p.evaluate(()=>fixture.sent),files=root.locator('.draft-file span');
+  const sent=()=>p.evaluate(()=>fixture.sent),files=root.locator('.draft-file .file-name');
   const prepare=(multiple=true)=>p.evaluate(multiple=>{
     const form=document.querySelector('form'),picker=document.createElement('input'),normal=form.onsubmit;
     picker.type='file';picker.multiple=true;form.append(picker);
@@ -69,8 +69,22 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   }
   await root.locator('[data-td-add]').click();await inputs.last().fill('看文件丙');await attach(['c.txt']);
   assert.deepEqual(await files.allTextContents(),['a.png','b.png','c.txt']);
+  const badges=root.locator('.draft-file small');
+  const descriptions=['PNG · 7 B','PNG · 7 B','TXT · 6 B'];
+  assert.deepEqual(await badges.allTextContents(),descriptions);
+  await p.evaluate(()=>document.documentElement.lang='en-US');
+  await eventually(async()=>await inputs.first().getAttribute('placeholder')==='Ask a follow-up…','File language change');
+  assert.deepEqual(await badges.allTextContents(),descriptions,'Language changes must preserve file type and size');
+  await p.evaluate(()=>document.documentElement.lang='zh-CN');
+  await eventually(async()=>await inputs.first().getAttribute('placeholder')==='继续提问…','Restore file language');
   assert.deepEqual(await p.evaluate(()=>fixture.uploads),[]);
   await inputs.nth(1).press('Enter');await waiting();
+  assert.equal(await badges.nth(1).textContent(),'上传中');
+  await p.evaluate(()=>document.documentElement.lang='en-US');
+  await eventually(async()=>await badges.nth(1).textContent()==='Uploading','Live upload state must survive a language change');
+  assert.equal(await badges.first().textContent(),descriptions[0]);
+  await p.evaluate(()=>document.documentElement.lang='zh-CN');
+  await eventually(async()=>await badges.nth(1).textContent()==='上传中','Restore the current upload label');
   assert.equal(await p.evaluate(()=>fixture.source),'photos');
   await inputs.last().fill('丙还可以编辑');await inputs.last().press('Enter');
   assert.deepEqual(await sent(),[]);

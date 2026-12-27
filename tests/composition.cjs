@@ -36,14 +36,14 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     }
     else{
       assert.ok(Math.abs(answer.x-rail.x-rail.width)<1.5);
-      assert.ok(answer.width>=width-side.width-width/4-1,'A default rail must leave room for reading');
+      assert.ok(answer.width>=470,'A default rail must leave room for reading');
     }
     const positions=await root.locator('.draft').evaluateAll(rows=>rows.map(row=>{
       const text=row.querySelector('textarea').getBoundingClientRect();
       const tools=row.querySelector('.tools').getBoundingClientRect();
-      return [row.offsetHeight,text.right<=tools.left,Math.abs((text.top+text.bottom-tools.top-tools.bottom)/2)];
+      return [row.offsetHeight,tools.top>=text.bottom,text.width>=row.clientWidth-32];
     }));
-    assert.ok(positions.every(([h,separate,dy])=>h===blank[1]&&separate&&dy<1),'Short drafts should fit a single aligned row');
+    assert.ok(positions.every(([h,separate,full])=>h===blank[1]&&separate&&full),'Every draft needs a full-width writing area and a separate action row');
     if(width===700)continue;
     const heading=turns.nth(1).locator('span');
     assert.equal(await heading.evaluate(el=>Math.round(el.clientHeight/parseFloat(getComputedStyle(el).lineHeight))),3);

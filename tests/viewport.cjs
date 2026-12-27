@@ -44,6 +44,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const preview=root.locator('.draft-preview');
   for(const target of ['text','count','space','keyboard']){
     await drafts.last().click();await root.locator('.fold-drafts').click();
+    assert.equal(await preview.locator('small').innerText(),'另 2 份','Folded count describes other drafts, not the total');
     if(target==='text'){
       const rect=await preview.locator('span').evaluate(n=>{
         const r=new Range(),at=n.textContent.indexOf('PUBLIC');

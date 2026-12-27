@@ -31,13 +31,13 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
       button.click();
       for(let frame=0;frame<12;frame++){
         const rect=card.getBoundingClientRect(),next=card.nextElementSibling.getBoundingClientRect();
-        samples.push({gap:next.top-rect.bottom,inside:button.getBoundingClientRect().bottom<=rect.bottom+1});
+        samples.push({gap:next.top-rect.bottom,expected:parseFloat(getComputedStyle(card).marginBottom),inside:button.getBoundingClientRect().bottom<=rect.bottom+1});
         await new Promise(requestAnimationFrame);
       }
     }
     return samples;
   });
-  assert.ok(transitions.every(({gap,inside})=>gap>=8&&gap<=11&&inside),
+  assert.ok(transitions.every(({gap,expected,inside})=>expected>0&&Math.abs(gap-expected)<1&&inside),
     'Card disclosure must remain in bounds and never overlap or move the next question twice');
   await page.emulateMedia({reducedMotion:'reduce'});
   await more.press('ArrowDown');

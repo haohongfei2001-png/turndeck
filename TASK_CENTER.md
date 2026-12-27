@@ -37,9 +37,9 @@
 
 ## 当前基线
 
-**Turndeck 4 · 独立设计分支，未发布。** `dev/4` 继承主线 [66df886](https://github.com/haohongfei2001-png/turndeck/commit/66df886a59035fb80ef0296c8ef6a61759779c09)。本次依照[设计中心](DESIGN_CENTER.md#实际界面设计)返工，保留每稿就地添加附件、一次提交与独立编辑。Mac 和云端构建的 `Turndeck-4.zip` SHA-256 均为 `00152406de4f1d59931ef6937bf99ccdea8e38ede82bb3ee86f368f10f78587b`。未替换日用浏览器。
+**Turndeck 4 · 独立设计分支，未发布。** 本轮在 `dev/4` 接续 [20ee72b](https://github.com/haohongfei2001-png/turndeck/commit/20ee72bc12f7a2b2cb36969059e06536269cb24c)，重做[草稿输入区](DESIGN_CENTER.md#实际界面设计)、组操作和附件呈现。各稿独立编辑、就地添加附件、一次提交一稿的产品范围保持一致。改动尚未合入 `main`。
 
-- **外观对照。** 用同一组中文原文和草稿，在 Chromium 138 的 15 档窗口宽度下对照 3 版、4 版初稿和本包。1280 像素宽时，初稿三行的例题恢复成两行，首份短稿连同操作键由两行合为一行。各档中，草稿与问题文字的起点偏差小于 1 像素，新增和发送按钮的中心对齐。深色未选中题目的查找高亮实测文字对比度约 7∶1。新增[排版回归](tests/precision.cjs)覆盖换行、单稿与多稿、折叠和拖宽。
-- **扩展复验。** Mac 独立 Chrome for Testing 153 加载完整扩展，以临时配置和本地合成对话执行[浏览器回归](tests/browser.cjs)。覆盖基础流程、恢复和 47 组独立场景，含原生按钮命中、菜单焦点、长题展开、短窗发送与附件。末组首次测量时，分栏尚未显示替换后的问题。改为等整句原文同步后再量行数，用同一扩展包单独复验末组。另验[设置页](tests/options-appearance.cjs)、[实际打印 PDF](tests/print.cjs)与[本机恢复](tests/persistence.cjs)。
-- **升级与连续编辑。** 从 3 版[原地升级](tests/upgrade.cjs)，身份、分栏偏好、两份未发稿和刷新后继续编辑通过。[连续读写](tests/daily.cjs)完成 24 轮模拟提交，交替编辑、引用、折叠及重载后核对稿件。
-- **未验范围。** 上一次独立浏览器访问访客页返回 403，见[初稿记录](https://github.com/haohongfei2001-png/turndeck/blob/1d9a02f8c7423d055456f1c4520e3e9ce20ffea3/TASK_CENTER.md#当前基线)。本包没有在真实网站或日用账号发送。登录态上传与回显、模型与工具菜单、听写、系统输入法、长时使用和实屏高刷新率仍需现场核对。冷启动、长稿输入和拖宽性能待稳定负载下复测。15 项 P0 的本地反例与线上证据分开记录。
+- **本轮已验。** Mac 独立 Chrome for Testing 加载完整扩展，在隔离的合成页面覆盖 13 个相关模块。输入与窗口覆盖 [precision](tests/precision.cjs)、[composition](tests/composition.cjs)、[editing](tests/editing.cjs)、[layout](tests/layout.cjs)、[viewport](tests/viewport.cjs)，材料和焦点覆盖 [materials](tests/materials.cjs)、[focus-send](tests/focus-send.cjs)、[quote-recovery](tests/quote-recovery.cjs)、[quotes](tests/quotes.cjs)、[focus-rail](tests/focus-rail.cjs)，明暗、语言和拖宽覆盖 [appearance](tests/appearance.cjs)、[theme-motion](tests/theme-motion.cjs)、[resize-motion](tests/resize-motion.cjs)。收尾重验材料、折叠、引用和语言，核对附件元信息与实际上传状态不被语言切换覆盖。
+- **完整窗口。** 使用三份草稿、文件选择、网页选段桥接和三个合成原生配置控件，核对浅色、深色、折叠及 960×660 窗口。长文件名保留后缀，折叠摘要说明「另 2 份」，加入引用后容得下的整稿连同工具一起进入视野，700×340 下发送仍可命中。Mac 与云端独立构建的包均为 `8e55ab4a1fe7770c768da41ee565821d75a71f4f91c706ad05cf6e6352fb612e`（SHA-256）。
+- **连续读写。** [daily](tests/daily.cjs) 在约 40 秒内完成 24 轮手动发送路径的模拟提交，穿插两稿编辑、阅读、引用、折叠和刷新，逐轮核对内容和编辑位置。这是连续操作回归，长期使用仍待验证。
+- **待验范围。** 本轮没有向真实 ChatGPT 服务提交，也未重跑完整的 47 组浏览器场景。真实登录态附件上传与回显、模型与工具菜单、听写、系统输入法、实屏高刷新率和长时使用继续待验。旧版升级、恢复、打印和性能的结果保留在[上一构建记录](https://github.com/haohongfei2001-png/turndeck/blob/20ee72bc12f7a2b2cb36969059e06536269cb24c/TASK_CENTER.md#当前基线)，不计为本轮通过。

@@ -64,19 +64,19 @@
   style.textContent = `
     @media print { :host { display:none!important } }
     :host { all:initial; color-scheme:light;
-      --bg:#fff; --ink:#202229; --body:#40434b; --muted:#59616f; --sub:#636b79;
-      --rule:#ebebed; --edge:#dcdde1; --surface:#fff; --shade:#f5f6f8; --hover:#17223b0e;
-      --sel:#edf2fd; --accent:#36589f; --dot:#526fb7; --on:#fff; --danger:#ad352b;
-      --shadow:0 1px 2px #17223b08,0 4px 14px #17223b06;
+      --bg:#fff; --ink:#232529; --body:#4a4c50; --muted:#65686f; --sub:#6e7178;
+      --rule:#ebebed; --edge:#dedfe2; --surface:#fff; --shade:#f6f6f7; --hover:#2325290b; --focus:#8c939e;
+      --sel:#f0f1f3; --accent:#4d607c; --dot:#5c6879; --on:#fff; --danger:#ad352b;
+      --shadow:0 1px 2px #191c2406;
       --float:0 1px 4px #17223b0b,0 10px 36px #17223b1c;
       --pad:clamp(12px,1vw,18px); --inset:16px;
       font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif;
       color:var(--ink); -webkit-font-smoothing:antialiased; text-align:start; }
     :host([data-dark]) { color-scheme:dark;
-      --bg:#202020; --ink:#f5f6f8; --body:#d2d2d6; --muted:#b3b9c7; --sub:#a8afbe;
-      --rule:#353538; --edge:#48484c; --surface:#2c2c2f; --shade:#2b2b2e; --hover:#eaf0ff10;
-      --sel:#2c3851; --accent:#b2c9ff; --dot:#99b8fc; --on:#1d294c; --danger:#ffaba4;
-      --shadow:0 2px 6px #0002; --float:0 1px 4px #0002,0 8px 32px #0005 }
+      --bg:#202020; --ink:#f2f3f5; --body:#d3d4d6; --muted:#b0b2b8; --sub:#a7aab2;
+      --rule:#343538; --edge:#414348; --surface:#28292c; --shade:#2d2f33; --hover:#f3f4f70d; --focus:#7d838d;
+      --sel:#303237; --accent:#bdcbe0; --dot:#b5bfce; --on:#232529; --danger:#ffaba4;
+      --shadow:0 1px 2px #0002; --float:0 1px 4px #0002,0 8px 32px #0005 }
     * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:transparent transparent }
     *:hover { scrollbar-color:color-mix(in srgb,var(--muted) 26%,transparent) transparent }
     [hidden] { display:none!important }
@@ -108,12 +108,9 @@
     .resize-handle:after { content:""; position:absolute; inset:0 3px; transition:background .14s .08s }
     .resize-handle:hover:after,.resize-handle:active:after { background:color-mix(in srgb,var(--dot) 60%,transparent) }
     .tools,.dock,.search,.mobile-bar { display:flex; align-items:center; gap:4px }
-    /* Spend the extra 80px of rail width gradually. A discrete change in
-       padding at 300px used to wrap short drafts as the rail got wider. */
     nav,.write,.search {
-      --space:clamp(0px,(100cqi - 280px) / 80,1px);
-      --pad:min(clamp(12px,1vw,18px),calc(8px + 10 * var(--space)));
-      --inset:clamp(14px,5cqi,16px)
+      --pad:clamp(10px,3.75cqi,16px);
+      --inset:clamp(12px,4cqi,14px)
     }
     .search { background:var(--surface); margin:var(--pad) var(--pad) 0; padding:0 4px 0 var(--inset); height:40px;
       border-radius:12px; flex:none; color:var(--sub); box-shadow:0 0 0 1px var(--edge) }
@@ -126,7 +123,7 @@
     nav { padding:var(--pad); flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
     /* Resting cards share the reading surface. Keep the same hit area in every state. */
     .card { position:relative; --card:var(--bg); background:var(--card); --vertical:10px;
-      border-radius:11px; margin:0 0 8px; transition:background-color .12s }
+      border-radius:9px; margin:0 0 6px; transition:background-color .12s }
     .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 52px; overflow:clip }
     .card:has(+ .empty) { margin-bottom:0 }
     @media (hover:hover) {
@@ -136,7 +133,7 @@
     .card.selected { --card:var(--sel) }
     .card:has(.turn:active) { --card:color-mix(in srgb,var(--muted) 13%,var(--bg)); transition:none }
     .card.selected:before { content:""; position:absolute; left:0; top:0; bottom:0; margin:auto;
-      width:3px; height:50%; max-height:38px; border-radius:4px; background:var(--dot); pointer-events:none }
+      width:2px; height:40%; max-height:26px; border-radius:4px; background:var(--dot); pointer-events:none }
     .card.selected.full:before { top:var(--vertical); bottom:auto }
     .turn,.turn:enabled:is(:hover,:active) { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
       color:var(--body); background:none; font-size:15px; line-height:24px; overflow-wrap:anywhere;
@@ -182,88 +179,94 @@
       padding:6px var(--pad) var(--pad) }
     .write:before { content:""; position:absolute; bottom:100%; left:1px; right:0; height:12px;
       pointer-events:none; background:linear-gradient(transparent,var(--bg)) }
-    /* One text column for questions, draft text, files and status. The
-       shared add control and each send button have the same centre. */
-    .write { --rim:calc(6px + 3 * var(--space)); --action:32px;
-      --indent:calc(var(--inset) - var(--rim) - 1px) }
-    .drafts { min-height:0; scrollbar-width:none; padding:4px; margin:0 -4px -4px; display:flex; flex-direction:column; gap:8px; overflow-anchor:none }
-    .draft { display:flex; align-items:center; flex-wrap:wrap; gap:6px 2px;
-      background:var(--surface); border:1px solid var(--edge); border-radius:16px;
-      padding:10px var(--rim); flex:none; box-shadow:var(--shadow); transition:border-color .14s,box-shadow .14s }
-    .draft:focus-within { border-color:var(--dot) }
-    .drafts:focus-visible { outline:2px solid var(--dot); outline-offset:-2px; border-radius:16px }
-    /* One editing surface, with the group actions outside the scroll area. */
-    .drafts.multiple { margin:0; padding:0; gap:0; border-radius:16px;
-      background:var(--surface); box-shadow:inset 0 0 0 1px var(--edge),var(--shadow) }
-    .multiple .draft { position:relative; column-gap:0; border-radius:0; border-color:transparent;
-      box-shadow:none; background:none; transition:background-color .12s }
-    .multiple .draft:focus-within { background:color-mix(in srgb,var(--dot) 7%,transparent) }
-    .multiple .draft:not([hidden]) ~ .draft:before { content:""; position:absolute;
-      left:calc(var(--inset) - 1px); right:calc(var(--inset) - 1px); top:-1px; height:1px; background:var(--rule) }
-    .multiple .draft:not(:focus-within) textarea { color:var(--body) }
-    .multiple .draft:focus-within:after { content:""; position:absolute; width:3px;
-      height:24px; left:-1px; top:14px; border-radius:2px; background:var(--dot) }
+    /* A draft always has a full-width writing area above a stable action row. */
+    .write { --rim:calc(var(--inset) - 1px); --action:32px; --indent:0px }
+    .drafts { min-height:0; scrollbar-width:none; padding:4px; margin:0 -4px -4px;
+      display:flex; flex-direction:column; gap:8px; overflow-anchor:none }
+    .draft { display:flex; flex-wrap:wrap; align-items:center; gap:10px 0;
+      padding:13px var(--rim) 10px; background:var(--surface); border:1px solid var(--edge);
+      border-radius:14px; flex:none; box-shadow:var(--shadow);
+      transition:border-color .14s,box-shadow .14s }
+    .draft:hover { border-color:color-mix(in srgb,var(--focus) 50%,var(--edge)) }
+    .draft:focus-within { border-color:var(--focus);
+      box-shadow:0 1px 4px #191c2408 }
+    .draft.dragging { border-color:var(--dot); background:color-mix(in srgb,var(--shade) 60%,var(--surface)); box-shadow:0 0 0 2px var(--rule) }
+    .drafts:focus-visible { outline:2px solid var(--dot); outline-offset:-2px; border-radius:14px }
     .draft,.tools { cursor:text }
-    textarea { outline:none; resize:none; display:block; width:100%; line-height:24px; font-size:15px;
-      padding:0 0 0 var(--indent); min-height:24px; max-height:18vh; caret-color:var(--accent) }
+    textarea { outline:none; resize:none; display:block; width:100%; flex:0 0 100%;
+      font-size:16px; line-height:26px; padding:0; min-height:26px; max-height:18vh;
+      caret-color:var(--ink); overflow-wrap:anywhere; letter-spacing:0 }
     textarea::placeholder,input::placeholder { color:var(--sub); opacity:1 }
-    .quote { display:flex; flex:1 0 calc(100% - var(--indent)); min-width:0; align-items:center; gap:6px; margin:0 0 2px var(--indent); padding-left:8px;
-      border-left:2px solid var(--dot); color:var(--muted); font-size:13px; line-height:19px }
+    @supports (field-sizing:content) { textarea { field-sizing:content } }
+    .quote { display:flex; flex:0 0 100%; min-width:0; align-items:center; gap:8px;
+      margin:0; padding:1px 0 1px 10px; border-left:2px solid var(--edge);
+      color:var(--muted); font-size:13px; line-height:20px }
     .quote span { flex:1; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
-      overflow:hidden; overflow-wrap:anywhere; white-space:pre-wrap }
+      overflow:hidden; overflow-wrap:anywhere; white-space:pre-wrap; tab-size:4 }
     .quote svg { width:15px; height:15px }
-    .quote-limit { flex:1 0 100%; font-size:13px; line-height:19px; color:var(--muted) }
-    .draft-file,.quote-choice { flex:1 0 100%; min-width:0; display:flex; align-items:center;
-      gap:6px; padding-left:var(--indent); font-size:13px; color:var(--muted); cursor:default }
-    .draft-file span,.quote-choice span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1 }
-    .draft-file svg { width:16px; height:16px }
-    .draft-file img { width:32px; height:32px; object-fit:cover; border-radius:6px; flex:none }
-    .quote span { white-space:pre-wrap; tab-size:4 }
+    .quote-limit { flex:0 0 100%; font-size:13px; line-height:19px; color:var(--muted) }
+    .draft-file { flex:0 0 100%; min-width:0; display:grid;
+      grid-template-columns:32px minmax(0,1fr) 26px; grid-template-rows:auto auto;
+      align-items:center; column-gap:9px; padding:8px; background:var(--shade);
+      border:1px solid var(--rule); border-radius:9px; color:var(--ink); cursor:default }
+    .draft-file > :is(svg,img) { grid-column:1; grid-row:1 / 3; justify-self:center; flex:none }
+    .draft-file > svg { width:24px; height:24px; color:var(--muted); stroke-width:1.5 }
+    .draft-file img { width:32px; height:32px; object-fit:cover; border-radius:5px }
+    .draft-file .file-name { grid-column:2; grid-row:1; display:flex; min-width:0;
+      font-size:14px; line-height:20px; overflow:hidden; white-space:nowrap }
+    .file-stem { overflow:hidden; text-overflow:ellipsis; min-width:0 }
+    .file-extension { flex:none }
+    .draft-file > small { grid-column:2; grid-row:2; color:var(--muted); font-size:12px; line-height:17px }
+    .draft-file > .icon { grid-column:3; grid-row:1 / 3; width:26px; height:28px; color:var(--muted) }
+    .draft-file > .icon svg { width:15px; height:15px }
+    .quote-choice { flex:0 0 100%; min-width:0; display:flex; align-items:center;
+      gap:6px; font-size:13px; color:var(--muted) }
+    .quote-choice span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1 }
     .quote-choice button,.repair { color:var(--accent); padding:5px; flex:none }
     .cancel-upload { padding:4px 6px; color:var(--accent) }
-    .draft-state { flex:1 0 100%; padding-inline:var(--indent); font-size:12px; line-height:18px; color:var(--muted) }
-    .draft-state.failed { color:var(--danger) }
-    .draft-file.missing { color:var(--danger) }
-    .tools { flex:1 0 auto; gap:0; justify-content:flex-end }
-    .tools .enlarge { margin-right:auto }
-    .tools [data-td-add] { color:var(--ink) }
-    .tools .icon { width:calc(24px + 5 * var(--space)) }
-    .tools .icon:not(.send) svg { width:17px; height:17px }
+    .draft-state { flex:0 0 100%; font-size:12px; line-height:18px; color:var(--muted) }
+    .draft-state.failed,.draft-file.missing { color:var(--danger) }
+    .tools { flex:0 0 calc(100% + 6px); width:calc(100% + 6px); margin-left:-6px;
+      min-height:32px; gap:2px; justify-content:flex-start }
+    .tools .icon { width:30px; height:30px; color:var(--muted) }
+    .tools .icon svg { width:17px; height:17px; stroke-width:1.65 }
     .tools .remove:enabled:hover { color:var(--danger) }
-    .tools .send { margin-left:calc(4 * var(--space)); background:var(--ink); color:var(--surface); border-radius:50%; width:var(--action); height:var(--action) }
-    .tools .send:enabled:hover { background:var(--accent); color:var(--on) }
-    .tools .send svg { stroke-width:2.15 }
-    .tools .send:disabled { background:var(--rule); color:var(--sub); opacity:1 }
-    /* Let the browser keep short drafts on one line. When the text no longer fits,
-       the whole control group moves below, leaving the full line for writing. */
-    @supports (field-sizing:content) {
-      textarea { field-sizing:content; width:max-content; max-width:100%; flex:1000 0 auto }
-      .draft:is(.large,.multiline) textarea { flex-basis:100% }
-    }
-    @supports not (field-sizing:content) {
-      .draft:has(textarea:placeholder-shown) textarea { flex:1 }
-    }
+    .tools .send { margin-left:auto; background:var(--shade); color:var(--ink);
+      border:1px solid var(--edge); border-radius:50%; width:var(--action); height:var(--action) }
+    .tools .send svg { width:18px; height:18px; stroke-width:1.85 }
+    .draft:focus-within .send:enabled,.tools .send:enabled:hover {
+      background:var(--ink); border-color:var(--ink); color:var(--surface) }
+    .tools .send:disabled { background:var(--shade); color:var(--sub); border-color:transparent; opacity:.5 }
     @media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)) {
       .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:0 }
       .draft:is(:hover,:focus-within) :is(.remove,.enlarge) { transition:none }
-      .multiple .draft:not(:hover,:focus-within) .send:enabled { background:var(--shade); color:var(--muted) }
     }
-    .draft-preview { display:flex; align-items:baseline; gap:10px; width:100%; text-align:start;
-      padding:8px var(--inset); color:var(--body); border-radius:10px; margin-bottom:4px; flex:none }
-    .draft-preview small { font-size:12px; color:var(--accent); flex:none }
+    .draft-preview { display:flex; align-items:center; gap:7px; flex:1; min-width:0; width:0;
+      text-align:start; padding:0; color:var(--body); border-radius:6px; min-height:30px; font-size:12px }
+    .draft-preview small { font-size:12px; color:var(--muted); flex:none }
+    .draft-preview span { min-width:0 }
+    .draft-preview:after { content:""; width:6px; height:6px; flex:none; margin:0 5px 3px 0;
+      border-right:1.5px solid var(--muted); border-bottom:1.5px solid var(--muted); transform:rotate(45deg) }
     .draft-preview span,.pick span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
     .status { color:var(--muted); margin:0 4px 6px; font-size:13px; overflow-wrap:anywhere }
     .status:empty { display:none }
-    .dock { color:var(--muted); font-size:12px; flex:none; flex-wrap:wrap; margin-bottom:5px; gap:2px 6px }
-    .draft-actions { display:flex; align-items:center; margin-left:auto; gap:4px; order:1; padding-right:calc(var(--rim) + 1px) }
-    .draft-actions .icon { height:30px }
-    .draft-actions [data-td-add] { color:var(--ink); width:var(--action) }
-    .draft-actions:has([data-td-add][hidden]) { padding-right:calc(var(--rim) + 1px + var(--action) + 4px) }
-    .draft-actions .fold-drafts { display:flex; width:auto; gap:4px; padding:0 6px; font-size:13px; font-weight:500; font-variant-numeric:tabular-nums }
-    .fold-drafts svg { width:15px }
+    .dock { color:var(--muted); font-size:12px; flex:none; flex-wrap:wrap;
+      margin-bottom:4px; gap:5px 6px }
+    .draft-actions { display:flex; flex:1 0 max-content; min-width:0; align-items:center; min-height:30px;
+      padding:0 calc(var(--rim) + 1px); order:1 }
+    .draft-actions:has(.draft-preview:not([hidden])) { flex-basis:160px }
+    .draft-heading { font-size:12px; font-weight:500; color:var(--muted) }
+    .draft-actions [data-td-add] { margin-left:auto; color:var(--muted); width:var(--action); height:30px }
+    .draft-actions [data-td-add] svg { width:18px; height:18px }
+    .draft-actions .fold-drafts { display:flex; width:auto; gap:4px; padding:0;
+      margin-left:-5px; padding-inline:5px; height:30px; font-size:12px; font-weight:500;
+      font-variant-numeric:tabular-nums; color:var(--muted) }
+    .fold-drafts svg { width:14px }
     .settings,.need,.material,.older { display:flex; align-items:center; color:var(--accent);
       font-size:13px; max-width:100%; min-height:30px; padding:4px 8px; gap:6px; overflow-wrap:anywhere }
-    .configuration { display:flex; align-items:center; min-width:0; max-width:100%; flex:1 1 max-content; gap:2px }
+    .configuration { display:flex; flex-wrap:wrap; align-items:center; min-width:0; max-width:100%;
+      flex:0 1 auto; gap:2px; padding-left:calc(var(--inset) - 6px) }
+    .configuration:empty { display:none }
     .settings { display:block; color:var(--muted); text-align:start; white-space:nowrap;
       text-overflow:ellipsis; overflow:hidden; padding-inline:6px }
     .settings:enabled:hover { background:var(--shade) }
@@ -326,7 +329,7 @@
     aside.composing > :not(.write) { display:none }
     aside.composing .write { max-height:min(44dvh,calc(var(--room) - 144px)); overflow:auto }
     aside.composing .write:has(.large:not([hidden])) { max-height:calc(var(--room) - 114px) }
-    aside.composing .drafts { min-height:68px }
+    aside.composing .drafts { min-height:128px }
     aside.composing .draft.large textarea { --limit:max(42px,calc(var(--room) - 255px)) }
     aside[role=dialog] > .icon.stop { align-self:center; flex:none; margin-bottom:6px }
     .pencil[aria-expanded=true] { background:var(--shade); color:var(--muted) }
@@ -341,18 +344,20 @@
       .card { --vertical:9px }
       .write { padding-top:3px; padding-bottom:10px }
     }
-    /* In a short viewport let the text scroll before its actions.
-       Leave the existing attachment and quotation layout intact. */
+    @media (max-height:600px) { .draft { padding-block:10px 8px; row-gap:7px } }
+    /* Short windows keep the full action row while the text area scrolls. */
     @media (max-height:520px) {
       .write { max-height:min(72%,calc(var(--room) - 62px)); overflow:auto }
-      .draft-preview { padding-block:4px; margin-bottom:3px }
-      .drafts:not(.multiple) .draft.multiline:not(.large):not(:has(> div:not(.tools,[hidden]))) {
-        flex:0 1 auto; min-height:84px; flex-flow:column nowrap;
+      .draft { padding-block:10px 8px; row-gap:7px }
+      textarea { min-height:26px; max-height:15vh }
+      .draft-preview { padding-block:0; margin-bottom:0 }
+      .drafts:not(.multiple) .draft:not(.large):not(:has(> div:not(.tools,[hidden]))) {
+        flex:0 1 auto; min-height:85px; flex-flow:column nowrap;
         & > textarea { flex:0 1 auto; width:100% }
-        & > .tools { flex:none; width:100% }
+        & > .tools { flex:none; width:calc(100% + 6px); align-self:flex-start }
       }
       aside.composing .write { max-height:min(52dvh,calc(var(--room) - 136px)) }
-      .write .drafts { min-height:92px }
+      .write .drafts { min-height:93px }
     }
     @media (forced-colors:active) {
       .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:1 }
@@ -396,14 +401,15 @@
   let editing:Draft|undefined;
   const currentDraft=()=>editing&&drafts.includes(editing)&&editing!==pending?editing:
     drafts.slice().reverse().find(d=>d!==pending)??drafts.at(-1);
-  const fold=button(['收起其他草稿','Fold other drafts'],'M6 9l6 6 6-6',()=>{
+  const fold=button(['收起其他草稿','Fold other drafts'],'M6 15l6-6 6 6',()=>{
     dismissReview();editing=currentDraft();folded=true;updateControls();if(editing)focusDraft(editing);
   });
   fold.classList.add('fold-drafts');
   const actions=create('div','draft-actions');
+  const draftHeading=create('span','draft-heading',t('草稿','Drafts'));
   const count=create('span');
   fold.prepend(count);
-  actions.append(fold);
+  actions.append(draftHeading,fold);
   const preview=create('button','draft-preview');
   const previewText=create('span');
   const previewCount=create('small');
@@ -423,7 +429,8 @@
     }else makeDraft('',true);
   });
   add.dataset.tdAdd = '';
-  write.append(status,dock,preview,group);
+  actions.prepend(preview);
+  write.append(status,dock,group);
 
   const search=create('div','search');
   const query=create('input');
@@ -1718,7 +1725,7 @@
     row.addEventListener('click',event=>{
       if(event.target===row||event.target===tools)focusDraft(draft);
     });
-    const remove=button(['移除草稿','Remove draft'],'M6 6l12 12M6 18L18 6',()=>{
+    const remove=button(['删除草稿','Delete draft'],'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7',()=>{
       if(pending===draft||!drafts.includes(draft)||route()!==key||!draftInView(draft)) return;
       if(input.value||draft.quote!==undefined||hasFiles(draft)) {
         removed.push({draft,
@@ -1757,7 +1764,7 @@
       input.setSelectionRange(start,end,direction);
     });
     enlarge.classList.add('enlarge');enlarge.setAttribute('aria-pressed','false');
-    tools.append(remove,enlarge,fileControl(draft),send);
+    tools.append(fileControl(draft),enlarge,remove,send);
     row.append(input,tools);
     group.append(row);
     drafts.push(draft);
@@ -2006,8 +2013,8 @@
         return [d.originalOnly?t('已送达原文','Delivered original'):'',quote,material,text,needsReview(d)?t('未确认','Unconfirmed'):''].filter(Boolean).join(' · ');
       }).filter(Boolean);
       previewCount.textContent=available.some(d=>d!==kept&&d.originalOnly)
-        ?t(hidden+' 项',hidden+(hidden===1?' item':' items'))
-        :t(hidden+' 份草稿',hidden+(hidden===1?' draft':' drafts'));
+        ?t('另 '+hidden+' 项',hidden+' other '+(hidden===1?'item':'items'))
+        :t('另 '+hidden+' 份',hidden+' other '+(hidden===1?'draft':'drafts'));
       // Keep the folded row compact while leaving room for more than one preview.
       const summary=texts.map(text=>{
         if(texts.length===1)return text;
@@ -2042,16 +2049,14 @@
     });
     const multiple=available.length>1&&!folded;
     group.classList.toggle('multiple',multiple);
-    if(multiple){
-      if(actions.parentElement!==dock)dock.append(actions);
-      const total=available.length+(available.some(d=>d.originalOnly)?t(' 项',' items'):t(' 份草稿',' drafts'));
-      if(count.textContent!==total)count.textContent=total;
-      if(add.parentElement!==actions)actions.append(add);
-    }else actions.remove();
-    const addTarget=folded?kept:available.at(-1);
-    add.hidden=!!addTarget&&!available.some(d=>d.input.value.trim()||d.quote!==undefined||hasFiles(d));
-    if(addTarget&&!multiple&&add.parentElement!==addTarget.send.parentElement)addTarget.send.before(add);
-    if(!addTarget&&echoed&&add.parentElement!==dock)dock.append(add);
+    if(actions.parentElement!==dock)dock.append(actions);
+    draftHeading.hidden=multiple||folded;
+    draftHeading.textContent=t('草稿','Drafts');
+    fold.hidden=!multiple;
+    const total=available.length+(available.some(d=>d.originalOnly)?t(' 项',' items'):t(' 份草稿',' drafts'));
+    if(count.textContent!==total)count.textContent=total;
+    if(add.parentElement!==actions)actions.append(add);
+    add.hidden=!!available.length&&!available.some(d=>d.input.value.trim()||d.quote!==undefined||hasFiles(d));
     if(transfer)settleFocus();
     if(locked && !note.isConnected) dock.append(note);
     if(locked && stopButton()){if(!stop.parentElement)dock.append(stop);placeNeed()}else stop.remove();
@@ -2218,7 +2223,9 @@
     showQuote(d,quote);materialChanged(d);
     // A quotation is not permission to edit its recipient's old selection.
     if(visible(group))parkDraftFocus();
-    $('.quote',d.row)?.scrollIntoView({block:'nearest'});
+    // Show the recipient and its actions together when they fit in the rail.
+    const anchor=d.row.offsetHeight<=group.clientHeight-8?d.row:$('.quote',d.row);
+    anchor?.scrollIntoView({block:'nearest'});
   },{...listen,capture:true});
   function quoteMatches(e:El,d:Draft,attaching=false){
     const chips=nativeQuotes(e),q=d.quote;
@@ -2330,6 +2337,7 @@
   // draft until the user replaces it or explicitly removes the warning.
   const clipPath='M21 11.5 12 20.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6.3';
   function hasFiles(d:Draft){return d.files!==undefined||!!d.filesMissing}
+  const fileLabels=new WeakMap<El,Copy>();
   function showFiles(d:Draft,files?:File[]|null,missing=files===null){
     d.files=files;d.filesMissing=missing;
     for(const item of all('.draft-file',d.row))item.remove();
@@ -2339,7 +2347,10 @@
     const row=(file?:File,index=-1)=>{
       const chip=create('div',file?'draft-file':'draft-file missing');
       const title=file?.name||t('请重新添加附件','Reattach missing files');
-      const text=create('span','',title);text.dir='auto';text.title=title;
+      const text=create('span','file-name');text.dir='auto';text.title=title;
+      const suffix=file?.name.match(/(\.[^.\s]{1,16})$/)?.[1]||'';
+      text.append(create('span','file-stem',suffix?title.slice(0,-suffix.length):title));
+      if(suffix)text.append(create('span','file-extension',suffix));
       const remove=button(['移除附件','Remove attachment'],'M6 6l12 12M6 18L18 6',()=>{
         if(!chip.isConnected||!editable(d)||d.row.hidden||d.files!==files)return;
         const next=files?.filter((_,i)=>i!==index);
@@ -2347,7 +2358,7 @@
         showFiles(d,next?.length?next:lost?null:undefined,lost);
         materialChanged(d);
       });
-      chip.append(glyph(clipPath),text);
+      chip.append(glyph('M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5ZM14 3v5h5M8 13h8M8 17h6'),text);
       if(file&&/^image\/(png|jpeg|gif|webp|avif)$/i.test(file.type)){
         const img=create('img');img.alt='';img.decoding='async';
         const url=URL.createObjectURL(file);
@@ -2355,7 +2366,13 @@
         img.addEventListener('error',()=>img.remove());
         img.src=url;chip.firstChild?.replaceWith(img);
       }
-      if(file)chip.append(create('small','',t('待上传','Not uploaded')));
+      if(file){
+        const bytes=file.size,units=bytes<1024?bytes+' B':bytes<1048576?Math.max(1,Math.round(bytes/1024))+' KB':
+          (bytes/1048576).toFixed(bytes<10485760?1:0)+' MB';
+        const type=suffix?suffix.slice(1).toUpperCase():'';
+        const words:Copy=[(type||'文件')+' · '+units,(type||'File')+' · '+units];
+        const badge=create('small','',t(...words));fileLabels.set(badge,words);chip.append(badge);
+      }
       chip.append(remove);
       d.input.before(chip);
     };
@@ -2383,9 +2400,16 @@
       accept(data.files,[...data.items].filter(i=>i.kind==='file').length);
     });
     d.row.addEventListener('dragover',event=>{
-      if(event.dataTransfer?.types.includes('Files'))event.preventDefault();
+      if(!event.dataTransfer?.types.includes('Files'))return;
+      event.preventDefault();
+      d.row.classList.toggle('dragging',editable(d)&&draftInView(d));
+    });
+    d.row.addEventListener('dragleave',event=>{
+      if(!(event.relatedTarget instanceof Node)||!d.row.contains(event.relatedTarget))
+        d.row.classList.remove('dragging');
     });
     d.row.addEventListener('drop',event=>{
+      d.row.classList.remove('dragging');
       const data=event.dataTransfer;
       if(!data||(!data.files.length&&!data.types.includes('Files')))return;
       event.preventDefault();event.stopPropagation();
@@ -2461,8 +2485,8 @@
   const cancelUpload=create('button','cancel-upload',t('取消发送','Cancel send'));
   cancelUpload.type='button';
   cancelUpload.onclick=event=>{if(event.isTrusted)abortUpload?.()};
-  function fileStatus(d:Draft,status:string){
-    for(const badge of all('.draft-file small',d.row))badge.textContent=status;
+  function fileStatus(d:Draft,status:Copy){
+    for(const badge of all('.draft-file small',d.row)){fileLabels.set(badge,status);badge.textContent=t(...status)}
   }
   const normalized=(text:string)=>text.trim().replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ');
   const unavailable=(e:El)=>e.matches(':disabled,[readonly],[aria-disabled="true"]')
@@ -2786,7 +2810,7 @@
         }
         let cancelled=false;
         abortUpload=()=>{cancelled=true};
-        fileStatus(d,t('上传中','Uploading'));updateControls();dock.append(cancelUpload);
+        fileStatus(d,['上传中','Uploading']);updateControls();dock.append(cancelUpload);
         const deadline=performance.now()+120000;
         let state=check();
         while(!cancelled&&state==='waiting'&&performance.now()<deadline){
@@ -2805,7 +2829,7 @@
             ['未能确认全部附件，未发送。','Could not verify all attachments. Nothing sent.']);return;
         }
         materialOK=()=>check()==='ready';
-        fileStatus(d,t('已添加','Attached'));
+        fileStatus(d,['已添加','Attached']);
       }
       const prior=shadow.activeElement;
       const caret=prior instanceof HTMLTextAreaElement?[prior.selectionStart,prior.selectionEnd,prior.selectionDirection] as const:undefined;
@@ -2888,7 +2912,7 @@
       monitor.disconnect();
       if(attempt===sendAttempt && pending===d){
         abortUpload=undefined;pending=null;
-        if(files?.length)fileStatus(d,clicked?t('待核对','Check delivery'):t('未发送','Not sent'));
+        if(files?.length)fileStatus(d,clicked?['待核对','Check delivery']:['未发送','Not sent']);
         updateControls();if(active)syncComposer();
       }
       if(release){
@@ -3250,8 +3274,8 @@
     if(available<310||innerHeight<340)return null;
     const compact=innerWidth<720||available<724;
     const max=Math.min(480,available-470);
-    // At most one quarter of the window, less if native history takes a large share.
-    const preferred=customWidth||Math.max(254,Math.min(386,innerWidth*.25,available*.31));
+    // Give ordinary questions and two-line drafts room, while leaving at least 470px for the reply.
+    const preferred=customWidth||Math.max(286,Math.min(372,innerWidth*.28,available*.34));
     const width=compact?Math.min(356,available-44):Math.round(Math.min(max,preferred));
     const chrome=currentElement('[data-ds-top-chrome],header[data-app-shell-titlebar]') || $('header',root);
     const top=chrome?Math.min(84,Math.max(0,Math.round(chrome.getBoundingClientRect().bottom))):0;
@@ -3714,7 +3738,9 @@
         const repair=$('.repair',row);
         if(repair)repair.textContent=activeRepair?t('取消','Cancel'):t('重选','Reselect');
       }
-      for(const el of all('.draft-file small',row))el.textContent=t('待上传','Not uploaded');
+      for(const el of all('.draft-file small',row)){
+        const words=fileLabels.get(el);if(words)el.textContent=t(...words);
+      }
       const lost=$('.draft-file.missing span',row);
       if(lost)lost.textContent=lost.title=t('请重新添加附件','Reattach missing files');
       const choice=$('.quote-choice',row);
