@@ -31,7 +31,13 @@ async function check(ctx,worker,phase){
     await page.goto('https://chatgpt.com/c/td-recovery-'+name);
     const root=page.locator('#turndeck-root'),drafts=root.locator('textarea');
     const values=()=>drafts.evaluateAll(ns=>ns.map(n=>n.value));
-    const open=async()=>{await require('./enter.cjs')(root.locator('.entry'));await drafts.first().waitFor()};
+    const open=async()=>{
+      await require('./enter.cjs')(root.locator('.entry'));
+      await drafts.first().waitFor();
+      // A slow read can expose a temporary blank field before storage replies.
+      // Require a completed read, then assert the entire recovered list below.
+      await root.locator('.retry-read').waitFor({state:'detached'});
+    };
     const reload=async()=>{await page.reload();await open()};
     const add=async text=>{await root.locator('[data-td-add]').click();await drafts.last().fill(text)};
     await open();

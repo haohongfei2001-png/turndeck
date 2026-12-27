@@ -1,15 +1,17 @@
-# Turndeck 3
+# Turndeck 4
 
 为 ChatGPT 网页设计的浏览器扩展。左边选问题，右边读回答。回读旧答时可以写下几份新问题，想好后逐份发送。
 
 ## 版本与安装
 
-**3 版开发包，尚未发行或上架。** `dev/3` 继承 [2 版及后续裁决 92ee368](https://github.com/haohongfei2001-png/turndeck/commit/92ee3685969f36b7d9ddfd3e7c65d4705e47f21c)。浏览器内部版本号为 `3.0.0`，扩展权限仍只有 `storage`。
+**4 版设计开发包，尚未发行或上架。** `dev/4` 继承 [3 版 1e3f062](https://github.com/haohongfei2001-png/turndeck/commit/1e3f062136388b678056185fe1753878c24a30c3)。浏览器内部版本号为 `4.0.0`，扩展权限仍只有 `storage`。
 
-- **首次安装**　解压 `Turndeck-3.zip`。在支持本地扩展的 Chromium 浏览器中打开扩展程序管理页，开启开发者模式，点「加载已解压的扩展程序」，选中直接包含 `manifest.json` 的文件夹。刷新 ChatGPT 页面。
-- **从 2 版升级**　先另存重要未发内容。保留原扩展，将解压后的全部六个文件复制到**原目录**，替换同名文件。在扩展管理页重新加载原扩展，确认已启用，再刷新 ChatGPT。另选目录可能产生新的扩展身份，原来的草稿和偏好会留在旧身份下。
+- **首次安装**　解压 `Turndeck-4.zip`。在支持本地扩展的 Chromium 浏览器中打开扩展程序管理页，开启开发者模式，点「加载已解压的扩展程序」，选中直接包含 `manifest.json` 的文件夹。刷新 ChatGPT 页面。
+- **从 3 版升级**　先另存重要未发内容。保留原扩展，将解压后的全部六个文件复制到**原目录**，替换同名文件。在扩展管理页重新加载原扩展，确认已启用，再刷新 ChatGPT。另选目录可能产生新的扩展身份，原来的草稿和偏好会留在旧身份下。
 
 ## 阅读和查找
+
+问题前的短线标出正在读的回答。每份草稿有独立的编辑框，聚焦时边框和发送键一起加深。两处标记可以同时出现。切题不会把草稿绑定到旧问题。
 
 首次点网页右侧的「按问题阅读」。新对话先用原输入框提问。网页显示首问、能确定所属对话且原框空闲后，即可边等首答边写下一稿。分栏偏好会随刷新、重开和切换对话保留。「…」里的「返回原对话」会记住普通视图。临时使用原输入框或收起问题栏不会改变偏好。
 
@@ -62,11 +64,12 @@ npx playwright install chromium
 npm run package
 ```
 
-构建后可直接加载 `extension` 目录，压缩包位于 `.local/Turndeck-3.zip`。macOS 上双击 `preview.command` 可在独立的 Chrome for Testing 中预览。浏览器配置保存在 `~/Library/Application Support/Turndeck/Preview`。测试新构建前请完全退出该测试浏览器再打开。
+构建后可直接加载 `extension` 目录，压缩包位于 `.local/Turndeck-4.zip`。macOS 上双击 `preview.command` 可在独立的 Chrome for Testing 中预览。浏览器配置保存在 `~/Library/Application Support/Turndeck/Preview`。测试新构建前请完全退出该测试浏览器再打开。
 
 ```sh
 npm test
 node tests/persistence.cjs
+node tests/options-appearance.cjs
 node tests/daily.cjs
 node tests/groups.cjs
 node tests/restart.cjs
@@ -76,7 +79,7 @@ npm run perf
 node tests/upgrade.cjs /absolute/path/to/old/extension
 ```
 
-连续读写默认执行 24 轮。用 `TD_DAILY_MINUTES=30 node tests/daily.cjs` 可将同一组操作间隔安排在半小时内。打印回归在 macOS 使用 Swift 和 PDFKit，在其他系统使用 pdftotext。回归使用临时浏览器配置、本地合成对话和请求拦截。可用 `CHROMIUM_PATH` 指定支持加载解压扩展的 Chromium 或 Chrome for Testing。升级测试使用旧版和当前构建的临时副本，两者都要有编译产物。从 2 版升级时会检查扩展身份、分栏偏好和两份未发稿的恢复。性能测试对照原生布局与分栏下的打开、切题、输入和拖宽。线上能力和实机体验的验证范围见[任务中心](TASK_CENTER.md)。
+连续读写默认执行 24 轮。用 `TD_DAILY_MINUTES=30 node tests/daily.cjs` 可将同一组操作间隔安排在半小时内。打印回归在 macOS 使用 Swift 和 PDFKit，在其他系统使用 pdftotext。回归使用临时浏览器配置、本地合成对话和请求拦截。可用 `CHROMIUM_PATH` 指定支持加载解压扩展的 Chromium 或 Chrome for Testing。升级测试使用旧版和当前构建的临时副本，两者都要有编译产物。从 3 版升级时会检查扩展身份、分栏偏好和两份未发稿的恢复。性能测试对照原生布局与分栏下的打开、切题、输入和拖宽。线上能力和实机体验的验证范围见[任务中心](TASK_CENTER.md)。
 
 ## 开发与设计
 
