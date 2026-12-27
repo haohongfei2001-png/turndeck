@@ -17,7 +17,7 @@
   .whitespace-pre-wrap { display: inline-block; background: #f3f3f3; white-space: pre-wrap; padding: 8px 16px; border-radius: 18px }
   h2 { font-size: 22px; margin: 0 0 14px }
   form { display: flex; gap: 4px; margin: 12px auto }
-  #prompt-textarea { flex: 1; border-radius: 14px; padding: 10px; border: 1px solid #ddd; white-space: pre-wrap }
+  #prompt-textarea, #mobile-composer-prompt { flex: 1; border-radius: 14px; padding: 10px; border: 1px solid #ddd; white-space: pre-wrap }
   #prompt-textarea p { margin: 0 }
   button { border: 1px solid #ddd; background: white; border-radius: 12px; padding: 6px 12px }
 </style>
@@ -37,8 +37,21 @@
 <script>
   // Synthetic turns only. Buttons run in the page world so a static clone cannot pass.
   const list = document.getElementById('thread-list');
-  const editor = document.getElementById('prompt-textarea');
+  let editor = document.getElementById('prompt-textarea');
   const send = document.querySelector('form button');
+  const documentView = location.pathname.startsWith('/uc/');
+  if (documentView) {
+    const main = document.querySelector('main');
+    main.style.height = 'auto';
+    document.getElementById('scroll').style.overflow = 'visible';
+    list.setAttribute('data-conversation-transcript', '');
+    const textarea = document.createElement('textarea');
+    textarea.id = 'mobile-composer-prompt';
+    editor.replaceWith(textarea);
+    editor = textarea;
+    send.setAttribute('data-composer-submit', '');
+  }
+  const readText = () => (documentView ? editor.value : editor.innerText).trim();
   const fixture = window.fixture = { sent: [], actions: 0, pending: false };
   document.getElementById('nav-toggle').onclick = function () {
     const compact = this.parentElement.classList.toggle('compact');
@@ -47,8 +60,11 @@
   function append(role, text) {
     const number = list.children.length + 1;
     const section = document.createElement('section');
-    section.dataset.testid = 'conversation-turn-' + number;
-    section.dataset.turn = role;
+    if (documentView) section.dataset.messageRole = role;
+    else {
+      section.dataset.testid = 'conversation-turn-' + number;
+      section.dataset.turn = role;
+    }
     section.setAttribute('data-turn-id', 'turn-' + number);
     const message = document.createElement('div');
     message.dataset.messageAuthorRole = role;
@@ -88,16 +104,17 @@
     send.dataset.testid = 'send-button';
     send.setAttribute('aria-label', '发送提示');
     send.textContent = '发送';
-    send.disabled = !editor.innerText.trim();
+    send.disabled = !readText();
   };
-  editor.oninput = () => { send.disabled = !fixture.pending && !editor.innerText.trim() };
+  editor.oninput = () => { send.disabled = !fixture.pending && !readText() };
   document.querySelector('form').onsubmit = event => {
     event.preventDefault();
     if (fixture.pending) return fixture.finish();
-    const text = editor.innerText.trim();
+    const text = readText();
     if (!text) return;
     fixture.sent.push(text);
-    editor.replaceChildren();
+    if (documentView) editor.value = '';
+    else editor.replaceChildren();
     append('user', text);
     fixture.reply = append('assistant', '正在回答…');
     fixture.reply.classList.add('result-streaming');

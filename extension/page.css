@@ -6,6 +6,8 @@ html[data-td-active] [data-td-answer] {
   animation: none !important;
 }
 html[data-td-active] [data-td-scroll] {
+  /* The reader and the panel must occupy their new columns on the same frame. */
+  transition-property: none !important;
   scroll-behavior: auto !important;
   overflow-anchor: none !important;
   overscroll-behavior-y: contain;

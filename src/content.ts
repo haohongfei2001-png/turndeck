@@ -58,7 +58,7 @@
       padding:0; margin:0; min-width:0 }
     button { cursor:pointer; border-radius:9px; transition:background-color .14s,color .14s; touch-action:manipulation }
     button:hover { background:var(--hover) }
-    :focus-visible { outline:2px solid var(--dot); outline-offset:-2px }
+    button:focus-visible,.resize-handle:focus-visible { outline:2px solid var(--dot); outline-offset:-2px }
     button:disabled { cursor:default; opacity:.36 }
     svg { display:block; width:18px; height:18px; fill:none; stroke:currentColor;
       stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none }
@@ -84,7 +84,7 @@
     .card { position:relative; --card:var(--surface); background:var(--card); --inset:16px; --vertical:12px;
       --outline:color-mix(in srgb,var(--edge) 53%,var(--surface)); border-radius:15px; margin:0 0 10px;
       box-shadow:inset 0 0 0 1px var(--outline),0 1px 2px #202b4a06; transition:background .16s,box-shadow .16s }
-    .card:last-of-type { margin-bottom:0 }
+    .card:has(+ .empty) { margin-bottom:0 }
     .card:hover { --outline:color-mix(in srgb,var(--muted) 30%,var(--card)) }
     .card.selected { --card:var(--sel); --outline:color-mix(in srgb,var(--dot) 38%,var(--card)) }
     .turn,.turn:hover { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
@@ -97,9 +97,21 @@
     .clipped:not(.full) span:before { content:""; float:right; width:54px; height:calc(3lh - 1px);
       shape-outside:inset(2lh 0 0 0) }
     .card.full span { display:block }
-    .card.full span:after { content:""; display:inline-block; width:54px; height:1px }
+    .card.full:not(.tall) span:after { content:""; display:inline-block; width:54px; height:1px }
     .expand { position:absolute; right:calc(var(--inset) - 6px); bottom:calc(var(--vertical) - 5px);
       font-size:13px; height:33px; display:flex; align-items:center; gap:2px; color:var(--muted); padding:0 5px }
+    mark { background:color-mix(in srgb,#f3be38 36%,transparent); color:inherit; border-radius:3px }
+    .card.full { display:grid; grid-template-columns:minmax(0,1fr) }
+    .card.full .turn,.card.full .expand { grid-area:1 / 1 }
+    .card.full .expand { position:sticky; align-self:end; justify-self:end; margin:0 calc(var(--inset) - 6px) calc(var(--vertical) - 5px) 0;
+      background:var(--card); box-shadow:0 0 0 2px var(--card); bottom:5px }
+    .card.full.tall .turn { padding-bottom:43px }
+    .card.full.tall .expand { justify-self:stretch; justify-content:flex-end; padding:10px var(--inset) 9px;
+      margin:0 1px 1px; height:45px; border-radius:0 0 14px 14px; bottom:-1px; box-shadow:none;
+      background:linear-gradient(transparent,var(--card) 10px) }
+    .card.full.tall .expand:after { content:""; position:absolute; inset:auto 0 -11px; height:12px;
+      background:var(--card); pointer-events:none }
+    .card.full.tall { overflow:clip }
     .expand:hover,.selected .expand { color:var(--accent); background:none }
     .expand svg { width:14px; height:14px; transition:transform .15s }
     .full .expand svg { transform:rotate(180deg) }
@@ -107,7 +119,7 @@
       width:7px; height:7px; border:2px solid var(--bg); background:var(--dot); border-radius:50% }
     .turn.busy:before { animation:breathe 1.45s ease-in-out infinite }
     @keyframes breathe { 50% { opacity:.28 } }
-    .write { max-height:55%; display:flex; flex-direction:column; min-height:0; padding:0 var(--pad) var(--pad) }
+    .write { position:relative; max-height:55%; display:flex; flex-direction:column; min-height:0; padding:0 var(--pad) var(--pad) }
     .drafts { padding:4px; margin:0 -4px -4px; display:flex; flex-direction:column; gap:10px }
     .draft { background:var(--surface); border:1px solid var(--edge); border-radius:19px;
       padding:12px 10px 9px; flex:none; box-shadow:var(--shadow); transition:border-color .16s,box-shadow .16s }
@@ -133,7 +145,14 @@
     .status:empty { display:none }
     .dock { color:var(--muted); font-size:12px; flex:none; flex-wrap:wrap; margin-bottom:6px }
     .dock:not(:has(> :not([hidden]))) { display:none }
-    .newest,.undo { font-weight:550; padding:4px; color:var(--accent) }
+    .has-unread:after { content:""; width:7px; height:7px; position:absolute; top:4px; right:4px;
+      background:var(--dot); border-radius:50%; box-shadow:0 0 0 2px var(--bg) }
+    .dock:not(:has(> :not(.newest):not([hidden]))) { margin:0 }
+    .newest { color:var(--accent); font-weight:550; position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%);
+      border-radius:18px; background:var(--surface); box-shadow:0 0 0 1px var(--edge),0 3px 14px #18205015;
+      padding:7px 13px; white-space:nowrap }
+    .newest:hover { background:var(--sel) }
+    .undo { font-weight:550; padding:4px; color:var(--accent) }
     .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:12px; z-index:32 }
     .restore { left:calc(var(--td-left) + 12px); right:auto }
     .more,.restore { width:34px; height:34px; border-radius:11px; background:var(--td-bg) }
@@ -149,7 +168,7 @@
     .mobile-bar { position:fixed; bottom:0; left:var(--td-left); right:0; z-index:31; padding:8px 54px 8px 12px;
       border-top:1px solid var(--rule); background:var(--surface); gap:8px; height:60px }
     .mobile-bar button { height:40px; border-radius:12px; gap:7px; padding:0 12px }
-    .pick { flex:1; display:flex; align-items:center; background:var(--bg) }
+    .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--bg) }
     .pick svg,.pencil { color:var(--accent) }
     .pencil { width:40px; background:var(--sel) }
     :host([data-narrow]) .utilities { top:auto; bottom:13px }
@@ -215,24 +234,50 @@
   const empty=create('div','empty',t('没有匹配的问题','No matching questions'));
   empty.setAttribute('role','status');
   nav.append(empty);
+  // Keep the original prompt in the card. Only show a local excerpt during a search
+  // when the first hit would otherwise be beyond the line clamp.
+  function paintMatch(item:Card){
+    const {heading,question,hit,card}=item;
+    if(!hit) {
+      heading.textContent=question;
+      return;
+    }
+    const [start,end]=hit;
+    const excerpt=card.classList.contains('clipped')&&!card.classList.contains('full')
+      && (start>23||question.slice(0,start).includes('\n'));
+    const context=question.slice(Math.max(0,start-28),start).split(/[，。！？：；、,.!?;:\n]/u).pop()!.trimStart();
+    const prefix=excerpt?'…'+Array.from(context).slice(-12).join(''):question.slice(0,start);
+    heading.replaceChildren(prefix,create('mark','',question.slice(start,end)),question.slice(end));
+  }
   function filterQuestions(){
     const term=query.value.trim().toLocaleLowerCase();
     let count=0;
-    for(const {card,heading} of rows.values()){
-      card.hidden=!!term && !heading.textContent?.toLocaleLowerCase().includes(term);
+    for(const item of rows.values()){
+      const {card,question}=item;
+      const at=term?question.toLocaleLowerCase().indexOf(term):-1;
+      card.hidden=!!term&&at<0;
       if(!card.hidden)count++;
+      if(item.hit||at>=0){
+        item.hit=at<0?null:[at,at+term.length];
+        paintMatch(item);
+      }
     }
     empty.hidden=count>0||!term;
+    updateUnread();
   }
   function resetSearch(){
-    search.hidden=true;query.value='';filterQuestions();measureCards();updateUnread();
+    search.hidden=true;
+    if(query.value){query.value='';filterQuestions();measureCards()}
   }
-  query.oninput=()=>{filterQuestions();nav.scrollTop=0;measureCards();updateUnread()};
+  query.oninput=()=>{filterQuestions();measureCards();nav.scrollTop=0};
   query.onkeydown=e=>{
-    if(e.key!=='Enter'||e.isComposing)return;
+    if(e.isComposing||e.keyCode===229||e.key!=='Enter')return;
     e.preventDefault();e.stopPropagation();
     const match=$<HTMLButtonElement>('.card:not([hidden]) .turn',nav);
-    if(match) {match.click();resetSearch();revealSelected()}
+    if(match&&query.value.trim()){
+      resetSearch();match.click();revealSelected();
+      if(!aside.hidden)match.focus({preventScroll:true});
+    }
   };
 
   const utility=create('div','utilities');
@@ -282,6 +327,7 @@
     }
   };
   function adjustWidth(width:number){
+    rememberPosition();
     customWidth=width?Math.max(254,Math.min(width,480)):0;geometry();measureCards();
     for(const d of drafts)size(d.input);
   }
@@ -353,9 +399,47 @@
   let folded=false, narrow=false, panelOpen=true, customWidth=0;
   let busy=false, nativeInsert=false;
   let resizeTimer=0, answerTimer=0, refreshFrame=0, noticeTimer=0;
-  const positions = new Map<string,number>();
+  // Keep a text position as well as a pixel offset. Line wrapping can change
+  // while another answer is selected or while the panel is being resized.
+  type Place = {y:number; width:number; anchor?:{node:Text; index:number; dy:number}};
+  const positions = new Map<string,Place>();
+  let appliedScroll=-1;
+  function rememberPosition(){
+    if(!scroller||!selected||!active||scroller.scrollTop===appliedScroll)return;
+    const y=scroller.scrollTop, box=scroller.getBoundingClientRect();
+    const place:Place={y,width:scroller.clientWidth};
+    if(y>0){
+      const range=document.caretRangeFromPoint?.(box.left+box.width*.46,box.top+Math.min(box.height/6,72));
+      if(range&&range.startContainer instanceof Text&&range.startContainer.parentElement?.closest('[data-td-answer]')){
+        const dy=range.getBoundingClientRect().top-box.top;
+        if(dy>=0&&dy<=box.height)place.anchor={node:range.startContainer,index:range.startOffset,dy};
+      }
+    }
+    positions.set(selected,place);
+    appliedScroll=y;
+  }
+  function lineTop(anchor:NonNullable<Place['anchor']>){
+    if(!anchor.node.isConnected||anchor.index>anchor.node.length)return;
+    const marker=document.createRange();
+    marker.setStart(anchor.node,anchor.index);
+    marker.collapse(true);
+    const rect=marker.getBoundingClientRect();
+    if(rect.height>0)return rect.top;
+  }
+  function restorePosition(){
+    if(!scroller||!selected)return;
+    const place=positions.get(selected);
+    const anchor=place?.anchor;
+    let y=place?.y??0;
+    if(anchor&&place.width!==scroller.clientWidth&&anchor.node.parentElement?.closest('[data-td-answer]')){
+      const line=lineTop(anchor);
+      if(line!==undefined)y=scroller.scrollTop+line-scroller.getBoundingClientRect().top-anchor.dy;
+    }
+    scroller.scrollTop=y;
+    appliedScroll=scroller.scrollTop;
+  }
   const unseen = new Set<string>();
-  const rows = new Map<string,{card:El;row:HTMLButtonElement;heading:El;expand:HTMLButtonElement}>();
+  const rows = new Map<string,Card>();
   let nextCardId=0;
   const tagged = new Set<El>();
   const live = new AbortController();
@@ -375,10 +459,12 @@
   function save() {
     if (!key) return;
     const items=drafts.map(d=>d.input.value);
+    if(!items.some(Boolean))items.length=0;
     const savedKey=key;
-    if(items.some(Boolean)) known.set(key,items); else known.delete(key);
+    // An empty list is authoritative while the asynchronous storage removal is in flight.
+    known.set(key,items);
     if(!runtime?.sendMessage) return;
-    const fail=()=>{if(key===savedKey) notify(t('草稿仅保留在本页，请勿刷新','Drafts only available until reload'))};
+    const fail=()=>{if(key===savedKey && known.get(key)===items) notify(t('草稿仅保留在本页，请勿刷新','Drafts only available until reload'))};
     try {
       runtime.sendMessage({op:'save',key,items}).then(ok=>{if(!ok)fail()},fail);
     } catch { fail() }
@@ -420,13 +506,16 @@
     const draft:Draft={row,input,send};
     const tools=create('div','tools');
     const remove=button(t('移除草稿','Remove draft'),'M6 6l12 12M6 18L18 6',()=>{
-      if(pending===draft) return;
+      if(pending===draft||!drafts.includes(draft)||route()!==key) return;
       const deleted=input.value, at=drafts.indexOf(draft);
       drop(draft);
       if(deleted) {
         $('.undo',dock)?.remove();
         const undo=create('button','undo',t('撤销删除','Undo removal'));
-        undo.onclick=()=>{undo.remove();makeDraft(deleted,true,at)};
+        undo.onclick=()=>{
+          if(!undo.isConnected||route()!==key)return;
+          undo.remove();folded=false;makeDraft(deleted,true,at);
+        };
         dock.prepend(undo);
         window.setTimeout(()=>undo.remove(),8000);
       }
@@ -505,23 +594,35 @@
     || all('input[type="file"]',form(e)).some(file=>(file as HTMLInputElement).files?.length);
   const sameText=(x:string,y:string)=>x.trim().replace(/\s+/gu,' ')===y.trim().replace(/\s+/gu,' ');
   const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
-  function insert(e:El,text:string) {
+  function insert(e:El,text:string):boolean {
     nativeInsert=true;
     try {
       e.focus({preventScroll:true});
+      // Focusing can restore the site's own unsent text or change the composer.
+      if(document.activeElement!==e || route()!==key || content(e) || hasAttachments(e))return false;
       if(e instanceof HTMLTextAreaElement) {
         const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!;
         set.call(e,text);
         e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));
       } else {
-        document.execCommand('insertText',false,text);
+        // In a paragraph-based editor inserting a whole string converts each LF
+        // into a paragraph boundary, which can duplicate blank lines.
+        const lines=text.split('\n');
+        for(let i=0;i<lines.length;i++){
+          if(document.activeElement!==e)return false;
+          if(i && !document.execCommand('insertLineBreak',false))return false;
+          if(lines[i] && (document.activeElement!==e || !document.execCommand('insertText',false,lines[i])))return false;
+        }
       }
+      return true;
     } finally {nativeInsert=false}
   }
+  let sendAttempt=0;
   async function submit(d:Draft) {
     const text=d.input.value, e=editor(), from=key;
     if(!active || !drafts.includes(d) || !text.trim() || pending || streaming() || waitingForAnswer || busy || from!==route())return;
-    const current=()=>!disposed && active && key===from && route()===from && pending===d;
+    const attempt=++sendAttempt;
+    const current=()=>attempt===sendAttempt && !disposed && active && key===from && route()===from && pending===d;
     if(!e||content(e)||hasAttachments(e)) {
       notify(t('原输入框有内容，已保留草稿。请返回原界面查看。','Check the original composer. Your draft is safe.'));
       return;
@@ -529,7 +630,10 @@
     pending=d;updateControls();
     const previous=new Set(turns.map(x=>x.id));
     try {
-      insert(e,text);
+      if(!insert(e,text)){
+        if(current())closeReader(false);
+        return;
+      }
       // Inserting must not leave the caret in the hidden site composer.
       d.input.focus({preventScroll:true});
       if(document.activeElement===e) e.blur();
@@ -571,11 +675,15 @@
     } catch {
       if(current())closeReader(false);
     } finally {
-      if(pending===d){pending=null;updateControls()}
+      if(attempt===sendAttempt && pending===d){pending=null;updateControls()}
     }
   }
 
-  function createCard(id:string) {
+  type Card = {
+    card:El; row:HTMLButtonElement; heading:El; expand:HTMLButtonElement;
+    question:string; hit:[number,number]|null; measured:number;
+  };
+  function createCard(id:string):Card {
     const card=create('div','card');
     const row=create('button','turn');
     const heading=create('span');
@@ -584,68 +692,115 @@
     row.append(heading);
     row.onclick=()=>{
       if(id!==selected)choose(id);
-      if(narrow)setPanel(false);
+      if(narrow){resetSearch();setPanel(false)}
     };
     const expand=create('button','expand');
-    const caption=document.createTextNode(t('展开','More'));
-    expand.append(caption,glyph('M6 9l6 6 6-6'));
+    expand.append(t('展开','More'),glyph('M6 9l6 6 6-6'));
     expand.dataset.tdExpand='';expand.hidden=true;
     expand.setAttribute('aria-controls',heading.id);
     expand.setAttribute('aria-expanded','false');
+    const item:Card={row,heading,card,expand,question:'',hit:null,measured:0};
     expand.onclick=()=>{
-      const full=card.classList.toggle('full');
-      caption.data=full?t('收起','Less'):t('展开','More');
-      expand.setAttribute('aria-expanded',String(full));
-      const rect=card.getBoundingClientRect(), box=nav.getBoundingClientRect();
-      if(full && rect.bottom>box.bottom)nav.scrollTop+=Math.min(Math.max(0,rect.top-box.top-8),rect.bottom-box.bottom+8);
-      if(!full && rect.bottom<box.top+32)card.scrollIntoView({block:'nearest'});
+      for(const animation of card.getAnimations())animation.cancel();
+      const full=!card.classList.contains('full');
+      const before=card.getBoundingClientRect(),box=nav.getBoundingClientRect();
+      setExpanded(item,full);
+      if(item.hit)paintMatch(item);
+      card.classList.toggle('tall',full&&card.offsetHeight>nav.clientHeight-16);
+      const after=card.getBoundingClientRect();
+      // Move the list only as far as needed to expose the rest of this card.
+      if(full&&after.bottom>box.bottom)nav.scrollTop+=Math.min(Math.max(0,after.top-box.top-8),after.bottom-box.bottom+8);
+      if(!full&&after.top<box.top)nav.scrollTop+=after.top-box.top-8;
+      const delta=after.height-before.height;
+      if(Math.abs(delta)<box.height/2&&!reduced.matches&&after.top===before.top){
+        for(let sibling=card.nextElementSibling;sibling;sibling=sibling.nextElementSibling){
+          if(sibling.getBoundingClientRect().top>box.bottom+Math.abs(delta))break;
+          sibling.animate([{transform:'translateY('+(-delta)+'px)'},{transform:'none'}],{duration:155,easing:'ease-out'});
+        }
+        card.animate([{height:before.height+'px',overflow:'hidden'},{height:after.height+'px',overflow:'hidden'}],
+          {duration:155,easing:'ease-out'});
+      }
+      updateUnread();
     };
     card.append(row,expand);
-    return {row,heading,card,expand};
+    return item;
+  }
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  function setExpanded({card,expand}:Card,full:boolean){
+    card.classList.toggle('full',full);
+    if(!full)card.classList.remove('tall');
+    expand.setAttribute('aria-expanded',String(full));
+    expand.firstChild!.nodeValue=full?t('收起','Less'):t('展开','More');
   }
   function measureCards() {
     if(!active||aside.hidden)return;
-    // Batch measurements before writes. A selected prompt stays the same height.
-    const visibleRows=[...rows.values()].filter(r=>!r.card.hidden);
-    const full=visibleRows.map(({card})=>card.classList.contains('full'));
+    // A streaming answer or a draft growing by one line need not reflow every card.
+    const metric=nav.clientWidth-2*Math.round(parseFloat(getComputedStyle(nav).paddingLeft))+(innerHeight>800?1000:0);
+    const dirty=[...rows.values()].filter(r=>!r.card.hidden&&r.measured!==metric);
+    if(!dirty.length)return;
+    const full=dirty.map(({card})=>card.classList.contains('full'));
     const anchor=nav.scrollTop;
-    for(const {card} of visibleRows)card.classList.remove('clipped','full');
-    const clipped=visibleRows.map(({heading})=>heading.scrollHeight>heading.clientHeight+1);
-    visibleRows.forEach(({card,expand},i)=>{
-      const open=full[i]&&clipped[i];
-      expand.hidden=!clipped[i];card.classList.toggle('clipped',clipped[i]);
-      card.classList.toggle('full',open);
-      if(full[i]&&!open){
-        expand.setAttribute('aria-expanded','false');
-        expand.firstChild!.nodeValue=t('展开','More');
-      }
+    for(const item of dirty){
+      item.card.classList.remove('clipped','full');
+      if(item.hit)item.heading.textContent=item.question;
+    }
+    const clipped=dirty.map(({heading})=>heading.scrollHeight>heading.clientHeight+1);
+    dirty.forEach((item,i)=>{
+      item.measured=metric;
+      item.expand.hidden=!clipped[i];
+      item.card.classList.toggle('clipped',clipped[i]);
+      setExpanded(item,full[i]&&clipped[i]);
+      if(item.hit)paintMatch(item);
     });
+    updateLongCards();
     nav.scrollTop=anchor;
+  }
+  function updateLongCards(){
+    const limit=nav.clientHeight-16;
+    const cards=all('.card.full:not([hidden])',nav);
+    const tall=cards.map(card=>$('.turn span',card)!.offsetHeight+24>limit);
+    cards.forEach((card,i)=>card.classList.toggle('tall',tall[i]));
   }
   function updateUnread() {
     if(!active)return;
-    const id=turns.at(-1)?.id;
-    const card=id && unseen.has(id) ? rows.get(id)?.card : null;
-    newest.hidden=!card || (!card.hidden && card.getBoundingClientRect().top<nav.getBoundingClientRect().bottom
-      && card.getBoundingClientRect().bottom>nav.getBoundingClientRect().top);
+    const hasUnread=unseen.size>0;
+    if(pick.classList.contains('has-unread')!==hasUnread){
+      pick.classList.toggle('has-unread',hasUnread);
+      restore.classList.toggle('has-unread',hasUnread);
+      label(pick,hasUnread?t('选择问题，有新回答','Choose a question, new reply'):t('选择问题','Choose a question'));
+      label(restore,hasUnread?t('显示问题栏，有新回答','Show questions, new reply'):t('显示问题栏','Show questions'));
+    }
+    const latest=unseen.size?[...unseen].pop():undefined;
+    const card=latest&&rows.get(latest)?.card;
+    if(!card||aside.hidden){newest.hidden=true;return}
+    const box=nav.getBoundingClientRect();
+    const rect=!card.hidden?card.getBoundingClientRect():null;
+    newest.hidden=!!(rect&&rect.top<box.bottom-22&&rect.bottom>box.top+22);
+    if(!newest.hidden)newest.textContent=t('新回答','New reply')+(rect&&rect.bottom<=box.top+22?' ↑':' ↓');
   }
   nav.addEventListener('scroll',updateUnread,{passive:true});
   function renderTurns(focus=false) {
     const ids=new Set(turns.map(turn=>turn.id));
     let remeasure=focus;
-    for(const [id,{card}] of rows) if(!ids.has(id)) {card.remove();rows.delete(id)}
+    for(const [id,{card}] of rows) if(!ids.has(id)) {
+      card.remove();rows.delete(id);unseen.delete(id);positions.delete(id);remeasure=true;
+    }
     turns.forEach(({id,question},i)=>{
       let parts=rows.get(id);
       if(!parts) {parts=createCard(id);rows.set(id,parts)}
       const {card,row,heading}=parts;
       if(nav.children[i]!==card)nav.insertBefore(card,nav.children[i]||null);
-      if(heading.textContent!==question) {heading.textContent=question;remeasure=true}
-      row.setAttribute('aria-current',String(id===selected));
+      if(parts.question!==question) {
+        parts.question=question;heading.textContent=question;parts.measured=0;remeasure=true;
+      }
+      const current=String(id===selected);
+      if(row.getAttribute('aria-current')!==current)row.setAttribute('aria-current',current);
       card.classList.toggle('selected',id===selected);
       row.classList.toggle('new',unseen.has(id));
       row.classList.toggle('busy',busy&&i===turns.length-1);
     });
-    pickText.textContent=turns.find(x=>x.id===selected)?.question??'';
+    const title=turns.find(x=>x.id===selected)?.question??'';
+    if(pickText.textContent!==title)pickText.textContent=title;
     if(remeasure){filterQuestions();measureCards()}
     if(focus)revealSelected();
     updateUnread();
@@ -666,13 +821,12 @@
   }
   function choose(id:string) {
     if(!active||!scroller)return;
-    if(selected) positions.set(selected,scroller.scrollTop);
+    rememberPosition();
     selected=id;
     unseen.delete(id);
     show();
     renderTurns();
-    const y=positions.get(id)||0;
-    scroller.scrollTop=y;
+    restorePosition();
   }
   function findScroll(el:El) {
     let p=el.parentElement;
@@ -710,8 +864,11 @@
     const area=main&&layout(main);
     if(!area)return false;
     const {left,width,top,compact,max}=area;
-    if(active&&!narrow&&compact)return false;
-    if(!active||narrow!==compact)panelOpen=!compact;
+    if(!active)panelOpen=!compact;
+    else if(narrow!==compact){
+      const editing=shadow.activeElement instanceof HTMLTextAreaElement||shadow.activeElement===query;
+      panelOpen=!compact||editing;
+    }
     narrow=compact;
     host.toggleAttribute('data-narrow',compact);
     html.style.setProperty('--td-top',top+'px');
@@ -733,6 +890,7 @@
     bar.hidden=!narrow;
     collapse.hidden=narrow||!panelOpen;
     utility.hidden=false;
+    if(active&&scroller)restorePosition();
     return true;
   }
   function revealSelected(){
@@ -740,6 +898,7 @@
   }
   function setPanel(show:boolean){
     if(!active)return;
+    rememberPosition();
     panelOpen=show;
     if(!geometry()){closeReader(false);return}
     if(show) {
@@ -750,7 +909,13 @@
   }
   function resizeReader(){
     if(active&&!geometry())closeReader(false);
-    if(active) {measureCards();for(const d of drafts)size(d.input);updateUnread()}
+    if(active) {
+      measureCards();
+      for(const d of drafts)size(d.input);
+      const focused=drafts.find(d=>d.input===shadow.activeElement);
+      if(focused)focusDraft(focused);
+      updateUnread();
+    }
     schedule();
   }
   function open(){
@@ -778,7 +943,8 @@
     })) || turns.at(-1)!;
     if(!selectedBefore) {
       const first=initial.answers[0];
-      if(first) positions.set(initial.id,Math.max(0,(oldScroll?.getBoundingClientRect().top||60)-first.getBoundingClientRect().top));
+      if(first) positions.set(initial.id,{width:scroller.clientWidth,
+        y:Math.max(0,(oldScroll?.getBoundingClientRect().top||60)-first.getBoundingClientRect().top)});
     }
     active=true;
     html.dataset.tdActive=useDoc?'document':'classic';
@@ -792,13 +958,17 @@
     for(const d of drafts)size(d.input);
     selected='';
     choose(initial.id);
-    renderTurns(true);
+    scroller.addEventListener('scroll',rememberPosition,{passive:true});
+    if(scroller.scrollTop>0){appliedScroll=-1;rememberPosition()}
+    revealSelected();
     updateControls();
     if(content(e))notify(t('原输入框已有内容，返回原界面可继续编辑','Your native draft is preserved in the original view.'));
   }
   function closeReader(focus:boolean) {
     if(!active)return;
-    if(scroller)positions.set(selected,scroller.scrollTop);
+    rememberPosition();
+    scroller?.removeEventListener('scroll',rememberPosition);
+    appliedScroll=-1;
     active=false;streamObserver.disconnect();
     clearTimeout(answerTimer);waitingForAnswer=false;
     delete html.dataset.tdActive;
@@ -810,6 +980,19 @@
     if(scroller?.isConnected && route()===key) {
       scroller.scrollTop=beforeScroll;
       if(useDoc)window.scrollTo({top:originalDocY,behavior:'instant'});
+      // Explicitly returning should reveal the passage being read. A safety
+      // fallback or opening the original composer keeps the site's position.
+      const current=focus&&turns.find(turn=>turn.id===selected);
+      if(current&&current.user.isConnected){
+        const place=positions.get(selected), anchor=place?.anchor;
+        const line=anchor&&lineTop(anchor);
+        const scroll=useDoc&&getComputedStyle(scroller).overflowY==='visible'?window:scroller;
+        const top=scroll===window?60:scroller.getBoundingClientRect().top;
+        const target=anchor&&line!==undefined?line-anchor.dy:
+          place?.y&&current.answers.length?current.answers[0].getBoundingClientRect().top+place.y:
+          current.user.getBoundingClientRect().top-8;
+        scroll.scrollBy({top:target-top,behavior:'instant'});
+      }
     }
     if(focus) entry.focus({preventScroll:true});
     main=scroller=composer=null;
@@ -852,8 +1035,10 @@
       });
       const generation=streaming();
       if(changes) {
-        const oldIds=new Set(turns.map(x=>x.id));
-        for(const x of next)if(!oldIds.has(x.id)&&x.id!==selected)unseen.add(x.id);
+        // A batch usually means restored history. Only one new turn appended
+        // after the previous tail counts as an incoming reply.
+        const last=next.at(-1)!;
+        if(next.at(-2)?.id===turns.at(-1)?.id&&last.id!==selected&&!rows.has(last.id))unseen.add(last.id);
         turns=next;watchReply();
         show();
       }
@@ -904,6 +1089,7 @@
   let previousWidth=0;
   const panelSize=new ResizeObserver(([entry])=>{
     if(previousWidth!==entry.contentRect.width){previousWidth=entry.contentRect.width;measureCards()}
+    else if(active&&!aside.hidden)updateLongCards();
     updateUnread();
   });
   panelSize.observe(nav);
