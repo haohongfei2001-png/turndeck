@@ -72,10 +72,10 @@ async function check(ctx,worker){
   await options.locator('input').uncheck();
   await options.waitForFunction(()=>!document.querySelector('input').disabled);
   await c.page.reload();await c.field.waitFor();await c.field.fill('session draft');
-  await c.page.reload();await c.field.waitFor();assert.equal(await c.field.inputValue(),'session draft');
+  await c.page.reload();await c.field.waitFor();assert.equal(await c.field.inputValue(),'');
   assert.ok(!await worker.evaluate(async()=>Object.keys(await chrome.storage.local.get(null)).some(k=>k.startsWith('draft.'))));
   await c.page.close();const d=await create();assert.equal(await d.field.inputValue(),'');
-  console.log('PASS · independent clear blocks stale writes, persistence off keeps only the tab copy');
+  console.log('PASS · independent clear blocks stale writes, disabled persistence keeps new drafts only in the current document');
 }
 async function run(){
   const ctx=await chromium.launchPersistentContext('',{channel:'chromium',executablePath:process.env.CHROMIUM_PATH,

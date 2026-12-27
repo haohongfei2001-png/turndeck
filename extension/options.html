@@ -24,14 +24,14 @@
   <h1>本机恢复</h1>
   <section>
     <label><input type="checkbox" disabled>在此浏览器保留未发草稿</label>
-    <p id="retention">普通对话的草稿从最后编辑起保留 7 天。关闭后会清除已保存的草稿，新稿只在当前标签页内保留。阅读位置与新回答标记仍会保存。</p>
+    <p id="retention">普通对话的草稿从最后编辑起保留 7 天。关闭后不清除未改的旧稿。新建或改写的稿件仅留本页，原稿的旧副本随改写移除。刷新或关页后无法找回。重新开启只保存之后新建的稿件。</p>
   </section>
   <section>
     <h2>清除恢复数据</h2>
     <p id="scope">清除此浏览器配置中所有账号的 Turndeck 草稿副本、阅读位置和新回答标记。不会删除 ChatGPT 对话或更改其他设备。</p>
     <button id="clear" disabled>清除本机数据…</button>
   </section>
-  <p id="warning">设置变更后，已打开的页面仍保留当前输入，但会暂停保存。请先复制要保留的草稿，再刷新页面。</p>
+  <p id="warning">清除后，已打开的页面仍保留当前输入，但会暂停保存。请先复制要保留的草稿，再刷新页面。</p>
   <output role="status"></output>
 </main>
 <script src="options.js"></script>

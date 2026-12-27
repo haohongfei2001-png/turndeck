@@ -77,6 +77,24 @@ async function verify(page,guest){
     assert.deepEqual(text.match(/LINE\d{3}/g),Array.from({length:105},(_,i)=>'LINE'+String(i).padStart(3,'0')));
     assert.deepEqual(await state(),before,'PDF generation changed the editor or reading state');
   }
+  // Deliberately leave a tempting unlinked question next to both linked
+  // prompts. Native order, not the order of the reference tokens, wins.
+  await page.evaluate(()=>{
+    const current=document.querySelectorAll('section')[6],answer=current.nextElementSibling;
+    const extra=append('user','LINKEDINPUTSTART\n'+('Detailed instruction.\n'.repeat(7))+'LINKEDINPUTEND');
+    const excluded=append('user','UNLINKEDNEIGHBOR');
+    current.before(extra.closest('section'),excluded.closest('section'));
+    answer.dataset.responseFor=current.firstElementChild.dataset.messageId+' '+extra.parentElement.dataset.messageId;
+  });
+  const scope=page.locator('[data-td-shared]');
+  await scope.waitFor();assert.match(await scope.getAttribute('data-td-shared'),/2.*[Pp]rint.*4, 6/);
+  const before=await state(),joint=await print('shared');
+  assert.match(joint,/LINKEDINPUTSTART.*LINKEDINPUTEND.*QUESTIONSTART.*QUESTIONEND.*ANSWERSTART.*ANSWEREND/);
+  assert.doesNotMatch(joint,/PRIVATE|NEIGHBOR|AFTERQUESTION|AFTERANSWER|HIDDEN/);
+  assert.deepEqual(joint.match(/LINE\d{3}/g),Array.from({length:105},(_,i)=>'LINE'+String(i).padStart(3,'0')));
+  for(const marker of ['LINKEDINPUTSTART','QUESTIONSTART','ANSWERSTART','ANSWEREND'])
+    assert.equal(joint.split(marker).length,2,marker+' duplicated');
+  assert.deepEqual(await state(),before,'Printing a shared result disturbed editing');
   // If the selected version is no longer complete, the extension must avoid
   // presenting a partial transcript as a finished printout.
   await page.evaluate(()=>document.querySelectorAll('[data-td-answer]').forEach(el=>el.dataset.messageStatus='failed'));
@@ -108,6 +126,6 @@ async function verify(page,guest){
     const page=context.pages()[0]||await context.newPage();
     page.setDefaultTimeout(8000);
     for(const guest of [false,true])await verify(page,guest);
-    console.log('PASS · I76, '+(injected?'page scripts':'MV3')+' · expanded, folded, cancelled and native printing');
+    console.log('PASS · I76, '+(injected?'page scripts':'MV3')+' · expanded, folded, shared, cancelled and native printing');
   }finally{await context.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

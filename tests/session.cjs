@@ -130,6 +130,12 @@ module.exports = async function verifySession() {
   const place=['question-id','reply-id',234,0,-1,0];
   await transfer(205,'place',{place});
   assert.equal((await transfer(205,'place'))[0][2],234);
+  const sharedIds=['question-id','linked-id'];
+  await transfer(205,'place',{place:['linked-id','reply-id',488,14,-1,0],sharedIds});
+  assert.equal((await transfer(205,'place')).length,1,'A linked prompt shares the same record');
+  await transfer(205,'place',{place:['question-id','reply-id',0,0,-1,0],sharedIds});
+  assert.equal((await transfer(205,'place')).length,0,'Returning to the top must retire every older alias');
+  await transfer(205,'place',{place});
   const bookmark='reading.'+alternate;
   persistent.get(bookmark).until=now;
   assert.equal((await transfer(205,'place')).length,0);
@@ -178,4 +184,61 @@ module.exports = async function verifySession() {
   assert.equal(await guest('save',{items:['new'],epoch}),true);
   assert.equal((await guest('read')).items[0],'new');
   console.log('PASS · clearing guest and private session copies blocks stale writes and allows new edits');
+
+  // A delivered original or a pending action must never be reindexed as a
+  // plain editable sibling during quota recovery, expiry, or opt-out.
+  const manage=(op,opts)=>new Promise(resolve=>receive({op,...opts},{id:'test',url:chrome.runtime.getURL('options.html')},resolve));
+  const account='e'.repeat(64),id1='original',id2='pending',id3='editable';
+  const writeGroup=(items,ids,opts={})=>send('save',{scope:account,items,ids,epoch,...opts});
+  const readGroup=(version=epoch)=>send('read',{scope:account,epoch:version});
+  const sourceText={...source,text:'sensitive selection'};
+  const ids=[id1,id2,id3],items=['source','action','sibling'];
+  const flags={receipts:[0],pending:[1],quotes:[2],sources:[null,null,sourceText]};
+  assert.equal(await writeGroup(items,ids,flags),true);
+  chrome.storage.local.set=async data=>{
+    if(Object.values(data).some(r=>r.items?.includes('oversized')))throw Error('quota');
+    return write(data);
+  };
+  const partial=await writeGroup(['source','action','oversized'],ids,flags);
+  assert.equal(partial.missing.join(),'2');
+  const underPressure=await readGroup();
+  assert.equal(underPressure.items.join(),'source,action');
+  assert.equal(underPressure.receipts.join(),'0');assert.equal(underPressure.pending.join(),'1');
+  assert.ok(!JSON.stringify([...persistent.values()]).includes(sourceText.text));
+  chrome.storage.local.set=write;
+  assert.equal(await writeGroup(items,ids,flags),true);
+  const before=(await readGroup()).expires.join();
+  const paused=await manage('retention',{enabled:false,epoch});
+  assert.equal((await readGroup(paused.epoch)).expires.join(),before);
+  assert.equal(await writeGroup(['late-write'],[id3]),false);
+  assert.equal(await writeGroup(['source','action'],[id1,id2],{epoch:paused.epoch}),true);
+  const stopped=await readGroup(paused.epoch);
+  assert.equal(stopped.items.join(),'source,action');assert.equal(stopped.receipts.join(),'0');
+  assert.equal(stopped.pending.join(),'1');
+  assert.ok(!JSON.stringify([...persistent.values()]).includes(sourceText.text));
+  const resumed=await manage('retention',{enabled:true,epoch:paused.epoch});
+  assert.equal(await writeGroup(['stale'],[id3],{epoch:paused.epoch}),false);
+  const restore=()=>readGroup(resumed.epoch);
+  assert.equal((await restore()).items.join(),'source,action');
+  console.log('PASS · partial saves, receipts, pending, quote expiry and opt-out reject stale writes');
+  const remove=chrome.storage.local.remove;
+  const deny=async()=>{throw Error('locked storage')};
+  chrome.storage.local.set=chrome.storage.local.remove=deny;
+  assert.equal(await writeGroup(['action'],[id2],{epoch:resumed.epoch,pending:[0]}),false);
+  assert.equal(await restore(),null,'Stale record should remain inaccessible during storage outage');
+  chrome.storage.local.set=write;chrome.storage.local.remove=remove;
+  const restartWorker=()=>vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/session.js'),'utf8'),{
+    chrome,crypto:require('node:crypto').webcrypto,Date:{now:()=>now}
+  });
+  restartWorker();
+  const kept=await restore();
+  assert.equal(kept.items.join(),'action');assert.equal(kept.pending.join(),'0');
+  chrome.storage.local.set=chrome.storage.local.remove=deny;
+  assert.equal(await writeGroup([],[],{epoch:resumed.epoch}),false);
+  assert.equal(await restore(),null,'Failed clear cannot turn into an ordinary draft');
+  chrome.storage.local.set=write;chrome.storage.local.remove=remove;
+  restartWorker();
+  assert.equal((await restore()).length,0);
+  assert.ok(![...db.keys(),...persistent.keys()].some(k=>k.startsWith('withdraw.')));
+  console.log('PASS · simultaneous write/remove failure quarantines stale rows across worker restart');
 };

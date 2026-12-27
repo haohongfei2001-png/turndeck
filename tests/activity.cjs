@@ -1,4 +1,5 @@
 // I80/I81/I72. Same identifiers and local synthetic transcript after restart.
+const {longUrl,longFixture,checkLong}=require('./long-answers.cjs');
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const extension=path.resolve(__dirname,'../extension'),url='https://chatgpt.com/c/reading-activity';
@@ -88,15 +89,18 @@ async function check(page,phase){
   }
 }
 async function run(){
+  const expected=[];
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-activity-'));
   try{
     for(let phase=0;phase<4;phase++){
       const ctx=await chromium.launchPersistentContext(dir,{channel:'chromium',headless:true,executablePath:process.env.CHROMIUM_PATH,
         locale:'zh-CN',viewport:{width:1280,height:800},args:['--disable-extensions-except='+extension,'--load-extension='+extension,'--host-resolver-rules=MAP * ~NOTFOUND']});
       try{
-        await ctx.route('**/*',route=>route.request().url()===url?
+        await ctx.route('**/*',route=>route.request().url()===longUrl?
+          route.fulfill({contentType:'text/html; charset=utf-8',body:longFixture(html)}):route.request().url()===url?
           route.fulfill({contentType:'text/html; charset=utf-8',body:fixtureFor(phase)}):route.abort());
         const page=ctx.pages()[0];page.setDefaultTimeout(8500);await check(page,phase);
+        if(phase<2)await checkLong(page,phase,expected,ctx.serviceWorkers()[0]);
       }finally{await ctx.close()}
     }
   }finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})}

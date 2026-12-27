@@ -8,6 +8,13 @@ html[data-td-active] [data-td-answer] {
   scroll-margin-top: 0 !important;
   animation: none !important;
 }
+html[data-td-active] [data-td-answer][data-td-shared]::before {
+  content: attr(data-td-shared);
+  display: block;
+  margin: 0 0 .8em;
+  font: 400 13px/1.5 system-ui, sans-serif;
+  color: color-mix(in srgb, currentColor 68%, transparent);
+}
 html[data-td-active] [data-td-scroll] {
   /* The reader and the panel must occupy their new columns on the same frame. */
   transition-property: none !important;

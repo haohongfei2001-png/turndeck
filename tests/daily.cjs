@@ -1,0 +1,116 @@
+// Repeated use in one persistent local conversation. No account or network.
+// Set TD_DAILY_MINUTES=30 to space the same operations over half an hour.
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const {chromium}=require('playwright');
+const {fixture}=require('./groups.cjs');
+const url='https://chatgpt.com/c/daily-test-three';
+async function daily(p,rounds=24,minutes=0){
+  const root=p.locator('#turndeck-root'),field=root.locator('textarea'),cards=root.locator('.turn');
+  const scroll=p.locator('#scroll');
+  const questions=[],quotes=[];
+  const start=Date.now();
+  const wait=async(fn,why)=>{
+    for(let i=0;i<120;i++){if(await fn())return;await p.waitForTimeout(60)}
+    assert.fail(why);
+  };
+  await p.goto(url);
+  await p.evaluate(()=>{
+    const b=document.createElement('button'),form=document.querySelector('form'),submit=form.onsubmit;
+    b.dataset.testid='ask-chatgpt-button';b.textContent='引用';
+    b.style='position:fixed;right:70px;top:8px;z-index:100';document.body.append(b);
+    b.onmousedown=e=>e.preventDefault();fixture.sources=[];
+    b.onclick=()=>{
+      const sel=getSelection();if(!sel.toString())return;
+      const chip=document.createElement('div');chip.dataset.testid='composer-quote';
+      chip.textContent=sel.toString();form.prepend(chip);sel.removeAllRanges();
+    };
+    form.onsubmit=e=>{
+      const chip=form.querySelector('[data-testid=composer-quote]');
+      fixture.sources.push(chip?.textContent||'');chip?.remove();submit(e);
+    };
+  });
+  await require('./enter.cjs')(root.locator('.entry'));
+  await cards.first().click();await scroll.evaluate(n=>n.scrollTop=384);
+  await field.first().fill('长稿甲');
+  await root.locator('[data-td-add]').click();await field.last().fill('草稿乙');
+  const verify=async()=>{
+    assert.equal(await cards.first().getAttribute('aria-current'),'true');
+    assert.ok(Math.abs(await scroll.evaluate(n=>n.scrollTop)-384)<3,'Lost the initial passage');
+  };
+  for(let i=0;i<rounds;i++){
+    const other='长稿甲 · '+i;
+    await field.first().fill(other);
+    await root.locator('[data-td-add]').click();
+    const q='补问 '+(i+1);
+    await field.last().fill(q);
+    if(i%4===0){
+      await cards.nth(1).click();
+      await p.locator('[data-td-answer] h2').evaluate(n=>{
+        const range=new Range();range.selectNodeContents(n);
+        getSelection().removeAllRanges();getSelection().addRange(range);
+      });
+      await p.locator('[data-testid=ask-chatgpt-button]').click();
+      await root.locator('.quote').waitFor();
+      await cards.first().click();
+      await wait(async()=>Math.abs(await scroll.evaluate(n=>n.scrollTop)-384)<3,'A selected answer lost its place');
+    }
+    await field.last().click();await root.locator('.fold-drafts').click();
+    await root.locator('.draft-preview').click();
+    await verify();
+    await wait(()=>root.locator('.send').last().isEnabled(),'Previous generation never ended');
+    if(i%8===4)await p.evaluate(()=>{
+      const b=document.querySelector('[data-testid=ask-chatgpt-button]');
+      b.disabled=true;setTimeout(()=>{b.disabled=false},250);
+    });
+    // Force both possible orderings around an asynchronous send lock.
+    // Include an insertion inside a sentence, where "move to end" is wrong.
+    const at=i%3===1?2:other.length;
+    const early=i%8===0||i%8===5||i===4;
+    const end=i===4||i===16?at+2:at;
+    if(early)await field.last().evaluate((n,[at,end])=>{
+      const other=n.getRootNode().querySelector('textarea');
+      n.addEventListener('keydown',()=>{
+        other.focus();other.setSelectionRange(at,end,'backward');
+      },{once:true});
+    },[at,end]);
+    await field.last().press('Enter');
+    if(!early)await field.first().evaluate((n,at)=>{n.focus();n.setSelectionRange(at,at)},at);
+    const caret=()=>field.first().evaluate(n=>[n.selectionStart,n.selectionEnd,n.getRootNode().activeElement===n]);
+    assert.deepEqual(await caret(),[at,end,true],'Lost the insertion point before typing');
+    await p.keyboard.insertText('。');
+    await wait(()=>p.evaluate(()=>fixture.pending),'Missing submission '+q);
+    await p.evaluate(()=>fixture.finish());
+    await wait(async()=>await field.count()===2,'Did not reconcile '+q);
+    questions.push(q);quotes.push(i%4===0?'光穿过大气的距离':'');
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),questions);
+    assert.deepEqual(await p.evaluate(()=>fixture.sources),quotes);
+    const edited=other.slice(0,at)+'。'+other.slice(end);
+    assert.deepEqual(await field.evaluateAll(ns=>ns.map(n=>n.value)),[edited,'草稿乙']);
+    assert.deepEqual(await caret(),[at+1,at+1,true],'Acknowledgement moved the insertion point');
+    assert.ok(await field.first().evaluate(n=>n.getRootNode().activeElement===n),'Keyboard focus shifted');
+    await verify();
+    console.log('ROUND',i+1,'of',rounds,'elapsed seconds',Math.round((Date.now()-start)/1000));
+    const remaining=start+Math.round(minutes*60000*(i+1)/rounds)-Date.now();
+    if(remaining>0)await p.waitForTimeout(remaining);
+  }
+  await verify();
+  const saved=await field.evaluateAll(ns=>ns.map(n=>n.value));
+  await p.reload();await require('./enter.cjs')(root.locator('.entry'));await field.nth(1).waitFor();
+  assert.deepEqual(await field.evaluateAll(ns=>ns.map(n=>n.value)),saved);
+  assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+  console.log('PASS ·',rounds,'manual submissions with two parallel edits, reading, quotation, folding and reload, seconds',Math.round((Date.now()-start)/1000));
+}
+async function main(){
+  const extension=path.resolve(process.env.TD_EXTENSION||path.join(__dirname,'../extension'));
+  const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,locale:'zh-CN',
+    executablePath:process.env.CHROMIUM_PATH,viewport:{width:1280,height:860},
+    args:['--disable-extensions-except='+extension,'--load-extension='+extension,'--host-resolver-rules=MAP * ~NOTFOUND']});
+  try{
+    await ctx.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html; charset=utf-8',body:fixture}):r.abort());
+    const p=ctx.pages()[0];p.setDefaultTimeout(12000);
+    await daily(p,24,Number(process.env.TD_DAILY_MINUTES||0));
+  }finally{await ctx.close()}
+}
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
+module.exports={daily};

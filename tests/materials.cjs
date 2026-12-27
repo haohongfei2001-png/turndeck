@@ -62,4 +62,29 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await entry.click();assert.equal(await drafts.last().inputValue(),'看文件丙');
   assert.equal(await files.last().innerText(),'new.txt');
   console.log('PASS · independent paste, drop and picker, explicit file handoff, reload and failed transfer');
+  // While the native composer acknowledges a file, its owner can be folded.
+  // The second draft must keep its text, focus and selection after insertion.
+  await p.goto(otherUrl);await require('./enter.cjs')(entry);
+  await drafts.first().fill('示例文件');
+  await root.locator('input[type=file]').first().setInputFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('test')});
+  await add.click();await drafts.last().fill('继续写乙');
+  await p.evaluate(()=>{
+    const form=document.querySelector('form'),picker=document.createElement('input');
+    picker.type='file';form.append(picker);fixture.uploads=[];
+    picker.onchange=()=>{
+      fixture.uploads.push([...picker.files].map(f=>f.name));
+      const ui=document.querySelector('#turndeck-root').shadowRoot;
+      const second=ui.querySelectorAll('textarea')[1];
+      second.focus();ui.querySelector('.fold-drafts').click();
+      second.setSelectionRange(1,3,'backward');
+      setTimeout(()=>form.insertAdjacentHTML('beforeend','<i data-composer-attachment>notes.txt</i>'),60);
+    };
+  });
+  await drafts.first().press('Enter');
+  await eventually(async()=>await p.locator('#prompt-textarea').innerText()==='示例文件','Folding must not interrupt authorized handoff');
+  assert.deepEqual(await uploads(),[['notes.txt']]);assert.deepEqual(await send(),[]);
+  assert.equal(await drafts.first().isVisible(),false);
+  assert.deepEqual(await drafts.last().evaluate(n=>[n.value,n.getRootNode().activeElement===n,n.selectionStart,n.selectionEnd,n.selectionDirection]),
+    ['继续写乙',true,1,3,'backward']);
+  console.log('PASS · I84 file handoff continues after folding and preserves the other draft selection');
 };

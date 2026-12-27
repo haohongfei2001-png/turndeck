@@ -81,7 +81,7 @@ async function check(context, live, staged) {
   const worker = await installed(context);
   const old = await identity(worker);
   assert.equal(old.version,manifest(previous).version);
-  const migrate=(old.version_name==='0'&&old.version==='0.2.0')||old.version==='1.0.0';
+  const migrate=(old.version_name==='0'&&old.version==='0.2.0')||['1.0.0','2.0.0'].includes(old.version);
   if(migrate){
     await draft.fill('升级前写的第一份');
     await root.locator('[data-td-add]').click();

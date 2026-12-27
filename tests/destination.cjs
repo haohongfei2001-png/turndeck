@@ -1,7 +1,7 @@
 module.exports=async(page,url,otherUrl,assert,eventually)=>{
   const ui=page.locator('#turndeck-root'),entry=ui.locator('.entry'), field=ui.locator('textarea');
   const sent=()=>page.evaluate(()=>fixture.sent);
-  for(const change of ['question','answer','redraw','audience']){
+  for(const change of ['question','answer','reverted','redraw','audience']){
     await page.goto(url);
     await require('./enter.cjs')(entry);
     await field.fill('Okay, do that');
@@ -14,7 +14,11 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
           const node=messages.at(change==='question'?-2:-1);
           if(change==='redraw')node.replaceWith(node.cloneNode(true));
           else if(change==='audience')document.querySelector('main').dataset.projectVisibility='shared';
-          else node.dataset.messageId='different-version';
+          else {
+            const original=node.dataset.messageId;
+            node.dataset.messageId='different-version';
+            if(change==='reverted')setTimeout(()=>{node.dataset.messageId=original},55);
+          }
           fixture.changed=true;
         },65);
         setTimeout(()=>{send.disabled=false;fixture.enabled=true},300);

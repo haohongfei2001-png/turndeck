@@ -22,13 +22,20 @@ function validSources(items,quotes,sources){
     s===null||quotes.includes(i)&&typeof s.text==='string'&&typeof s.prompt==='string'&&typeof s.reply==='string'&&
     Number.isInteger(s.part)&&Number.isInteger(s.start));
 }
+// Stable per-draft identities make deletion independent of the ordinal, text
+// and delivery state of adjacent editors. Older groups need no migration write.
+const idsOf=row=>row.ids||row.items.map((_,i)=>'old-'+(row.expires?.[i]||row.until||0)+'-'+i);
+const flags=['pending','quotes','files','receipts'];
 function original(record, documentId) {
-  if (!record?.staged) return record ?? [];
-  const {items, pending, quotes=[], files=[], staged} = record;
-  if (documentId && staged.from === documentId) return {items,pending,quotes,files,sources:sourceList(record),expires:record.expires};
-  return {items:[...staged.items,...items],sources:[...sourceList(staged),...sourceList(record)],files:[...(staged.files||[]),...files.map(i=>i+staged.items.length)],expires:[...(staged.expires||[]),...(record.expires||[])],quotes:[...(staged.quotes||[]),...quotes.map(i=>i+staged.items.length)],pending:[
-    ...staged.pending,...pending.map(i => i + staged.items.length)
-  ]};
+  if (!record)return [];
+  if (!record.staged)return {...record,ids:idsOf(record)};
+  const {staged,...base}=record;
+  const current={...base,ids:idsOf(base),sources:sourceList(base)};
+  if(documentId&&staged.from===documentId)return current;
+  const result={items:[...staged.items,...base.items],ids:[...idsOf(staged),...current.ids],
+    sources:[...sourceList(staged),...current.sources],expires:[...(staged.expires||[]),...(base.expires||[])]};
+  for(const key of flags)result[key]=[...(staged[key]||[]),...(base[key]||[]).map(i=>i+staged.items.length)];
+  return result;
 }
 // Local recovery is available only to a recognised user in a regular chat.
 // Each tab leases its own record. Closing the tab (or restarting Chrome)
@@ -48,19 +55,45 @@ function prune(record,now=Date.now()){
   if(!record||!(record.until>now))return;
   const expires=record.expires??record.items.map(()=>record.until);
   const keep=record.items.map((_,i)=>i).filter(i=>expires[i]>now);
-  const index=ids=>keep.flatMap((old,i)=>ids?.includes(old)?[i]:[]);
-  const staged=prune(record.staged,now);
-  // Preserve a blank editor alongside a real draft, but it must never
-  // extend a lease's recovery deadline or outrank another tab's writing.
+  return project(record,keep,prune(record.staged,now));
+}
+// Rebuild every aligned field together. In particular a delivered original
+// must never reappear as an editable draft after a sibling is filtered out.
+function project(record,keep,staged){
+  const expires=record.expires??record.items.map(()=>record.until);
+  const ids=idsOf(record);
   let until=staged?.until||0;
   for(const i of keep)if(record.items[i]||record.quotes?.includes(i)||record.files?.includes(i))until=Math.max(until,expires[i]);
   if(!until)return;
-  return {...(record.from?{from:record.from}:{}),items:keep.map(i=>record.items[i]),expires:keep.map(i=>expires[i]),
-    sources:keep.map(i=>record.quotes?.includes(i)?record.sources?.[i]??null:null),
-    pending:index(record.pending),quotes:index(record.quotes),files:index(record.files),
+  const result={...(record.from?{from:record.from}:{}),items:keep.map(i=>record.items[i]),expires:keep.map(i=>expires[i]),
+    ids:keep.map(i=>ids[i]),sources:keep.map(i=>record.quotes?.includes(i)?record.sources?.[i]??null:null),
     until,...(staged?{staged}:{})};
+  for(const key of flags)result[key]=keep.flatMap((old,i)=>record[key]?.includes(old)?[i]:[]);
+  return result;
+}
+// If even a shrinking write fails, quarantine only the obsolete identities.
+// No message text is copied. A surviving marker is retried before any read,
+// including a read by a different tab after the original lease is released.
+const blocked=new Map(),blockPrefix='withdraw.';
+async function withhold(slot,ids){
+  const blockedIds=[...new Set([...(blocked.get(slot)||[]),...ids])];
+  if(!blockedIds.length)return;
+  blocked.set(slot,blockedIds);
+  const marker={[blockPrefix+slot]:blockedIds};
+  try{await local.set(marker)}
+  catch{await storage.set(marker)}
 }
 async function cleaned(key,record){
+  const excluded=blocked.get(key);
+  if(excluded){
+    let next;
+    if(record){
+      const old=original(record);
+      next=project(old,old.ids.flatMap((id,i)=>excluded.includes(id)?[]:[i]));
+    }
+    await commitGroup(key,next);
+    record=next;
+  }
   if(!record)return;
   const next=prune(record);
   if(!next)await local.remove(key);
@@ -70,7 +103,16 @@ async function cleaned(key,record){
 }
 async function cleanup() {
   const data=await local.get(null);
-  for(const key of Object.keys(data)){
+  const keys=storage.getKeys?await storage.getKeys():Object.keys(await storage.get(null));
+  const markers=keys.filter(k=>k.startsWith(blockPrefix));
+  const sessionMarkers=markers.length?await storage.get(markers):{};
+  for(const entries of [data,sessionMarkers]){
+    for(const [key,ids] of Object.entries(entries))if(key.startsWith(blockPrefix)&&Array.isArray(ids)){
+      const slot=key.slice(blockPrefix.length);
+      blocked.set(slot,[...(blocked.get(slot)||[]),...ids]);
+    }
+  }
+  for(const key of new Set([...Object.keys(data),...blocked.keys()])){
     if(key.startsWith(prefix))await cleaned(key,data[key]);
     if(/^(reading|activity)\./.test(key)&&data[key]?.until<=Date.now())await local.remove(key);
   }
@@ -86,9 +128,22 @@ if (local) {
 const lifetime=30*86400000;
 const settingsKey='recovery';
 const defaults={enabled:true,epoch:''};
-let settings;
-async function policy(){
-  return settings ??= (await local.get(settingsKey))[settingsKey] || defaults;
+// Reserve a constant-size preference slot before accepting normal drafts.
+// Disabling persistence must not itself need additional free storage.
+let settings,reserved=false;
+async function storePolicy(next){
+  const pad=' '.repeat(36-next.epoch.length+Number(next.enabled));
+  await local.set({[settingsKey]:{...next,pad}});
+  settings=next;reserved=true;
+}
+async function policy(reserve=false){
+  if(!settings){
+    const row=(await local.get(settingsKey))[settingsKey];
+    settings=row?{enabled:row.enabled,epoch:row.epoch}:defaults;
+    reserved=typeof row?.pad==='string';
+  }
+  if(reserve&&!reserved)await storePolicy(settings).catch(()=>{});
+  return settings;
 }
 async function available(scope){
   const claimed=new Set(Object.entries(await storage.get(null)).filter(([k])=>k.includes('.lease.')).map(([,slot])=>slot));
@@ -126,17 +181,16 @@ async function context(scope,slot,initial){
 }
 async function metadata(tab,message){
   const {scope,op,place,target}=message;
-  const prefs=await policy();
+  const prefs=await policy(op==='context');
   if(op!=='context'&&(message.epoch||'')!==prefs.epoch)return false;
   const {lease,slot}=await leaseFor(tab,scope);
   if(op==='context')return context(scope,slot,true);
   if(message.slot&&message.slot!==slot)return false;
   if(op==='groups'){
-    if(!prefs.enabled)return [];
     return (await available(scope)).map(({slot,record})=>({slot,edited:record.until-ttl,count:original(record).items.length}));
   }
   if(op==='switch'){
-    if(!prefs.enabled||message.slot!==slot)return;
+    if(message.slot!==slot)return;
     const next=(await available(scope)).find(g=>g.slot===target);
     if(!next)return;
     const data=await context(scope,target,false);
@@ -168,40 +222,109 @@ async function metadata(tab,message){
   }
   // Track the last selection separately. A short answer needs no scroll
   // record. Preserve useful offsets when upgrading the legacy combined list.
-  const rest=list.filter((_,i)=>i!==index);
+  // A shared answer has one position, including an intentional return to
+  // the top. Keep the chosen prompt as the last selection, not a stale peer.
+  const peers=!activity&&Array.isArray(message.sharedIds)&&message.sharedIds.includes(place[0])
+    ?new Set(message.sharedIds):null;
+  const rest=list.filter((p,i)=>i!==index&&(p[1]!==place[1]||!peers?.has(p[0])));
   const next=activity?{list:[place,...rest].slice(0,256),until:Date.now()+lifetime}:
     {last:place,list:[place,...rest].filter(p=>p[2]||p[3]).slice(0,24),until:Date.now()+lifetime};
   await local.set({[key]:next,[bookmark]:next});
   return activity?place:true;
 }
 async function manage(message){
-  const prefs=await policy();
+  const prefs=await policy(true);
   if(message.op==='status')return prefs;
   if(message.epoch!==prefs.epoch)return;
   const clear=message.op==='clear';
   const next={enabled:clear?prefs.enabled:message.enabled,epoch:crypto.randomUUID()};
-  const keys=local.getKeys?await local.getKeys():Object.keys(await local.get(null));
-  const remove=keys.filter(k=>k.startsWith(prefix)||clear&&/^(reading|activity)\./.test(k));
-  if(remove.length)await local.remove(remove);
-  // Discard leases and temporary copies too. Existing tabs retain live input
-  // but cannot rewrite cleared records from stale caches or delayed events.
-  const entries=await storage.get(null);
-  const temporary=Object.keys(entries).filter(k=>/^tab\.\d+\./.test(k));
-  if(temporary.length)await storage.remove(temporary);
-  await local.set({[settingsKey]:next});
-  settings=next;
+  if(clear){
+    const keys=local.getKeys?await local.getKeys():Object.keys(await local.get(null));
+    const remove=keys.filter(k=>k.startsWith(prefix)||k.startsWith(blockPrefix)||/^(reading|activity)\./.test(k));
+    if(remove.length)await local.remove(remove);
+    // Invalidate leases and guest copies only for explicit clearing.
+    // Choosing not to save new edits must leave old records and leases intact.
+    const entries=await storage.get(null);
+    const temporary=Object.keys(entries).filter(k=>/^tab\.\d+\./.test(k)||k.startsWith(blockPrefix));
+    if(temporary.length)await storage.remove(temporary);
+    blocked.clear();
+  }
+  await storePolicy(next);
+  if(!clear&&chrome.tabs.sendMessage){
+    const keys=storage.getKeys?await storage.getKeys():Object.keys(await storage.get(null));
+    const tabs=new Set(keys.map(key=>/^tab\.(\d+)\./.exec(key)?.[1]).filter(Boolean));
+    // Never send draft text, account IDs or conversation identifiers to other tabs.
+    await Promise.allSettled([...tabs].map(tab=>
+      chrome.tabs.sendMessage(Number(tab),{op:'retention',prior:prefs.epoch,...next})));
+  }
   return next;
+}
+function compact(record){
+  if(!record)return;
+  const result={...record};
+  if(!result.sources?.some(Boolean))delete result.sources;
+  for(const key of flags)if(!result[key]?.length)delete result[key];
+  if(result.staged)result.staged=compact(result.staged);
+  return result;
+}
+async function commitGroup(slot,next){
+  if(next)await local.set({[slot]:next});
+  else await local.remove(slot);
+  if(blocked.has(slot)){
+    await Promise.all([local.remove(blockPrefix+slot),storage.remove(blockPrefix+slot)]);
+    blocked.delete(slot);
+  }
+}
+// Once a full write fails, persist the unaffected rows and retire obsolete
+// copies first. Then try changed rows independently, smallest first. The usual
+// successful typing path still needs just one write and no extra reads.
+async function recoverSpace(slot,record,staged,originalIds){
+  const old=prune((await local.get(slot))[slot]);
+  const previous=staged?old?.staged:old;
+  const current=staged?record?.staged:record;
+  if(!current)return false;
+  const oldIds=previous?idsOf(previous):[];
+  const keep=[],attempt=[];
+  current.ids.forEach((id,i)=>{
+    const j=oldIds.indexOf(id);
+    const same=j>=0&&previous.items[j]===current.items[i]&&previous.expires[j]===current.expires[i]&&
+      flags.every(k=>!!previous[k]?.includes(j)===current[k].includes(i))&&
+      JSON.stringify(previous.sources?.[j]??null)===JSON.stringify(current.sources[i]);
+    (same?keep:attempt).push(i);
+  });
+  const selected=()=>{
+    const result=project(current,keep.slice().sort((a,b)=>a-b));
+    if(!staged)return compact(result);
+    return compact(project(record,record.items.map((_,i)=>i),result));
+  };
+  const missing=[];
+  if(!previous||keep.length!==oldIds.length||!staged&&old.staged){
+    const base=selected();
+    try{await commitGroup(slot,base)}
+    catch(error){
+      const unchanged=base?original(base).ids:[];
+      if(old)await withhold(slot,original(old).ids.filter(id=>!unchanged.includes(id)));
+      throw error;
+    }
+  }
+  const size=i=>current.items[i].length+(current.sources[i]?.text.length||0);
+  for(const i of attempt.sort((a,b)=>size(a)-size(b))){
+    keep.push(i);
+    try{await commitGroup(slot,selected())}
+    catch{keep.pop();missing.push(originalIds.indexOf(current.ids[i]))}
+  }
+  return missing.length?{missing}:true;
 }
 async function durable(tab, scope, op, value, sender, resume, message) {
   const prefs=await policy();
   if((message.epoch||'')!==prefs.epoch)return op==='read'?null:false;
-  if(!prefs.enabled)return temporary(tabKey(tab)+scope,op,value,sender,resume);
   const {slot}=await leaseFor(tab,scope);
   if(message.slot&&message.slot!==slot)return op==='read'?null:false;
   if (op === 'read') {
     const record=await cleaned(slot,(await local.get(slot))[slot]);
     return original(record, resume ? sender.documentId : null);
   }
+  if(blocked.has(slot))await cleaned(slot,(await local.get(slot))[slot]);
   const now=Date.now();
   value.expires=value.items.map((_,i)=>Math.min(value.expires?.[i]??now+ttl,now+ttl));
   value.until=Math.max(0,...value.expires);
@@ -214,9 +337,38 @@ async function durable(tab, scope, op, value, sender, resume, message) {
     value = {...base,until:Math.max(value.until,...(base.expires||[])), staged:{...value,from:sender.documentId}};
   }
   value=prune(value);
-  if (!value) await local.remove(slot);
-  else await local.set({[slot]:value});
-  return true;
+  if(!prefs.enabled){
+    // The document sends only unmodified draft identities when disabled.
+    // Also enforce the boundary here, even for a delayed or malformed sender.
+    const prior=prune((await local.get(slot))[slot]);
+    if(!prior||op==='stage')return true;
+    const old=original(prior),ids=value?.ids||[];
+    const keep=old.ids.flatMap((id,i)=>ids.includes(id)?[i]:[]);
+    let changed=keep.length!==old.items.length;
+    for(const key of ['pending','receipts']){
+      const count=old[key]?.length||0;
+      old[key]=old.ids.flatMap((id,i)=>old[key]?.includes(i)||value?.[key]?.includes(ids.indexOf(id))?[i]:[]);
+      if(old[key].length!==count)changed=true;
+    }
+    if(!changed)return true;
+    value=project(old,keep);
+  }
+  try{await commitGroup(slot,value);return true}
+  catch{
+    if(!value){
+      // An overwrite can succeed even if remove failed. Never restore a
+      // draft whose deletion could not be confirmed as an ordinary send.
+      try{await local.set({[slot]:{items:[],until:0}})}
+      catch(error){
+        const old=(await local.get(slot))[slot];
+        if(old)await withhold(slot,original(old).ids);
+        throw error;
+      }
+      return true;
+    }
+    if(!message.ids)throw Error('Legacy save failed');
+    return recoverSpace(slot,value,op==='stage',message.ids);
+  }
 }
 async function temporary(key,op,value,sender,resume){
   if(op==='read')return original((await storage.get(key))[key],resume?sender.documentId:null);
@@ -227,6 +379,10 @@ async function temporary(key,op,value,sender,resume){
   }else if(value.items.some(Boolean)||value.quotes.length||value.files?.length)await storage.set({[key]:value});
   else await storage.remove(key);
   return true;
+}
+function validIds(items,ids){
+  return ids===undefined||Array.isArray(ids)&&ids.length===items.length&&new Set(ids).size===ids.length&&
+    ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=80);
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if(sender.id===chrome.runtime.id&&local&&chrome.runtime.getURL&&
@@ -262,23 +418,23 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       return true;
     }
     if(op!=='read' && op!=='stage' && op!=='save')return;
-    const {items,pending=[],quotes=[],files=[],sources}=message;
-    if(op!=='read' && (!valid(items,pending)||!valid(items,quotes)||!valid(items,files)||!validSources(items,quotes,sources)))return;
+    const {items,pending=[],quotes=[],files=[],receipts=[],sources,ids}=message;
+    if(op!=='read' && (!valid(items,pending)||!valid(items,quotes)||!valid(items,files)||!valid(items,receipts)||!validIds(items,ids)||!validSources(items,quotes,sources)))return;
     const expires=message.expires;
     if(expires!==undefined&&(!Array.isArray(expires)||expires.length!==items?.length||!expires.every(Number.isFinite)))return;
-    run(serial,()=>durable(id,scope,op,{items,pending,quotes,files,sources,expires},sender,message.resume,message))
+    run(serial,()=>durable(id,scope,op,{items,pending,quotes,files,receipts,ids,sources,expires},sender,message.resume,message))
       .then(respond,()=>respond(op==='read'?null:false));
     return true;
   }
   if(!['read','save','stage'].includes(op))return;
-  const {items,pending=[],quotes=[],files=[],sources}=message;
-  if(op!=='read'&&(!valid(items,pending)||!valid(items,quotes)||!valid(items,files)||!validSources(items,quotes,sources)))return;
+  const {items,pending=[],quotes=[],files=[],receipts=[],sources,ids}=message;
+  if(op!=='read'&&(!valid(items,pending)||!valid(items,quotes)||!valid(items,files)||!valid(items,receipts)||!validIds(items,ids)||!validSources(items,quotes,sources)))return;
   // Guests and private tabs use session storage only, but a global clear
   // must invalidate queued writes there just as it does for regular chats.
   run(serial,async()=>{
     const {epoch}=local?await policy():defaults;
     if(op!=='read'&&(message.epoch||'')!==epoch)return false;
-    const data=await temporary(key,op,{items,pending,quotes,files,sources},sender,message.resume);
+    const data=await temporary(key,op,{items,pending,quotes,files,receipts,ids,sources},sender,message.resume);
     if(op!=='read'||!epoch)return data;
     return {...(Array.isArray(data)?{items:data}:data),epoch};
   }).then(respond,()=>respond(op==='read'?null:false));
