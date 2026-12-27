@@ -25,6 +25,8 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
       assert.equal(await count(), 0);
     } finally { await context.setOffline(false); }
     await eventually(async () => tab.evaluate(() => navigator.onLine), 'Reconnect');
+    await eventually(async () => await root.locator('.status').textContent() === '', 'Clear stale offline notice');
+    assert.equal(await count(), 0, 'Reconnecting should not retry a draft');
     await tab.evaluate(() => {
       const b = document.querySelector('form button');
       b.removeAttribute('data-testid');

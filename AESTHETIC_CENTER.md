@@ -69,6 +69,8 @@ Turndeck 的核心是让阅读、思考和继续问问题可以自然交替。�
 
 | 参考与可学习的机制 | 对 Turndeck 的具体启发与边界 |
 | --- | --- |
+| [Linear 的界面调整](https://linear.app/now/behind-the-latest-design-refresh) 与 [Things 的就地编辑](https://culturedcode.com/things/features/) | 两栏列表挨在一起时，先降低重复边框和次要动作的存在感。问题选中留在原卡，编辑焦点留在当前稿。鼠标移入或键盘聚焦才显出次要操作，位置一直保留。没有悬停能力时要直接看得见。 |
+| [iA 的响应式排版](https://ia.net/topics/responsive-typography-the-basics)、[Readwise Reader 的阅读宽度](https://docs.readwise.io/reader/docs/faqs/appearance) 与 [W3C 中文排版需求](https://www.w3.org/TR/clreq/) | 按历史栏占用后的净宽来分配阅读空间。用实际字形判断中文标点、链接和换行能否与第三行的「展开」共存。同一段话在不同系统可能换行不同，不能用字符数估算编辑框高度。 |
 | [Firefox 官方侧栏与竖排标签页](https://support.mozilla.org/en-US/kb/use-sidebar-access-tools-and-vertical-tabs) | 在独立列表中快速定位和访问内容，主视图保持空间。Turndeck 的问题有完整语义、发送后有共同对话上下文，不能仿造成浏览器关闭标签或管理标签。问题卡片和阅读历史的关系始终独立考虑。结合所有者原先对 Chrome/Edge 竖排标签的观察进行实物比较。 |
 | [Apple Human Interface Guidelines – Split views](https://developer.apple.com/design/human-interface-guidelines/split-views) | 学习主从视图关系以及宽/紧凑布局的转化。Turndeck 有原生历史导航、当前对话问题、回答三层，需要特别检查窄窗及第一帧对齐。无需模仿 macOS 外观或系统窗口尺寸。 |
 | [Nielsen Norman Group – Ten usability heuristics](https://www.nngroup.com/articles/ten-usability-heuristics/) | 从及时反馈、自然语义、用户掌控、可撤销与识别成本检查发送、选题、展开、查找、错误恢复。它是启发式判断，不能用抽象条目代替实测。极简不意味去掉必须的回复状态和恢复动作。 |
@@ -80,6 +82,8 @@ Turndeck 的核心是让阅读、思考和继续问问题可以自然交替。�
 
 ## 已形成的经验
 
+- **短稿和长稿的分界由文字与操作能否并排决定。** 空稿写第一个字，箭头和上方问题应留在原处。放不下时，先让工具整组移到下面，给文字完整行宽。用[同一组草稿](tests/composition.cjs)从短到长、删回短句，并在两份之间移动指针，检查箭头是否仍跟着正确的草稿。
+- **选中的题和正在找的题可能不同。** 在列表中段拖宽时，先前几十张卡各少一行，累计差距足以让用户失去位置。选中题可见时保留它的相对位置，已经滚远时保留眼前的题。离屏提醒要在列表外有自己的位置，直接 [点击最后一题的中心](tests/focus-rail.cjs) 比看截图更容易发现误触。
 - **两个列表不能各自抢占主界面。** 历史导航与当前对话的问题导航都很有用。首版右栏出现过原生侧栏遮挡正文。当前左栏在真实宽窗已能共存，后续要比较小屏、缩放、历史栏开合和宽内容的中间状态。空间不足时先设计任务连续性，再考虑隐藏哪一栏。
 - **三行是信息完整度与浏览效率之间的约定。** 它来自所有者反馈，短问题自然收紧、真正溢出才有展开。展开要能直接操作，不把题目选择与展开绑定。卡片局部样式以长中文实际阅读为基准。
 - **保留阅读意味着保留内容关系。** 0.1.1 在真实生成中证明同像素位置可以保持，0.1.3 引入可见正文的文字锚点。可变宽度、异步图表和字体重排下，语义位置比旧像素值重要。还要检查[首次进入分栏前后能否读到同一句话](ISSUE_CENTER.md#td-i26)、[展开查找结果时能否继续看到命中词](ISSUE_CENTER.md#td-i32)，以及[发送确认前后能否直接复制已选中的文字](ISSUE_CENTER.md#td-i25)。这些细节决定用户需不需要重新寻找内容。
