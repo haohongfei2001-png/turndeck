@@ -225,7 +225,9 @@
         box-shadow:none; animation:none }
       button:focus-visible { outline:2px dashed Highlight }
     }
-    @media (prefers-reduced-motion:reduce) { * {transition:none!important} .turn.busy:before,.has-progress:before { animation:none } }
+    :host([data-theme-change]) :is(button,.card,.draft), :host([data-theme-change]) .resize-handle::after {
+      transition:none!important }
+    @media (prefers-reduced-motion:reduce) { *,*::before,*::after {transition:none!important;animation:none!important} }
   `;
   const openPath='M4 5h16v14H4z M11 5v14 M7 9h1 M7 12h1';
   const penPath='M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7 M10 14l1-4 8-8 3 3-8 8z';
@@ -408,14 +410,52 @@
   handle.setAttribute('aria-orientation','vertical');
   handle.title=t('拖动调整宽度，双击复原','Drag to resize, double click to reset');
   handle.setAttribute('aria-label',handle.title);
+  // Keep distant cards at their measured height while resizing. They stay in
+  // the list and in the accessibility tree. Reconcile once when the drag ends.
+  const deferredCards=new Set<El>();
+  function deferDistantCards(){
+    const box=nav.getBoundingClientRect();
+    if(nav.scrollHeight<3*box.height)return;
+    const distant=[];
+    for(const {card} of rows.values()){
+      if(card.hidden)continue;
+      const rect=card.getBoundingClientRect();
+      if(rect.bottom<box.top-box.height || rect.top>box.bottom+box.height)
+        distant.push({card,height:rect.height});
+    }
+    for(const {card,height} of distant){
+      card.style.containIntrinsicBlockSize=height+'px';
+      card.style.contentVisibility='auto';
+      deferredCards.add(card);
+    }
+  }
+  function finishResize(){
+    if(!deferredCards.size)return;
+    const box=nav.getBoundingClientRect();
+    // One probe can fall into the gutter between two questions.
+    const hit=(offset:number)=>shadow.elementFromPoint(box.left+box.width/2,box.top+offset)?.closest<El>('.card');
+    const anchor=hit(24)??hit(40);
+    const top=anchor?.getBoundingClientRect().top;
+    for(const card of deferredCards){
+      card.style.removeProperty('contain-intrinsic-block-size');
+      card.style.removeProperty('content-visibility');
+    }
+    deferredCards.clear();
+    measureCards();
+    if(anchor&&top!==undefined)nav.scrollTop+=anchor.getBoundingClientRect().top-top;
+    updateUnread();
+  }
   let dragStart=0, startWidth=0;
   handle.onpointerdown=e=>{
     if(e.button!==0)return;
     handle.setPointerCapture(e.pointerId);dragStart=e.clientX;startWidth=aside.offsetWidth;
+    deferDistantCards();
   };
   handle.onpointermove=e=>{
     if(handle.hasPointerCapture(e.pointerId))adjustWidth(startWidth+e.clientX-dragStart);
   };
+  handle.onlostpointercapture=finishResize;
+  nav.addEventListener('scroll',finishResize,{passive:true});
   handle.ondblclick=()=>adjustWidth(0);
   handle.onkeydown=e=>{
     if(e.key==='Enter')adjustWidth(0);
@@ -1201,7 +1241,7 @@
     if(!active||aside.hidden)return;
     // A streaming answer or a draft growing by one line need not reflow every card.
     const metric=nav.clientWidth-2*Math.round(parseFloat(getComputedStyle(nav).paddingLeft))+(innerHeight>800?1000:0);
-    const dirty=[...rows.values()].filter(r=>!r.card.hidden&&r.measured!==metric);
+    const dirty=[...rows.values()].filter(r=>!r.card.hidden&&r.measured!==metric&&!deferredCards.has(r.card));
     if(!dirty.length)return;
     const full=dirty.map(({card})=>card.classList.contains('full'));
     const anchor=nav.scrollTop;
@@ -1214,7 +1254,7 @@
       item.measured=metric;
       item.expand.hidden=!clipped[i];
       item.card.classList.toggle('clipped',clipped[i]);
-      setExpanded(item,full[i]&&clipped[i]);
+      if(full[i])setExpanded(item,clipped[i]);
       if(item.hit)paintMatch(item);
     });
     updateLongCards();
@@ -1404,7 +1444,7 @@
     const overlay=useDoc?0:Math.max(0,left-Math.round(main!.getBoundingClientRect().left));
     // Leave a real gutter for Restore when collapsed. It must not intercept
     // a click on a citation, heading or link at the edge of the answer.
-    html.style.setProperty('--td-space',(overlay+(narrow?0:panelOpen?width:46))+'px');
+    scroller!.style.setProperty('--td-space',(overlay+(narrow?0:panelOpen?width:46))+'px');
     html.style.setProperty('--td-gutter',narrow?'0px':'26px');
     html.style.setProperty('--td-left',left+'px');
     html.style.setProperty('--td-bottom',narrow?'60px':'0px');
@@ -1522,7 +1562,7 @@
     rememberPosition();
     scroller?.removeEventListener('scroll',rememberPosition);
     appliedScroll=-1;
-    active=false;streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
+    active=false;finishResize();streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
     watchedSidebar?.removeAttribute('data-td-edge');watchedSidebar=null;
     clearTimeout(answerTimer);waitingForAnswer=false;waitingId='';awaiting.hidden=true;
     delete html.dataset.tdActive;
@@ -1532,7 +1572,8 @@
       const attr='data-td-'+name;
       for(const el of all('['+attr+']'))el.removeAttribute(attr);
     }
-    for(const prop of ['--td-left','--td-space','--td-top','--td-bg','--td-bottom','--td-gutter'])html.style.removeProperty(prop);
+    scroller?.style.removeProperty('--td-space');
+    for(const prop of ['--td-left','--td-top','--td-bg','--td-bottom','--td-gutter'])html.style.removeProperty(prop);
     aside.hidden=utility.hidden=bar.hidden=shade.hidden=restore.hidden=true;
     menu(false);resetSearch();entry.hidden=false;
     if(scroller?.isConnected && route()===key) {
@@ -1618,7 +1659,10 @@
       if(zh!==chinese())refreshLanguage();
       const night=dark();
       if(host.hasAttribute('data-dark')!==night) {
+        // Apply text and surfaces together. Cross-fading opposite palettes briefly erases the text.
+        host.setAttribute('data-theme-change','');
         host.toggleAttribute('data-dark',night);
+        requestAnimationFrame(()=>host.removeAttribute('data-theme-change'));
         if(active)geometry();
       }
       if(!key||!m||!e||!surface(m,e,key,true)||innerWidth<310||innerHeight<340) {

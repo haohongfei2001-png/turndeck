@@ -35,8 +35,8 @@
 | TD-004 | P1 · 待验 | **复杂内容与分支配对正确性。** 合成页面覆盖编辑、重新生成、隐藏分支、空消息、工具和思考消息、附件、代码、公式、表格和引用。遇到归属不明的独立消息恢复原页面。在登录态用大量公式、代码、图片、文件及工具结果实测。编辑历史问题、重新生成、切换回答分支后，检查问题原文与当前分支回答一一对应，复制、引用、反馈可用，继续追问不另开分支。 [I07](ISSUE_CENTER.md#td-i07) · [I08](ISSUE_CENTER.md#td-i08) · [I18](ISSUE_CENTER.md#td-i18) · [I06](ISSUE_CENTER.md#td-i06) · [I24](ISSUE_CENTER.md#td-i24) · [I28](ISSUE_CENTER.md#td-i28) · [I29](ISSUE_CENTER.md#td-i29) · [I33](ISSUE_CENTER.md#td-i33) |
 | TD-005 | P1 · 待验 | **网页生命周期与故障隔离。** 已有合成证据表明网址变化时旧框关闭，浏览器后退、原生编辑、页面重建与移除扩展界面能恢复。已验证地址或页面先变、表单晚到时的入口和提交保护。实测历史直达、页面虚拟化、停用和升级中断。模拟 ChatGPT 更换页面结构、控件延迟或缺失，验证自动进入分栏不会遮盖原页、误发或清除偏好，原输入、附件、阅读位置及控件可恢复。 [I01](ISSUE_CENTER.md#td-i01) · [I04](ISSUE_CENTER.md#td-i04) · [I07](ISSUE_CENTER.md#td-i07) · [I08](ISSUE_CENTER.md#td-i08) · [I36](ISSUE_CENTER.md#td-i36) · [I37](ISSUE_CENTER.md#td-i37) |
 | TD-006 | P1 · 待验 | **连续阅读与弹性布局边界。** 首开重排、选区、每答横滚位置、上方图片加载与收起、历史补载、原生栏开合、矮窗同时查找与放大草稿均有合成回归。另验访客页宽窄切换与恢复。登录后结合 TD-009 实测历史栏动画、文本选择、缩放、持续拖宽和外接屏。检查过渡中间帧、当前段落、输入焦点与光标，不能只看最终截图。 [I06](ISSUE_CENTER.md#td-i06) · [I09](ISSUE_CENTER.md#td-i09) · [I10](ISSUE_CENTER.md#td-i10) · [I12](ISSUE_CENTER.md#td-i12) · [I13](ISSUE_CENTER.md#td-i13) · [I14](ISSUE_CENTER.md#td-i14) · [I16](ISSUE_CENTER.md#td-i16) · [I17](ISSUE_CENTER.md#td-i17) · [I25](ISSUE_CENTER.md#td-i25) · [I26](ISSUE_CENTER.md#td-i26) · [I27](ISSUE_CENTER.md#td-i27) · [I28](ISSUE_CENTER.md#td-i28) · [I29](ISSUE_CENTER.md#td-i29) · [I31](ISSUE_CENTER.md#td-i31) · [I32](ISSUE_CENTER.md#td-i32) · [I34](ISSUE_CENTER.md#td-i34) |
-| TD-007 | P1 · 待核 | **长对话与持续性能。** 120 轮合成导航通过。另用 450 轮合成对话，更新隐藏回答、思考文字和生成中样式，每组逐帧更新 40 次，整段消息查询由上轮的每组 20 次降至 0 次。此结果只衡量这些操作的扫描次数。登录后在已有数百轮的真实对话中连续切题、补载历史、滚动、编辑多稿和生成。用相同内容与原生页面对照响应延迟、掉帧、CPU 和内存增量，结合多标签、多日使用检查累积退化。 [I16](ISSUE_CENTER.md#td-i16) |
-| TD-008 | P1 · 待验 | **自然可达与输入可访问性。** 浏览器回归覆盖键盘焦点循环和返回、输入法合成事件、减少动效、模拟强制色、等待与多条离屏未读提示、可见的错误反馈和浅色提示字。实体指针、系统中文输入法、屏幕阅读器与缩放仍待实测。 [I05](ISSUE_CENTER.md#td-i05) · [I06](ISSUE_CENTER.md#td-i06) · [I10](ISSUE_CENTER.md#td-i10) · [I11](ISSUE_CENTER.md#td-i11) · [I19](ISSUE_CENTER.md#td-i19) · [I20](ISSUE_CENTER.md#td-i20) · [I25](ISSUE_CENTER.md#td-i25) · [I30](ISSUE_CENTER.md#td-i30) · [I35](ISSUE_CENTER.md#td-i35) · [I38](ISSUE_CENTER.md#td-i38) |
+| <a name="td-007"></a>TD-007 | P1 · 待核 | **长对话与持续性能。** 按[性能与体验中心](PERFORMANCE_CENTER.md)执行。120 轮合成导航通过。另用 450 轮合成对话，更新隐藏回答、思考文字和生成中样式，每组逐帧更新 40 次，整段消息查询由上轮的每组 20 次降至 0 次。此结果只衡量这些操作的扫描次数。登录后在已有数百轮的真实对话中连续切题、补载历史、滚动、编辑多稿和生成。用相同内容与原生页面对照响应延迟、掉帧、CPU 和内存增量，结合多标签、多日使用检查累积退化。 [I16](ISSUE_CENTER.md#td-i16) · [I49](ISSUE_CENTER.md#td-i49) |
+| TD-008 | P1 · 待验 | **自然可达与输入可访问性。** 浏览器回归覆盖键盘焦点循环和返回、输入法合成事件、减少动效、模拟强制色、等待与多条离屏未读提示、可见的错误反馈和浅色提示字。实体指针、系统中文输入法、屏幕阅读器与缩放仍待实测。 [I48](ISSUE_CENTER.md#td-i48) · [I05](ISSUE_CENTER.md#td-i05) · [I06](ISSUE_CENTER.md#td-i06) · [I10](ISSUE_CENTER.md#td-i10) · [I11](ISSUE_CENTER.md#td-i11) · [I19](ISSUE_CENTER.md#td-i19) · [I20](ISSUE_CENTER.md#td-i20) · [I25](ISSUE_CENTER.md#td-i25) · [I30](ISSUE_CENTER.md#td-i30) · [I35](ISSUE_CENTER.md#td-i35) · [I38](ISSUE_CENTER.md#td-i38) |
 | TD-009 | P1 · 待开发 | **三栏与多稿精修。** 0 版已验中英文、明暗切换、展开、查找、收起草稿、窄窗和连续过渡。沿用现有视觉语言，按[设计中心](DESIGN_CENTER.md)与[审美中心](AESTHETIC_CENTER.md)在同内容、同缩放下对照原生和改动前后。以 1146px 双侧栏展开、1420px 宽窗和 700px 窄窗为样例，比较正文净宽、公式代码可读性、长问题前三行与展开入口、中文标点及多稿占用。兼顾不同像素密度。选题、编辑、发送保持直接可达，不靠缩小文字或新增装饰解决拥挤。 [I12](ISSUE_CENTER.md#td-i12) · [I13](ISSUE_CENTER.md#td-i13) · [I14](ISSUE_CENTER.md#td-i14) · [I18](ISSUE_CENTER.md#td-i18) · [I19](ISSUE_CENTER.md#td-i19) · [I20](ISSUE_CENTER.md#td-i20) · [I33](ISSUE_CENTER.md#td-i33) · [I36](ISSUE_CENTER.md#td-i36) · [I37](ISSUE_CENTER.md#td-i37) · [I38](ISSUE_CENTER.md#td-i38) |
 | TD-010 | P1 · 待开发 | **记住用户选择的显示方式。** 0 版需在已有回答的页面手动进入。按[分栏偏好与原生入口](DESIGN_CENTER.md#分栏偏好与原生入口)实测首次开启、切历史、刷新、重开、新对话首问。能分栏时无需再次点击，无重复输入框、跳读或抢焦点。收栏、临时使用附件或语音、故障回退不重置偏好，明确退出后不自动开启。分开核对当前对话的读点、选题和草稿。保留草稿预览、查找恢复与窄窗退出。 [I11](ISSUE_CENTER.md#td-i11) · [I15](ISSUE_CENTER.md#td-i15) · [I17](ISSUE_CENTER.md#td-i17) · [I26](ISSUE_CENTER.md#td-i26) · [I27](ISSUE_CENTER.md#td-i27) · [I31](ISSUE_CENTER.md#td-i31) · [I32](ISSUE_CENTER.md#td-i32) · [I34](ISSUE_CENTER.md#td-i34) · [I35](ISSUE_CENTER.md#td-i35) |
 | TD-011 | P1 · 待验 | **隐私、权限及发布前兼容性。** 本轮权限仍只用 storage，网页匹配范围限 chatgpt.com。后台脚本测试覆盖来源、框架、扩展身份、消息格式和标签隔离。配合 TD-002 明确保留期限、清除入口及存储失败时的真实提示。验证同一浏览器切换账号、退出登录、身份不明时不展示或覆盖他人旧稿。核实访客、临时对话、隐私窗口不意外留存。检查权限变更、停用后恢复、日志与网络活动，恢复数据仅存本机，不同步。 [I01](ISSUE_CENTER.md#td-i01) · [I21](ISSUE_CENTER.md#td-i21) · [I22](ISSUE_CENTER.md#td-i22) |
@@ -47,6 +47,18 @@
 | TD-016 | P1 · 待开发 | **[用原生功能继续同一稿](DESIGN_CENTER.md#接续原生输入)。** 对照普通返回原页与主动带稿使用原生输入。先写长稿，再用图片、附件或语音，无需自行复制文字。原框已有字、附件、录音或状态不明时不覆盖、不拼接、不误发。取消后原稿可继续编辑，成功只清理对应一稿，其他草稿、引用和读点保留。 |
 | TD-017 | P1 · 待开发 | **[主动导航和新内容提示](DESIGN_CENTER.md#阅读区)。** 从第 3 轮跳到第 80 轮后一步返回原段和列表位置。相邻问题可直接选择，滚到底不自动翻页。切回原页主动读到别处再进分栏，以新位置为准，临时用原生输入则保留原处。生成中途离开后新增正文才再次提示，无新增或只重排时保持安静。 [I46](ISSUE_CENTER.md#td-i46) · [I47](ISSUE_CENTER.md#td-i47) |
 | TD-018 | P2 · 待开发 | **[按原文查找并定位](DESIGN_CENTER.md#问题栏)。** 仅在用户查找时匹配当前对话已加载的问题和回答。八条相同问题中只有一份回答包含目标词，结果保留原题，主动选中后直达对应段落。无回答预览、摘要或悬停浮层。验证取消查找不跳读，选定后清空查找不撤销选择。 |
+
+## 0 版性能初测
+
+2026-12-27，在 [f85f597](https://github.com/haohongfei2001-png/turndeck/commit/f85f597d7789ea86cf164605c2c49ea13906f9dc) 基础上加入[性能与体验中心](PERFORMANCE_CENTER.md)与 `npm run perf`。本次 Mac 的 Chrome for Testing 153 在独立临时配置中加载完整扩展，四个运行文件与云端构建一致。下表仅为离线合成页面的诊断结果。
+
+| 场景 | 已直接看到的结果 | 结论 |
+| --- | --- | --- |
+| 三组对话 | 每组 40 次选题、后台正文更新中 72 个字符输入、72 步反向拖宽并在新宽度松手。选中与正文对应，文字与焦点保留，问题栏右边缘与正文容器的最大接缝为 0 px | 本轮合成功能断言通过 |
+| 刷新节奏 | 3、120、450 轮无扩展组的空闲帧间隔中位数分别为 83.3、99.9、66.6 ms。分栏各组均约 100 ms | 六组均被脚本标记为环境受限，无法据此比较原生速度或评定 60 / 120 Hz 手感 |
+| 数百轮压力 | [拖动期间的重复测量减少](ISSUE_CENTER.md#td-i49)。450 轮时，松手至布局核对仍有一次 267.6 ms 的样本。云端页面脚本也观察到切题和输入慢样本 | **待验，优先看首次打开、松手与连续切题。** 区分主线程开销与环境调度，再同场比较。单次样本不作分位数或线上性能结论 |
+
+TD-007 仍需在正常刷新率的前台实屏对照同一份真实 ChatGPT 长对话，补查原生输入、滚动、复制、生成、后台 CPU 与多日内存。按[判定方法](PERFORMANCE_CENTER.md#如何取得可信结果)记录每项结果。没有证据支持已达到或超过原生流畅度。
 
 ## 常设回归与已结基线
 

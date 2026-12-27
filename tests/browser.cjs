@@ -498,7 +498,7 @@ async function run(page) {
     const recovery=await context.newPage();
     try { await require('./recovery.cjs')(recovery,url,worker,assert,eventually); }
     finally { await recovery.close(); }
-    for(const name of ['boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','continuity']){
+    for(const name of ['boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','theme-motion','resize-motion','continuity']){
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
       try { await require('./'+name+'.cjs')(page, url, otherUrl, assert, eventually); }

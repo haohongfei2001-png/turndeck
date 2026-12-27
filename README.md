@@ -8,6 +8,7 @@
 - [任务中心](TASK_CENTER.md) — 研发方向、待核风险、实测范围和后续工作。
 - [设计中心](DESIGN_CENTER.md) — 产品边界、界面与交互要求、验收标准。
 - [审美中心](AESTHETIC_CENTER.md) — 设计判断、优秀实践和持续精修。
+- [性能与体验中心](PERFORMANCE_CENTER.md) — 原生对照、响应时限、逐帧动效与实际手感的验收依据。
 - [开发入口](AGENTS.md) — 每轮开发如何使用各中心。
 
 ## 版本与安装
@@ -54,8 +55,11 @@ macOS 上可双击 `preview.command` 在独立的 Chrome for Testing 窗口预�
 ```sh
 npx playwright install chromium
 npm test
+npm run perf
 ```
 
-测试加载完整的 Manifest V3 扩展，使用临时浏览器配置和本地合成对话。网页请求由测试拦截，不向 ChatGPT 提交问题。也可以通过环境变量 `CHROMIUM_PATH` 指定支持加载解压扩展的 Chromium 或 Chrome for Testing 可执行文件。
+`npm test` 检查功能和交互。`npm run perf` 分别在无扩展与分栏状态测合成对话，输出首开、切题、生成时输入和连续拖宽的诊断数据。如何判断环境受限、复核真实上屏和线上原生差距，见[性能与体验中心](PERFORMANCE_CENTER.md#如何取得可信结果)。
+
+分栏测试加载完整的 Manifest V3 扩展，使用临时浏览器配置和本地合成对话。网页请求由测试拦截，不向 ChatGPT 提交问题。也可以通过环境变量 `CHROMIUM_PATH` 指定支持加载解压扩展的 Chromium 或 Chrome for Testing 可执行文件。
 
 在独立的 Chrome for Testing 中，运行 `node tests/upgrade.cjs /absolute/path/to/old/extension` 可验收已解压扩展从旧构建升级到当前构建。两份构建都需已有编译产物。脚本只在临时配置和临时扩展副本中操作。
