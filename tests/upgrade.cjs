@@ -8,7 +8,9 @@ const { chromium } = require('playwright');
 
 const previous = process.argv[2], current = path.resolve(__dirname, '../extension');
 const url = 'https://chatgpt.com/c/9308a578-d2e7-477e-a2ea-685a1d094a77';
-const html = fs.readFileSync(path.join(__dirname, 'fixture.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, 'fixture.html'), 'utf8')
+  .replace('<html lang="zh-CN">','<html lang="zh-CN" data-user-id="upgrade-fixture">')
+  .replace('data-logged-out','');
 function manifest(dir) {
   const data = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   assert.equal(data.name, 'Turndeck');
@@ -79,6 +81,16 @@ async function check(context, live, staged) {
   const worker = await installed(context);
   const old = await identity(worker);
   assert.equal(old.version,manifest(previous).version);
+  const migrate=old.version_name==='0'&&old.version==='0.2.0';
+  if(migrate){
+    await draft.fill('升级前写的第一份');
+    await root.locator('[data-td-add]').click();
+    await panel.locator('textarea').last().fill('另一份未发稿');
+    const saved=()=>worker.evaluate(async()=>Object.entries(await chrome.storage.local.get(null))
+      .some(([key,v])=>key.startsWith('draft.')&&v.items?.[1]==='另一份未发稿'));
+    for(let i=0;i<80&&!await saved();i++)await page.waitForTimeout(40);
+    assert.ok(await saved(),'The old build must persist both drafts before upgrade');
+  }
   console.log('Loaded previous reader',old.version);
 
   // A stable unpacked path keeps the extension identity. Replace only our temporary copy.
@@ -112,7 +124,13 @@ async function check(context, live, staged) {
   console.log('Replacement worker ready',ready.version_name,ready.version);
   await page.reload();
   assert.equal(loads,2);
-  await root.locator('.entry').click();
+  if(migrate){
+    await panel.waitFor();
+    await panel.locator('textarea').nth(1).waitFor();
+    assert.deepEqual(await panel.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),
+      ['升级前写的第一份','另一份未发稿']);
+    console.log('PASS · split preference and both unsent drafts restored from 0');
+  }else await require('./enter.cjs')(root.locator('.entry'));
   await draft.fill('升级后继续编辑');
   const next = await identity(await installed(context));
   assert.equal(next.id,old.id);

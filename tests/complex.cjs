@@ -66,7 +66,18 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
       img.alt='image-'+i;body.append(img);append('assistant','结果 '+i);
     }
   });
-  await root.locator('.material').last().click();
+  const picture=root.locator('.material').last();
+  await picture.waitFor();
+  // The same native image can initially show a placeholder, then load its real pixels.
+  await p.locator('img[alt="image-1"]').evaluate(async img=>{
+    img.src='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="red"/></svg>');
+    await img.decode();
+  });
+  await eventually(()=>picture.evaluate(el=>{
+    const canvas=el.querySelector('canvas');
+    return canvas?.getContext('2d').getImageData(20,20,1,1).data[0]===255;
+  }),'A late native image must replace the original thumbnail');
+  await picture.click();
   await entry.waitFor();assert.ok(await p.locator('img[alt="image-1"]').isVisible());
   await entry.click();await root.locator('.material').first().click();
   assert.ok(await p.locator('img[alt="image-0"]').isVisible());

@@ -62,7 +62,10 @@ module.exports = async function verifySession() {
     async remove(keys){for(const k of [keys].flat())map.delete(k)}
   });
   chrome.storage={session:store(db),local:store(persistent)};
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/session.js'),'utf8'),{chrome,crypto:require('node:crypto').webcrypto});
+  let now=Date.now();
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/session.js'),'utf8'),{
+    chrome,crypto:require('node:crypto').webcrypto,Date:{now:()=>now}
+  });
   const scope='1'.repeat(64);
   const send=(op,extra={},incognito=false)=>new Promise(resolve=>{
     assert.equal(receive({op,key,scope,...extra},{...sender,tab:{id:42,incognito}},resolve),true);
@@ -84,13 +87,20 @@ module.exports = async function verifySession() {
   await retry('stage',{items:['next']});
   assert.equal((await retry('read',{resume:true})).items.join(),'original');
   assert.equal((await send('read')).items.join(),'next,original');
+  const deadline=(await retry('read',{resume:true})).expires[0];
+  await retry('stage',{items:[]});
+  const cleared=await retry('read',{resume:true});
+  assert.equal(cleared.items.join(),'original','Clearing temporary typing must not delete unread drafts');
+  assert.equal(cleared.expires[0],deadline);
+  assert.equal(cleared.pending.join(),'0');assert.equal(cleared.quotes.join(),'0');
+  await retry('stage',{items:['next']});
   const alternate='2'.repeat(64);
   const transfer=(tab,op,extra={})=>new Promise(resolve=>
     receive({op,key,scope:alternate,...extra},{...sender,tab:{id:tab}},resolve));
-  const expires=[Date.now()+50000,Date.now()+86400000];
+  const expires=[now+50000,now+86400000];
   await transfer(200,'save',{items:['expire','keep'],expires,quotes:[1],pending:[1]});
   const pair=[...persistent.values()].find(r=>r.items.includes('expire'));
-  pair.expires[0]=Date.now()-100;
+  pair.expires[0]=now-100;
   const originalRemove=chrome.storage.session.remove;
   chrome.storage.session.remove=async keys=>{await new Promise(r=>setTimeout(r,45));return originalRemove(keys)};
   close(200);
@@ -98,6 +108,24 @@ module.exports = async function verifySession() {
   assert.equal(restored.items.join(),'keep');assert.equal(restored.pending.join(),'0');
   assert.equal(restored.quotes.join(),'0');assert.equal(restored.expires[0],expires[1]);
   chrome.storage.session.remove=originalRemove;
+  // A blank added in an older tab must not take priority over a newer draft.
+  await transfer(202,'save',{items:['older',''],expires:[now+100,now+600]});
+  await transfer(203,'save',{items:['newer'],expires:[now+400]});
+  close(202);close(203);
+  assert.equal((await transfer(204,'read')).items.join(),'newer');
+  now+=100;
+  assert.equal((await transfer(205,'read')).length,0,'A blank alone cannot keep a record alive');
+  assert.ok(![...persistent.values()].some(r=>r.items.includes('older')),'Remove expired unclaimed drafts on read');
+  await transfer(205,'save',{items:[''],quotes:[0],expires:[now+100]});
+  assert.equal((await transfer(205,'read')).quotes.join(),'0','A quote without text is meaningful');
+  const place=['question-id','reply-id',234,0,-1,0];
+  await transfer(205,'place',{place});
+  assert.equal((await transfer(205,'place'))[0][2],234);
+  const bookmark='reading.'+alternate;
+  persistent.get(bookmark).until=now;
+  assert.equal((await transfer(205,'place')).length,0);
+  assert.equal(persistent.has(bookmark),false,'Remove expired reading information on read');
+  console.log('PASS · interrupted edit cancellation, meaningful draft order and in-session expiry');
   chrome.storage.local.set=async()=>{throw new Error('quota')};
   assert.equal(await send('save',{items:['fail']}),false);
   assert.equal((await send('read')).items.join(),'next,original');

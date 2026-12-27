@@ -41,16 +41,20 @@ function prune(record,now=Date.now()){
   const keep=record.items.map((_,i)=>i).filter(i=>expires[i]>now);
   const index=ids=>keep.flatMap((old,i)=>ids?.includes(old)?[i]:[]);
   const staged=prune(record.staged,now);
-  if(!keep.length&&!staged)return;
+  // Preserve a blank editor alongside a real draft, but it must never
+  // extend a lease's recovery deadline or outrank another tab's writing.
+  let until=staged?.until||0;
+  for(const i of keep)if(record.items[i]||record.quotes?.includes(i))until=Math.max(until,expires[i]);
+  if(!until)return;
   return {...(record.from?{from:record.from}:{}),items:keep.map(i=>record.items[i]),expires:keep.map(i=>expires[i]),
     pending:index(record.pending),quotes:index(record.quotes),
-    until:Math.max(staged?.until||0,...keep.map(i=>expires[i])),...(staged?{staged}:{})};
+    until,...(staged?{staged}:{})};
 }
 async function cleaned(key,record){
   if(!record)return;
   const next=prune(record);
   if(!next)await local.remove(key);
-  else if(next.items.length!==record.items.length||next.staged?.items.length!==record.staged?.items.length)
+  else if(next.until!==record.until||next.items.length!==record.items.length||next.staged?.items.length!==record.staged?.items.length)
     await local.set({[key]:next});
   return next;
 }
@@ -80,8 +84,12 @@ async function durable(tab, scope, op, value, sender, resume) {
     // If another window was also closed, its drafts stay separate and are
     // recoverable in a second tab. Do not mix lists or merge by text.
     const data = await local.get(candidates);
-    slot = candidates.filter(k => data[k]?.until > Date.now())
-      .sort((a,b) => data[b].until - data[a].until)[0] || group + crypto.randomUUID();
+    let newest=0;
+    for(const k of candidates){
+      const record=await cleaned(k,data[k]);
+      if(record?.until>newest){newest=record.until;slot=k}
+    }
+    slot ||= group + crypto.randomUUID();
     await storage.set({[lease]:slot});
   }
   if (op === 'read') {
@@ -95,10 +103,12 @@ async function durable(tab, scope, op, value, sender, resume) {
     const record = (await local.get(slot))[slot];
     const old = original(prune(record),sender.documentId);
     const base = Array.isArray(old) ? {items:old,pending:[]} : old;
-    value = {...base,until:Math.max(base.until||0,value.until), staged:{...value,from:sender.documentId}};
+    // original() flattens staged data. Keep the original deadlines even
+    // when this document clears every character of its temporary edit.
+    value = {...base,until:Math.max(value.until,...(base.expires||[])), staged:{...value,from:sender.documentId}};
   }
   value=prune(value);
-  if (!value || !value.staged && !value.items.some(Boolean) && !value.quotes.length) await local.remove(slot);
+  if (!value) await local.remove(slot);
   else await local.set({[slot]:value});
   return true;
 }
@@ -129,8 +139,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         !place.slice(2).every(Number.isFinite)))return;
       run(serial,async()=>{
         const row=(await local.get(bookmark))[bookmark];
-        const list=row?.until>Date.now()?row.list:[];
-        if(!place)return list;
+        const current=row?.until>Date.now();
+        const list=current?row.list:[];
+        if(!place){
+          if(row&&!current)await local.remove(bookmark);
+          return list;
+        }
         const next=[place,...list.filter(p=>p[0]!==place[0]||p[1]!==place[1])].slice(0,24);
         await local.set({[bookmark]:{list:next,until:Date.now()+30*86400000}});
         return true;

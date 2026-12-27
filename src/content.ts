@@ -15,7 +15,7 @@
   }
   type El = HTMLElement;
   type Turn = {id: string; question: string; user: El; answers: El[]; promptId?: string; replyId?: string;
-    assistant?: El; response?: 'waiting'|'ready'|'failed'};
+    assistant?: El; segments?: El[]; response?: 'waiting'|'ready'|'failed'};
   type Draft = {expires:number; quote?:Quote|null; order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
   type Session = {id?:string; sendMessage(message: unknown): Promise<unknown>};
   const runtime = (globalThis as typeof globalThis & {chrome?: {runtime?: Session}}).chrome?.runtime;
@@ -117,6 +117,7 @@
     /* Resting cards share the reading surface. Keep the same hit area in every state. */
     .card { position:relative; --card:var(--bg); background:var(--card); --vertical:10px;
       border-radius:11px; margin:0 0 8px; transition:background-color .12s }
+    .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 52px; overflow:clip }
     .card:has(+ .empty) { margin-bottom:0 }
     @media (hover:hover) {
       .card:hover { --card:var(--shade) }
@@ -141,9 +142,9 @@
     .expand { position:absolute; right:calc(var(--inset) - 6px); bottom:calc(var(--vertical) - 4px);
       font-size:13px; height:32px; display:flex; align-items:center; gap:2px; color:var(--muted); padding:0 5px }
     mark { background:color-mix(in srgb,#efb928 40%,transparent); color:inherit; border-radius:3px }
-    .card.full { display:grid; grid-template-columns:minmax(0,1fr) }
-    .card.full .turn,.card.full .expand { grid-area:1 / 1 }
-    .card.full .expand { position:static; align-self:end; justify-self:end;
+    .card:is(.full,:has(.material)) { display:grid; grid-template-columns:minmax(0,1fr) }
+    .card:is(.full,:has(.material)) :is(.turn,.expand) { grid-area:1 / 1 }
+    .card:is(.full,:has(.material)) .expand { position:static; align-self:end; justify-self:end;
       margin:0 calc(var(--inset) - 6px) calc(var(--vertical) - 4px) 0 }
     .card.full:not(.tall) .turn:dir(rtl)+.expand { justify-self:start; margin-inline:calc(var(--inset) - 6px) 0 }
     .card.full.tall .turn { padding-bottom:46px }
@@ -174,8 +175,18 @@
     .draft { display:flex; align-items:center; flex-wrap:wrap; gap:6px 4px;
       background:var(--surface); border:1px solid var(--edge); border-radius:16px;
       padding:9px; flex:none; box-shadow:var(--shadow); transition:border-color .14s,box-shadow .14s }
-    .draft:not(:only-child,:focus-within) { background:var(--shade); border-color:transparent; box-shadow:none }
-    .draft:focus-within { border-color:var(--dot); box-shadow:var(--shadow) }
+    .draft:focus-within { border-color:var(--dot) }
+    /* One editing surface, with the group actions outside the scroll area. */
+    .drafts.multiple { margin:0; padding:0; gap:0; border-radius:16px;
+      background:var(--surface); box-shadow:inset 0 0 0 1px var(--edge),var(--shadow) }
+    .multiple .draft { position:relative; border-radius:0; border-color:transparent;
+      box-shadow:none; background:none; transition:background-color .12s }
+    .multiple .draft:focus-within { background:color-mix(in srgb,var(--dot) 7%,transparent) }
+    .multiple .draft:not([hidden]) ~ .draft:before { content:""; position:absolute;
+      left:calc(var(--inset) - 1px); right:calc(var(--inset) - 1px); top:-1px; height:1px; background:var(--rule) }
+    .multiple .draft:not(:focus-within) textarea { color:var(--body) }
+    .multiple .draft:focus-within:after { content:""; position:absolute; width:3px;
+      height:24px; left:-1px; top:14px; border-radius:2px; background:var(--dot) }
     .draft,.tools { cursor:text }
     textarea { outline:none; resize:none; display:block; width:100%; line-height:24px; font-size:15px;
       padding:0 calc(var(--inset) - 10px); min-height:24px; max-height:18vh; caret-color:var(--accent) }
@@ -207,7 +218,7 @@
     @media (hover:hover) and (pointer:fine) {
       .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:0 }
       .draft:is(:hover,:focus-within) :is(.remove,.enlarge) { transition:none }
-      .draft:not(:only-child,:hover,:focus-within) .send:enabled { background:var(--sel); color:var(--accent) }
+      .multiple .draft:not(:hover,:focus-within) .send:enabled { background:var(--shade); color:var(--muted) }
     }
     .draft-preview { display:flex; align-items:baseline; gap:10px; width:100%; text-align:start;
       padding:8px var(--inset); color:var(--body); border-radius:10px; margin-bottom:4px; flex:none }
@@ -216,11 +227,20 @@
     .status { color:var(--muted); margin:0 4px 6px; font-size:13px; overflow-wrap:anywhere }
     .status:empty { display:none }
     .dock { color:var(--muted); font-size:12px; flex:none; flex-wrap:wrap; margin-bottom:5px; gap:2px 6px }
+    .draft-actions { display:flex; align-items:center; margin-left:auto; gap:4px; order:1 }
+    .draft-actions .icon { height:30px }
+    .draft-actions [data-td-add] { color:var(--ink) }
+    .draft-actions:has([data-td-add][hidden]) { padding-right:36px }
+    .draft-actions .fold-drafts { display:flex; width:auto; gap:4px; padding:0 6px; font-weight:500 }
+    .fold-drafts svg { width:15px }
     .settings,.need,.material,.older { display:flex; align-items:center; color:var(--accent);
       font-size:13px; max-width:100%; min-height:30px; padding:4px 8px; gap:6px; overflow-wrap:anywhere }
-    .settings { margin-right:auto; color:var(--muted) }
+    .configuration { display:flex; align-items:center; min-width:0; flex:1 1 120px; gap:2px }
+    .settings { display:block; color:var(--muted); text-align:start; white-space:nowrap;
+      text-overflow:ellipsis; overflow:hidden; padding-inline:6px }
+    .settings:enabled:hover { background:var(--shade) }
     .need { font-weight:550; background:var(--sel) }
-    .material { margin:2px 6px 6px 8px }
+    .material { justify-self:start; margin:0 6px 6px 8px }
     .material canvas { height:32px; width:38px; object-fit:cover; border-radius:6px }
     .turn.needs:after { content:'!';position:absolute;top:6px;right:6px;color:var(--accent);font-weight:bold }
     .dock:not(:has(> :not([hidden]))) { display:none }
@@ -247,6 +267,10 @@
     .mobile-bar { position:fixed; bottom:0; left:var(--td-left); right:0; z-index:31; padding:8px 54px 8px 10px;
       border-top:1px solid var(--rule); background:var(--surface); gap:6px; height:60px }
     .mobile-bar button { height:40px; border-radius:12px; gap:9px; padding:0 12px }
+    .passages { display:flex; align-items:center; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
+    .passages .icon { padding:0 }
+    .passages output { min-width:44px; text-align:center; white-space:nowrap; padding:0 4px }
+    .dock .passages { margin-inline-start:auto }
     .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--shade); color:var(--ink) }
     .pick svg { color:var(--accent) }
     .pencil { width:40px; background:var(--sel); color:var(--accent) }
@@ -315,6 +339,10 @@
     editing=currentDraft();folded=true;updateControls();if(editing)focusDraft(editing);
   });
   fold.classList.add('fold-drafts');
+  const actions=create('div','draft-actions');
+  const count=create('span');
+  fold.prepend(count);
+  actions.append(fold);
   const preview=create('button','draft-preview');
   const previewText=create('span');
   const previewCount=create('small');
@@ -325,7 +353,11 @@
   };
   const add = button(['再写一个问题','Add a draft'],'M5 12h14 M12 5v14',()=>{
     if(!active||key!==route()||identity(key)!==account)return;
-    folded=false;makeDraft('',true);
+    const last=drafts.at(-1);
+    folded=false;
+    if(last&&last!==pending&&!last.input.value.trim()&&last.quote===undefined){
+      updateControls();focusDraft(last);
+    }else makeDraft('',true);
   });
   add.dataset.tdAdd = '';
   dock.append(newest);
@@ -336,7 +368,8 @@
   query.placeholder=t('查找问题和回答','Find questions and answers');
   query.setAttribute('aria-label',query.placeholder);
   query.autocomplete='off';
-  let beforeSearch:{id:string;top:number}|undefined;
+  type ReadPoint={id:string;top:number;position?:Place};
+  let beforeSearch:{id:string;top:number;origin?:ReadPoint}|undefined;
   const clearSearch=button(['关闭查找','Close search'],'M6 6l12 12M6 18L18 6',()=>{
     const origin=beforeSearch,editing=group.contains(shadow.activeElement);
     resetSearch();
@@ -378,53 +411,73 @@
     heading.replaceChildren(prefix,create('mark','',question.slice(start,end)),question.slice(end));
   }
   // Match the original string directly. Lowercasing can add code units (e.g. İ).
-  // Search is entirely opt-in. Keep ranges only for the current query
-  // and never clone answer markup or insert highlights in the site's DOM.
-  const answerHits=new Map<string,Range>();
+  function searchTerm(){
+    const term=query.value.trim();
+    return term?new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'iu'):null;
+  }
+  // Filtering needs only presence. Resolve a single live range on demand,
+  // since the site may replace text nodes between two visits to a passage.
   const answerBody='.markdown,[data-dil-response]';
-  function findPassage(turn:Turn,term:RegExp){
-    const body=turn.assistant;
-    if(!body)return;
+  function prose(body:El){
     const parts=all(answerBody,body);
-    for(const block of parts.length?parts:[body]){
+    return parts.length?parts:[body];
+  }
+  function findPassage(turn:Turn|undefined,term:RegExp,index?:number){
+    if(!turn?.assistant)return;
+    const parts=turn.segments?.flatMap(prose)??prose(turn.assistant);
+    const excluded=inactive+',script,style,button,svg,.sr-only,[role="status"]';
+    let count=0,range:Range|undefined,root:El|undefined;
+    for(const block of parts){
+      if(root?.contains(block))continue;
+      root=block;
+      // Ordinary prose needs no per-node walk or allocations while typing.
+      if(index===undefined&&!block.querySelector(excluded)){
+        if(term.test(block.textContent??'')&&!block.closest(excluded))return {count:1,range};
+        continue;
+      }
       const walker=document.createTreeWalker(block,NodeFilter.SHOW_TEXT);
       const nodes:Text[]=[];
       let text='';
       for(let node=walker.nextNode() as Text|null;node;node=walker.nextNode() as Text|null){
-        if(node.parentElement?.closest(inactive+',script,style,button,svg,.sr-only,[role="status"]'))continue;
-        nodes.push(node);text+=node.data;
+        if(node.parentElement?.closest(excluded))continue;
+        if(index!==undefined)nodes.push(node);
+        text+=node.data;
       }
-      const matched=term.exec(text);
-      if(!matched)continue;
-      const range=new Range(),end=matched.index+matched[0].length;
-      let offset=0;
-      for(const node of nodes){
-        if(offset<=matched.index&&matched.index<offset+node.length)range.setStart(node,matched.index-offset);
-        if(end<=offset+node.length){range.setEnd(node,end-offset);return range}
-        offset+=node.length;
+      if(index===undefined){
+        if(term.test(text))return {count:1,range};
+        continue;
+      }
+      for(const matched of text.matchAll(new RegExp(term.source,'giu'))){
+        if(count++!==index)continue;
+        range=new Range();
+        const end=matched.index+matched[0].length;
+        let offset=0;
+        for(const node of nodes){
+          if(offset<=matched.index&&matched.index<offset+node.length)range.setStart(node,matched.index-offset);
+          if(end<=offset+node.length){range.setEnd(node,end-offset);break}
+          offset+=node.length;
+        }
       }
     }
+    if(count)return {count,range};
   }
   function filterQuestions(){
-    const term=query.value.trim();
-    const literal=term?new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'iu'):null;
+    const literal=searchTerm();
     let count=0;
-    answerHits.clear();
-    const lookup=literal?new Map(turns.map(t=>[t.id,t])):undefined;
-    for(const [id,item] of rows){
+    for(const item of rows.values()){
       const {card,question}=item;
       const hit=literal?.exec(question);
-      const turn=lookup?.get(id);
-      const passage=literal&&!hit&&turn&&findPassage(turn,literal);
-      if(passage)answerHits.set(id,passage);
-      card.hidden=!!term&&!hit&&!passage;
-      if(!card.hidden)count++;
+      const hidden=!!literal&&!hit&&!findPassage(turns[item.index],literal);
+      if(card.hidden!==hidden)card.hidden=hidden;
+      if(!hidden)count++;
       if(item.hit||hit){
+        if(hit)resumeCard(card);
         item.hit=hit?[hit.index,hit.index+hit[0].length]:null;
         paintMatch(item);
       }
     }
-    empty.hidden=count>0||!term;syncHistory();
+    empty.hidden=count>0||!literal;syncHistory();
+    resumeNearby();
     updateUnread();
   }
   function revealHit(container:El){
@@ -442,6 +495,7 @@
     if(query.value){query.value='';filterQuestions();measureCards()}
   }
   query.oninput=()=>{
+    clearPassages();
     filterQuestions();measureCards();
     if(query.value.trim()){nav.scrollTop=0;revealHit(nav)}
     else if(beforeSearch?.id===selected)nav.scrollTop=beforeSearch.top;
@@ -453,7 +507,8 @@
     const match=$<HTMLButtonElement>('.card:not([hidden]) .turn',nav);
     if(match&&query.value.trim()){
       match.click();resetSearch();revealSelected();
-      if(!aside.hidden)match.focus({preventScroll:true});
+      if(passages.isConnected)nextPassage.focus({preventScroll:true});
+      else if(!aside.hidden)match.focus({preventScroll:true});
     }
   };
 
@@ -483,7 +538,10 @@
   action('search-action',['查找问题和回答','Find questions and answers'],searchPath,()=>{
     if(!panelOpen)setPanel(true);
     if(!active)return;
-    if(search.hidden)beforeSearch={id:selected,top:nav.scrollTop};
+    if(search.hidden){
+      beforeSearch={id:selected,top:nav.scrollTop};
+      deferDistantCards();
+    }
     search.hidden=false;query.focus();query.select();
   });
   const collapse=action('collapse-action',['收起问题栏','Hide questions'],openPath,()=>setPanel(false));
@@ -510,40 +568,53 @@
   handle.setAttribute('aria-orientation','vertical');
   handle.title=t('拖动调整宽度，双击复原','Drag to resize, double click to reset');
   handle.setAttribute('aria-label',handle.title);
-  // Keep distant cards at their measured height while resizing. They stay in
-  // the list and in the accessibility tree. Reconcile once when the drag ends.
+  // Keep distant cards in the accessibility tree at their last known height.
+  // Repair only the approaching rows, never the whole thread on pointerup.
   const deferredCards=new Set<El>();
+  function resumeCard(card:El){
+    if(!deferredCards.delete(card))return;
+    card.classList.remove('deferred');
+    card.style.removeProperty('height');
+  }
+  function resumeNearby(){
+    if(!deferredCards.size||!active||aside.hidden)return;
+    const box=nav.getBoundingClientRect();
+    // Resolve a direct scroll before paint, including a jump to either end.
+    const atEnd=nav.scrollTop+nav.clientHeight>=nav.scrollHeight-1;
+    const anchor=listAnchor()?.card??$('.card:not([hidden])',nav);
+    if(!anchor)return;
+    const near=[];
+    for(const next of ['previousElementSibling','nextElementSibling'] as const){
+      for(let sibling=anchor[next];sibling;sibling=sibling[next]){
+        const rect=sibling.getBoundingClientRect();
+        if(!rect.height)continue;
+        if(rect.bottom<box.top-box.height||rect.top>box.bottom+box.height)break;
+        if(deferredCards.has(sibling as El))near.push(sibling as El);
+      }
+    }
+    if(deferredCards.has(anchor))near.push(anchor);
+    if(!near.length)return;
+    const top=anchor.getBoundingClientRect().top,scroll=nav.scrollTop;
+    for(const card of near)resumeCard(card);
+    measureCards();
+    if(atEnd)nav.scrollTop=nav.scrollHeight;
+    else if(scroll)nav.scrollTop=scroll+anchor.getBoundingClientRect().top-top;
+  }
   function deferDistantCards(){
     const box=nav.getBoundingClientRect();
     if(nav.scrollHeight<3*box.height)return;
     const distant=[];
     for(const {card} of rows.values()){
-      if(card.hidden)continue;
+      if(card.hidden||deferredCards.has(card)||card.classList.contains('full'))continue;
       const rect=card.getBoundingClientRect();
       if(rect.bottom<box.top-box.height || rect.top>box.bottom+box.height)
         distant.push({card,height:rect.height});
     }
     for(const {card,height} of distant){
-      card.style.containIntrinsicBlockSize=height+'px';
-      card.style.contentVisibility='auto';
+      card.style.height=height+'px';
+      card.classList.add('deferred');
       deferredCards.add(card);
     }
-  }
-  function finishResize(){
-    if(!deferredCards.size)return;
-    const box=nav.getBoundingClientRect();
-    // One probe can fall into the gutter between two questions.
-    const hit=(offset:number)=>shadow.elementFromPoint(box.left+box.width/2,box.top+offset)?.closest<El>('.card');
-    const anchor=hit(24)??hit(40);
-    const top=anchor?.getBoundingClientRect().top;
-    for(const card of deferredCards){
-      card.style.removeProperty('contain-intrinsic-block-size');
-      card.style.removeProperty('content-visibility');
-    }
-    deferredCards.clear();
-    measureCards();
-    if(anchor&&top!==undefined)nav.scrollTop+=anchor.getBoundingClientRect().top-top;
-    updateUnread();
   }
   let dragStart=0, startWidth=0;
   handle.onpointerdown=e=>{
@@ -554,10 +625,10 @@
   handle.onpointermove=e=>{
     if(handle.hasPointerCapture(e.pointerId))adjustWidth(startWidth+e.clientX-dragStart);
   };
-  handle.onlostpointercapture=finishResize;
-  nav.addEventListener('scroll',finishResize,{passive:true});
+  nav.addEventListener('scroll',resumeNearby,{passive:true});
   handle.ondblclick=()=>adjustWidth(0);
   handle.onkeydown=e=>{
+    if(!e.repeat&&['Enter','ArrowRight','ArrowLeft'].includes(e.key))deferDistantCards();
     if(e.key==='Enter')adjustWidth(0);
     if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
       e.preventDefault();adjustWidth(aside.offsetWidth+(e.key==='ArrowRight'?16:-16));
@@ -743,7 +814,11 @@
         if(role==='assistant'){
           current.replyId=msg?.dataset.messageId || el.dataset.messageId || el.dataset.turnId ||
             (shell?current.id+'/' + el.dataset.transcriptKey:undefined);
-          current.assistant=answer||msg||el;
+          // Only genuine assistant text participates in search. A tool call
+          // may separate two visible parts of the same reply.
+          const body=answer||msg||el;
+          if(current.assistant)(current.segments??=[current.assistant]).push(body);
+          current.assistant=body;
         }
       } else return []; // Unknown or incomplete transcript: leave the original usable.
     }
@@ -754,7 +829,7 @@
       if(!refs||!turn.promptId||!refs.includes(turn.promptId))continue;
       for(const other of turns){
         if(!other.answers.length&&other.promptId&&refs.includes(other.promptId)){
-          other.answers=turn.answers;other.assistant=turn.assistant;other.replyId=turn.replyId;
+          other.answers=turn.answers;other.assistant=turn.assistant;other.segments=turn.segments;other.replyId=turn.replyId;
         }
       }
     }
@@ -970,10 +1045,6 @@
     if(!active||!scroller||!positions.get(selected)?.anchor)return;
     if(scroller.scrollTop===appliedScroll||clampedByLayout(scroller))restorePosition();
   });
-  function watchPosition() {
-    answerSize.disconnect();
-    for(const answer of turns.find(turn=>turn.id===selected)?.answers??[])answerSize.observe(answer);
-  }
   const unseen = new Set<string>();
   const rows = new Map<string,Card>();
   let nextCardId=0;
@@ -1025,13 +1096,22 @@
         uncertain.get(key)?.has(normalized(text))?[i]:[])}).then(ok=>{if(!ok)fail()},fail);
     } catch { fail() }
   }
+  const privateTab=(globalThis as typeof globalThis & {chrome?:{extension?:{inIncognitoContext?:boolean}}})
+    .chrome?.extension?.inIncognitoContext;
   async function loadDrafts(merge=false) {
     const epoch=++readEpoch;
     if(!merge){group.replaceChildren();drafts=[];editing=undefined;folded=false}
-    const local=known.get(key);
+    const cached=known.get(key), dates=deadlines.get(key)??[], markers=quotedRows.get(key)??[];
+    // A same-document chat switch can restore the page cache without a
+    // worker read. Apply expiry on restoration, never to a live editor.
+    const now=Date.now();
+    const keep=!merge&&scope&&!privateTab&&cached?.length&&dates.some(time=>time<=now)
+      ?cached.flatMap((_,i)=>dates[i]>now?[i]:[]):undefined;
+    const local=keep?keep.map(i=>cached![i]):cached;
+    const localDates=keep?keep.map(i=>dates[i]):dates;
+    const localQuotes=keep?keep.flatMap((old,i)=>markers.includes(old)?[i]:[]):markers;
     let list=unreadable.has(key)?undefined:local;
-    let expires=deadlines.get(key)??[];
-    let waiting:number[]=[], quotes=quotedRows.get(key)??[], failed=false;
+    let expires=localDates, quotes=localQuotes, waiting:number[]=[], failed=false;
     const current=()=>epoch===readEpoch&&!disposed&&route()===key&&identity(key)===account;
     const allowLocalEditing=()=>{
       unreadable.add(key);dock.prepend(retryRead);
@@ -1055,9 +1135,9 @@
         const items=Array.isArray(result)?result:result?.items;
         if(Array.isArray(items) && items.every(x=>typeof x==='string')){
           list=items;
-          if(!Array.isArray(result)&&Array.isArray(result?.expires))expires=result.expires;
+          expires=!Array.isArray(result)&&Array.isArray(result?.expires)?result.expires:[];
           if(!Array.isArray(result)&&Array.isArray(result?.pending))waiting=result.pending;
-          if(!Array.isArray(result)&&Array.isArray(result?.quotes))quotes=result.quotes;
+          quotes=!Array.isArray(result)&&Array.isArray(result?.quotes)?result.quotes:[];
         }else failed=true;
       } catch {failed=true}
       finally {clearTimeout(timer)}
@@ -1086,12 +1166,13 @@
     }
     // A restored selection has no live DOM range. Require an explicit
     // re-selection or removal before it can ever be sent without its quote.
-    if(recovering&&!merge)for(const i of quotedRows.get(key)??[]){
-      if(drafts[i])showQuote(drafts[i],null);
+    if(recovering&&!merge){
+      for(const i of localQuotes)if(drafts[i])showQuote(drafts[i],null);
+      for(const [i,until] of localDates.entries())if(i<start)drafts[i].expires=until;
     }
     for(const i of quotes)if(drafts[start+i])showQuote(drafts[start+i],null);
     for(const [i,until] of expires.entries())if(drafts[start+i])drafts[start+i].expires=until;
-    if(recovering&&known.has(key))save();
+    if(keep||recovering&&known.has(key))save();
     updateControls();
     if(drafts.some(d=>uncertain.get(key)?.has(normalized(d.input.value))))notify(unconfirmed);
     else if(recovering)notify(list?.some(Boolean)?['已恢复草稿','Drafts restored']:['草稿可正常保存','Draft saving available']);
@@ -1112,7 +1193,7 @@
   // Keep the same textarea and its editing state until the undo window ends.
   // Creation order survives deletions, sends and new drafts during that window.
   let draftOrder=0;
-  const removed:{draft:Draft;pending:boolean;top:number;left:number;
+  const removed:{draft:Draft;placeholder?:Draft;pending:boolean;top:number;left:number;
     start:number;end:number;direction:HTMLTextAreaElement['selectionDirection']}[]=[];
   const undo=create('button','undo',t('撤销删除','Undo removal'));
   let undoTimer=0;
@@ -1129,6 +1210,11 @@
       pendingText.add(normalized(input.value));uncertain.set(key,pendingText);
     }
     folded=false;
+    // Undo replaces only the untouched editor created by this deletion.
+    const blank=item.placeholder;
+    if(blank&&drafts.length===1&&drafts[0]===blank&&!blank.input.value&&blank.quote===undefined){
+      blank.row.remove();drafts.pop();
+    }
     const next=drafts.findIndex(d=>d.order>draft.order);
     group.insertBefore(draft.row,drafts[next]?.row??null);
     drafts.splice(next<0?drafts.length:next,0,draft);
@@ -1139,8 +1225,6 @@
     save();
   };
   function describeRetention(input:HTMLTextAreaElement){
-    const privateTab=(globalThis as typeof globalThis & {chrome?:{extension?:{inIncognitoContext?:boolean}}})
-      .chrome?.extension?.inIncognitoContext;
     input.title=scope&&!privateTab?t('未发稿在此设备保留 7 天，可逐条移除','Unsent drafts stay on this device for 7 days. Remove them individually.')
       :recoverable()?t('草稿仅在当前标签页内保留','Drafts stay in this tab only'):t('草稿仅保留在本页','Drafts stay on this page only');
     input.setAttribute('aria-description',input.title);
@@ -1169,7 +1253,9 @@
         clearTimeout(undoTimer);undoTimer=window.setTimeout(forgetRemoval,8000);
       }
       const index=drafts.indexOf(draft);
+      const item=drafts.length===1?removed.at(-1):null;
       drop(draft);
+      if(item?.draft===draft)item.placeholder=drafts[0];
       focusDraft(drafts[Math.min(index,drafts.length-1)]);
     });
     remove.classList.add('remove');
@@ -1213,13 +1299,11 @@
   function drop(draft:Draft) {
     if(receipt?.draft===draft)receipt=null;
     if(editing===draft){editing=undefined;folded=false}
-    const large=draft.row.classList.contains('large');
     draft.row.remove();
     drafts=drafts.filter(d=>d!==draft);
     forgetRemovedSend(normalized(draft.input.value));
     if(!drafts.length)makeDraft();
     updateControls();save();
-    if(large&&active){reflowColumns();restorePosition()}
   }
   const awaiting=create('div','awaiting');
   awaiting.setAttribute('role','status');
@@ -1252,25 +1336,42 @@
   });
   // A single live native configuration, accessible with every draft.
   // No cached model choice and no synthetic confirmation of tool actions.
-  const settings=create('button','settings');
-  settings.hidden=true;
+  const config=create('div','configuration');
+  config.hidden=true;
   const configSelector='button[data-testid="model-switcher-dropdown-button"],button[data-model-selector],button[data-reasoning-selector],button[data-tool-mode],button[aria-label="选择 ChatGPT 模型"],button[aria-label="Choose ChatGPT model"]';
   function configControls(){
     const e=editor();
     if(!e)return [];
-    return all(configSelector).filter(b=>!b.closest('[data-app-shell-active-page="false"]')&&
-      !b.closest(selector)&&visible(b)&&(form(e).contains(b)||!!b.closest('header')));
+    return all(configSelector).filter((b):b is HTMLButtonElement=>b instanceof HTMLButtonElement&&
+      !b.closest('[data-app-shell-active-page="false"],#ds-sidebar')&&!b.closest(selector)&&visible(b)&&
+      (form(e).contains(b)||!!b.closest('header')));
   }
-  settings.onclick=event=>{
-    if(!event.isTrusted||key!==route()||pending)return;
-    const controls=configControls();
-    if(!controls.length)return;
-    closeReader(false);
-    controls[0].focus({preventScroll:true});
-    // The native menus remain the source of truth, including any disabled choices.
-    if(controls.length===1&&controls[0].getAttribute('type')==='button'&&controls[0].hasAttribute('aria-haspopup'))
-      controls[0].click();
-  };
+  const configName=(b:HTMLButtonElement)=>b.innerText.trim()||b.dataset.modelSelector||
+    b.dataset.reasoningSelector||b.dataset.toolMode||b.ariaLabel||'';
+  const configState=()=>JSON.stringify(configControls().map(b=>[configName(b),b.dataset.modelSelector,
+    b.dataset.reasoningSelector,b.dataset.toolMode]));
+  function syncConfig(){
+    const controls=configControls().filter(configName);
+    config.hidden=!controls.length;
+    while(config.children.length>controls.length)config.lastElementChild!.remove();
+    controls.forEach((target,index)=>{
+      const name=configName(target);
+      let control=config.children[index] as HTMLButtonElement|undefined;
+      if(!control){control=create('button','settings');config.append(control)}
+      if(control.textContent!==name)control.textContent=name;
+      control.disabled=!!pending;
+      control.title=name+t(' · 所有草稿共用，在原页修改',' · Shared by all drafts. Change on original page');
+      control.onclick=event=>{
+        if(!event.isTrusted||key!==route()||pending||!configControls().includes(target)||configName(target)!==name)return;
+        closeReader(false);
+        target.focus({preventScroll:true});
+        // Go directly to the chosen popup. Never trigger a one-shot action or submit.
+        if(target.type==='button'&&target.matches('[aria-haspopup]:not([aria-haspopup="false"])')&&
+          !target.matches(':disabled,[aria-disabled="true"],[aria-busy="true"],[data-loading="true"],[aria-expanded="true"],[data-composer-primary-action],[data-composer-submit],[data-testid="send-button"]')&&
+          !otherAction(target)&&!isStop(target))target.click();
+      };
+    });
+  }
   const needs='[data-requires-user-action="true"],[data-message-status="requires_action"],[data-testid="approval-request"],[data-testid="user-input-request"]';
   const need=create('button','need');
   need.hidden=true;
@@ -1293,13 +1394,8 @@
   nav.addEventListener('scroll',syncHistory,{passive:true});
   function syncNative(){
     if(!active)return;
-    if(!settings.isConnected)dock.append(settings,need,older);
-    const controls=configControls();
-    const names=controls.map(b=>b.innerText.trim()||b.getAttribute('data-model-selector')||b.getAttribute('aria-label')||'').filter(Boolean);
-    const summary=names.join(' · ');
-    if(settings.textContent!==summary)settings.textContent=summary;
-    settings.hidden=!summary;settings.disabled=!!pending;
-    settings.title=t('所有草稿共用，在原页修改','Shared by all drafts. Change on original page');
+    if(!config.isConnected)dock.append(config,need,older);
+    syncConfig();
     const load=historyButton();
     historyControl=load&&visible(load)&&load.closest('main')===main&&!load.closest('form')?load:null;
     syncHistory();
@@ -1360,13 +1456,19 @@
         row.classList.remove('large');enlarge.setAttribute('aria-pressed','false');
         label(enlarge,t('放大编辑','Expand editor'));
       }
-      if(drafts[i]===available[0]&&fold.parentElement!==send.parentElement)send.parentElement!.prepend(fold);
-      if(last&&add.parentElement!==send.parentElement)send.before(add);
       if(wasHidden&&!row.hidden)size(input);
     });
-    fold.hidden=available.length<2||folded;
+    const multiple=available.length>1&&!folded;
+    group.classList.toggle('multiple',multiple);
+    if(multiple){
+      if(actions.parentElement!==dock)dock.append(actions);
+      const total=available.length+t(' 份草稿',' drafts');
+      if(count.textContent!==total)count.textContent=total;
+      if(add.parentElement!==actions)actions.append(add);
+    }else actions.remove();
     const addTarget=folded?kept:available.at(-1);
     add.hidden=!!addTarget&&!addTarget.input.value.trim();
+    if(addTarget&&!multiple&&add.parentElement!==addTarget.send.parentElement)addTarget.send.before(add);
     if(!addTarget&&echoed&&add.parentElement!==dock)dock.append(add);
     if(transfer){
       if(addTarget)focusDraft(addTarget);
@@ -1375,7 +1477,10 @@
     if(locked && !note.isConnected) dock.append(note);
     if(locked && stopButton()){if(!stop.isConnected)dock.append(stop)}else stop.remove();
     if(!locked)note.remove();
-    if(active)settings.disabled=!!pending;
+    if(active)for(const control of config.children)(control as HTMLButtonElement).disabled=!!pending;
+    if(active&&wideEditor()!==writingWide){
+      rememberPosition();reflowColumns();restorePosition();
+    }
   }
 
   // Keep the exact selection in this document only. The native composer is
@@ -1655,6 +1760,7 @@
       notify(['请查看原输入框。草稿已保留。','Check the original composer. Your draft is safe.']);
       return;
     }
+    const configuration=configState();
     pending=d;updateControls();
     const lastId=turns.at(-1)?.id;
     const previous=new Set(turns.map(x=>x.id));
@@ -1667,7 +1773,7 @@
         return;
       }
       if(!current()||!quoteMatches(e,d)||streaming()||!navigator.onLine)return;
-      if(!insert(e,text)){
+      if(configPending()||configState()!==configuration||!insert(e,text)){
         if(current())closeReader(false);
         return;
       }
@@ -1682,7 +1788,7 @@
         if(!current())return;
         if(performance.now()>deadline)break;
         const send=nativeSubmit(e);
-        if(!boundComposer(e)||!quoteMatches(e,d)||streaming()||configPending()||hasAttachments(e)||unavailable(e)
+        if(!boundComposer(e)||!quoteMatches(e,d)||streaming()||configPending()||configState()!==configuration||hasAttachments(e)||unavailable(e)
           ||normalized(content(e))!==value||d.input.value!==text||!navigator.onLine||turns.at(-1)?.id!==lastId)break;
         if(!send||isStop(send)||!visible(send)||send.disabled||send.getAttribute('aria-disabled')==='true')continue;
         const unresolved=uncertain.get(from)??new Set<string>();
@@ -1731,9 +1837,9 @@
 
   type Card = {
     card:El; row:HTMLButtonElement; heading:El; expand:HTMLButtonElement;
-    question:string; hit:[number,number]|null; measured:number;
+    index:number; question:string; hit:[number,number]|null; measured:number;
   };
-  function createCard(id:string):Card {
+  function createCard(id:string,index:number):Card {
     const card=create('div','card');
     const row=create('button','turn');
     const heading=create('span');
@@ -1741,7 +1847,7 @@
     row.type='button';row.dataset.tdTurn=id;row.dir='auto';
     row.append(heading);
     row.onclick=()=>{
-      jump(id);
+      jump(id,searchTerm());
       if(narrow){resetSearch();setPanel(false)}
     };
     const expand=create('button','expand');
@@ -1749,7 +1855,7 @@
     expand.dataset.tdExpand='';expand.hidden=true;
     expand.setAttribute('aria-controls',heading.id);
     expand.setAttribute('aria-expanded','false');
-    const item:Card={row,heading,card,expand,question:'',hit:null,measured:0};
+    const item:Card={index,row,heading,card,expand,question:'',hit:null,measured:0};
     expand.onmousedown=event=>{
       if(event.button===0&&item.hit&&shadow.activeElement===query)event.preventDefault();
     };
@@ -1766,6 +1872,7 @@
       else if(full&&after.bottom>box.bottom)
         nav.scrollTop+=Math.min(Math.max(0,after.top-box.top-8),after.bottom-box.bottom+8);
       if(full&&item.hit)revealHit(card);
+      if(!full)resumeNearby();
       updateUnread();
     };
     card.append(row,expand);
@@ -1792,6 +1899,7 @@
     const clipped=dirty.map(({heading})=>heading.scrollHeight>heading.clientHeight+1);
     dirty.forEach((item,i)=>{
       item.measured=metric;
+      if(!clipped[i]&&shadow.activeElement===item.expand)item.row.focus({preventScroll:true});
       item.expand.hidden=!clipped[i];
       item.card.classList.toggle('clipped',clipped[i]);
       if(full[i])setExpanded(item,clipped[i]);
@@ -1840,6 +1948,39 @@
   }
   nav.addEventListener('scroll',()=>updateUnread(),{passive:true});
   const previews=new WeakMap<El,HTMLImageElement>();
+  function syncMaterial(card:El,user:El,reload=false){
+    const photo=$<HTMLImageElement>('[data-user-message-bubble] img[src],.whitespace-pre-wrap img[src],img[data-attachment]',user);
+    let material=$<HTMLButtonElement>('.material',card);
+    if(photo||$('[data-file-name],a[download],[data-annotation-attachment]',user)){
+      if(!material){material=create('button','material');card.append(material)}
+      material.onclick=()=>revealNative(user);
+      const title=photo?t('查看原图','View image'):t('查看原件','View source');
+      // Reuse pixels already displayed by ChatGPT. Do not re-request an
+      // attachment URL or copy its signed address to the question card.
+      if(reload||material.textContent!==title||previews.get(material)!==(photo||undefined)){
+        material.replaceChildren(title);
+        if(photo&&photo.complete&&photo.naturalWidth){
+          const thumb=create('canvas');
+          thumb.width=76;thumb.height=64;thumb.setAttribute('aria-hidden','true');
+          const scale=Math.max(76/photo.naturalWidth,64/photo.naturalHeight);
+          const w=photo.naturalWidth*scale,h=photo.naturalHeight*scale;
+          thumb.getContext('2d')?.drawImage(photo,(76-w)/2,(64-h)/2,w,h);
+          material.prepend(thumb);previews.set(material,photo);
+        }else previews.delete(material);
+      }
+    }else material?.remove();
+  }
+  // Native placeholders may resolve without changing the surrounding message.
+  function imageChanged(event:Event){
+    const photo=event.target;
+    if(!active||!(photo instanceof HTMLImageElement)||key!==route())return;
+    const user=photo.closest<El>(selector);
+    if(!user||!photo.matches('[data-user-message-bubble] img,.whitespace-pre-wrap img,img[data-attachment]'))return;
+    const turn=turns.find(t=>t.user===user);
+    const item=turn&&rows.get(turn.id);
+    if(item){resumeCard(item.card);syncMaterial(item.card,user,true)}
+  }
+  for(const type of ['load','error'])document.addEventListener(type,imageChanged,{...listen,capture:true});
   function renderTurns(focus=false) {
     const ids=new Set(turns.map(turn=>turn.id));
     // Older messages may be loaded above the viewport. Anchor to the list the
@@ -1855,38 +1996,29 @@
       }
     }
     if(previousRead&&!ids.has(previousRead.id))clearJump();
+    if(currentPassage&&currentPassage.id!==selected)clearPassages();
+    const batch=!rows.size?document.createDocumentFragment():null;
+    // Mount every real button immediately. Only measure disclosures near
+    // the opening question or the top of a long list on the first paint.
+    const near=Math.ceil(innerHeight/40)*2;
+    const origin=batch?turns.findIndex(t=>t.id===selected):0;
     let remeasure=focus;
     for(const [id,{card}] of rows) if(!ids.has(id)) {
-      card.remove();rows.delete(id);unseen.delete(id);positions.delete(id);remeasure=true;
+      deferredCards.delete(card);card.remove();rows.delete(id);unseen.delete(id);positions.delete(id);remeasure=true;
     }
     turns.forEach(({id,question},i)=>{
       let parts=rows.get(id);
-      if(!parts) {parts=createCard(id);rows.set(id,parts)}
+      if(!parts) {parts=createCard(id,i);rows.set(id,parts)}
+      else parts.index=i;
       const {card,row,heading}=parts;
-      const user=turns[i].user;
-      const photo=$<HTMLImageElement>('[data-user-message-bubble] img[src],.whitespace-pre-wrap img[src],img[data-attachment]',user);
-      let material=$<HTMLButtonElement>('.material',card);
-      if(photo||$('[data-file-name],a[download],[data-annotation-attachment]',user)){
-        if(!material){material=create('button','material');card.append(material)}
-        material.onclick=()=>revealNative(user);
-        const title=photo?t('查看原图','View image'):t('查看原件','View source');
-        // Reuse pixels already displayed by ChatGPT. Do not re-request an
-        // attachment URL or copy its signed address to the question card.
-        if(material.textContent!==title||previews.get(material)!==(photo||undefined)){
-          material.replaceChildren(title);
-          if(photo&&photo.complete&&photo.naturalWidth){
-            const thumb=create('canvas');
-            thumb.width=76;thumb.height=64;thumb.setAttribute('aria-hidden','true');
-            const scale=Math.max(76/photo.naturalWidth,64/photo.naturalHeight);
-            const w=photo.naturalWidth*scale,h=photo.naturalHeight*scale;
-            thumb.getContext('2d')?.drawImage(photo,(76-w)/2,(64-h)/2,w,h);
-            material.prepend(thumb);previews.set(material,photo);
-          }else previews.delete(material);
-        }
-      }else material?.remove();
-      if(nav.children[i]!==card)nav.insertBefore(card,nav.children[i]||null);
+      syncMaterial(card,turns[i].user);
+      if(batch)batch.append(card);
+      else if(nav.children[i]!==card)nav.insertBefore(card,nav.children[i]||null);
       if(parts.question!==question) {
-        parts.question=question;heading.textContent=question;parts.measured=0;remeasure=true;
+        resumeCard(card);parts.question=question;heading.textContent=question;parts.measured=0;remeasure=true;
+      }
+      if(batch&&turns.length>near*3&&i>=near&&Math.abs(i-origin)>near){
+        card.classList.add('deferred');deferredCards.add(card);
       }
       const current=String(id===selected);
       if(row.getAttribute('aria-current')!==current)row.setAttribute('aria-current',current);
@@ -1900,6 +2032,7 @@
         else row.removeAttribute('aria-description');
       }
     });
+    if(batch)nav.insertBefore(batch,empty);
     const title=turns.find(x=>x.id===selected)?.question??'';
     if(pickText.textContent!==title)pickText.textContent=title;
     if(remeasure||query.value.trim()){filterQuestions();measureCards()}
@@ -1919,20 +2052,20 @@
     }
     updateReadingState();
   }
-  function updateReadingState(){
-    watchPosition();
-    const view=turns.find(x=>x.id===selected);
+  function updateReadingState(view=turns.find(x=>x.id===selected)){
+    answerSize.disconnect();
+    for(const answer of view?.answers??[])answerSize.observe(answer);
     awaiting.hidden=!view||(view===turns.at(-1)?view.response!=='waiting':!!view.answers.length);
     if(!awaiting.hidden)awaiting.textContent=view===turns.at(-1)&&waitingForAnswer
       ? waitingLabel() : t('暂未收到回答，请检查原对话。','No reply yet. Check the original chat.');
   }
   // One reversible jump, not a second history stack.
-  let previousRead:{id:string;top:number;position?:Place}|undefined;
+  let previousRead:ReadPoint|undefined;
   const back=button(['返回刚才的段落','Back to previous passage'],
     'M9 5l-6 6 6 6M3 11h11a6 6 0 0 1 6 6v2',()=>{
       const target=previousRead;
       if(!target||!rows.has(target.id))return;
-      resetSearch();
+      rememberPosition();resetSearch();
       choose(target.id);
       if(target.position)positions.set(target.id,target.position);
       else positions.delete(target.id);
@@ -1943,32 +2076,69 @@
       else rows.get(selected)?.row.focus({preventScroll:true});
     });
   back.classList.add('back');
-  function clearJump(){
-    previousRead=undefined;back.remove();
+  let currentPassage:{id:string;term:RegExp;index:number;count:number}|undefined;
+  const passages=create('div','passages'),ordinal=create('output');
+  const prevPassage=button(['上一处匹配','Previous match'],'M6 15l6-6 6 6',()=>stepPassage(-1));
+  const nextPassage=button(['下一处匹配','Next match'],'M6 9l6 6 6-6',()=>stepPassage(1));
+  passages.append(prevPassage,ordinal,nextPassage);
+  function mountPassages(){
+    if(narrow)pencil.before(passages);
+    else back.after(passages);
+  }
+  function clearPassages(){
+    currentPassage=undefined;passages.remove();
     CSS.highlights?.delete('turndeck-passage');
   }
-  function jump(id:string){
-    const match=answerHits.get(id);
-    if(!match&&id===selected)return;
+  function clearJump(){
+    previousRead=undefined;back.remove();
+    clearPassages();
+  }
+  function stepPassage(direction:number){
+    if(!currentPassage||currentPassage.id!==selected)return;
+    const {term,count,index}=currentPassage;
+    const turn=turns.find(t=>t.id===selected);
+    let at=(index+direction+count)%count;
+    let result=findPassage(turn,term,at);
+    if(result&&result.count!==count){
+      at=(index+direction+result.count)%result.count;
+      result=findPassage(turn,term,at);
+    }
+    if(result?.range)showPassage(term,at,result.count,result.range);
+    else clearPassages();
+  }
+  function showPassage(term:RegExp,index:number,count:number,match:Range){
+    if(!scroller||!match.startContainer.isConnected||match.collapsed)return;
+    const box=match.getBoundingClientRect(),view=scroller.getBoundingClientRect();
+    if(!box.height)return;
+    pauseFollow();
+    scroller.scrollTop+=box.top-view.top-Math.min(140,view.height*.28);
     rememberPosition();
-    const distance=Math.abs(turns.findIndex(t=>t.id===id)-turns.findIndex(t=>t.id===selected));
+    if(typeof Highlight!=='undefined')CSS.highlights?.set('turndeck-passage',new Highlight(match));
+    currentPassage={id:selected,term,index,count};
+    if(count>1){
+      ordinal.textContent=(index+1)+' / '+count;
+      if(!passages.isConnected)mountPassages();
+    }else passages.remove();
+  }
+  function jump(id:string,term?:RegExp|null){
+    const result=term&&findPassage(turns.find(t=>t.id===id),term,0);
+    if(!result&&id===selected)return;
+    rememberPosition();
+    const before=rows.get(selected),after=rows.get(id);
+    const distant=!before||!after||Math.abs(before.index-after.index)>1;
     clearJump();
-    if(match||distance>1||beforeSearch||unseen.has(id)){
-      previousRead={id:selected,top:beforeSearch?.top??nav.scrollTop,position:positions.get(selected)};
+    if(result||distant||beforeSearch||unseen.has(id)){
+      const origin=beforeSearch?.origin;
+      previousRead=origin&&rows.has(origin.id)?origin:
+        {id:selected,top:beforeSearch?.top??nav.scrollTop,position:positions.get(selected)};
+      if(beforeSearch)beforeSearch.origin=previousRead;
       dock.prepend(back);
     }
     if(id!==selected)choose(id);
-    if(match&&scroller&&match.startContainer.isConnected&&!match.collapsed){
-      const box=match.getBoundingClientRect(),view=scroller.getBoundingClientRect();
-      if(!box.height)return;
-      scroller.scrollTop+=box.top-view.top-Math.min(140,view.height*.28);
-      rememberPosition();
-      if(typeof Highlight!=='undefined')CSS.highlights?.set('turndeck-passage',new Highlight(match));
-    }
+    if(result&&result.range)showPassage(term,0,result.count,result.range);
   }
   function choose(id:string) {
     if(!active||!scroller)return;
-    rememberPosition();
     pauseFollow();
     const previous=selected;
     const tail=turns.at(-1);
@@ -1979,9 +2149,10 @@
     unseen.delete(id);
     // Switching answers only changes the old and new views. Reconcile the
     // complete list on transcript changes, never on every navigation click.
-    if(previous && rows.has(previous) && rows.has(id)&&turns.find(t=>t.id===previous)?.answers!==turns.find(t=>t.id===id)?.answers){
-      for(const turn of turns)if(turn.id===previous||turn.id===id){
-        for(const answer of turn.answers){
+    const from=turns[rows.get(previous)?.index??-1],to=turns[rows.get(id)?.index??-1];
+    if(from?.id===previous&&to?.id===id){
+      for(const turn of [from,to]){
+        if(from.answers!==to.answers)for(const answer of turn.answers){
           tag(answer,'hidden',turn.id!==id);
           tag(answer,'answer',turn.id===id);
         }
@@ -1992,7 +2163,7 @@
         if(turn.id===id&&!item.row.classList.contains('busy'))item.row.removeAttribute('aria-description');
         if(turn.id===id)pickText.textContent=turn.question;
       }
-      updateReadingState();
+      updateReadingState(to);
       updateUnread();
     }else{
       show();
@@ -2039,18 +2210,21 @@
     return {left,width,top,compact,max};
   }
   let compactFocus:HTMLButtonElement|undefined;
+  let writingWide=false;
+  const wideEditor=()=>drafts.some(d=>!d.row.hidden&&d.row.classList.contains('large'));
   function geometry() {
     const area=main&&layout(main);
     if(!area)return false;
     const {left,top,compact,max}=area;
-    const writing=drafts.some(d=>!d.row.hidden&&d.row.classList.contains('large'));
-    const width=writing?Math.max(area.width,Math.min(680,innerWidth-left-(compact?44:420))):area.width;
+    writingWide=wideEditor();
+    const width=writingWide?Math.max(area.width,Math.min(680,innerWidth-left-(compact?44:420))):area.width;
     const focus=shadow.activeElement;
     if(!active){widePanelOpen=true;panelOpen=!compact}
     else if(narrow!==compact){
       const editing=shadow.activeElement instanceof HTMLTextAreaElement||shadow.activeElement===query;
       panelOpen=editing||(!compact&&widePanelOpen);
     }
+    const movePassages=narrow!==compact&&passages.isConnected;
     narrow=compact;
     host.toggleAttribute('data-narrow',compact);
     html.style.setProperty('--td-top',top+'px');
@@ -2079,6 +2253,11 @@
     handle.setAttribute('aria-valuemax',String(max));
     handle.setAttribute('aria-valuenow',String(width));
     bar.hidden=!narrow;
+    if(movePassages){
+      mountPassages();
+      if(focus instanceof HTMLButtonElement&&passages.contains(focus)&&narrow!==panelOpen)
+        focus.focus({preventScroll:true});
+    }
     collapse.hidden=narrow||!panelOpen;
     utility.hidden=false;
     if(active&&narrow&&!panelOpen&&(aside.contains(focus)||focus===restore)){
@@ -2279,7 +2458,8 @@
     scroller?.removeEventListener('scroll',rememberPosition);
     appliedScroll=-1;
     followOriginal=focus;
-    active=false;finishResize();streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
+    for(const card of deferredCards)resumeCard(card);
+    active=false;streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
     watchedSidebar?.removeAttribute('data-td-edge');watchedSidebar=null;
     clearTimeout(answerTimer);waitingForAnswer=false;waitingId='';awaiting.hidden=true;
     delete html.dataset.tdActive;
@@ -2323,7 +2503,7 @@
   // selections, IME composition, scroll positions and pending undo actions.
   function refreshLanguage(){
     zh=chinese();
-    for(const b of new Set([entry,fold,add,stop,...shadow.querySelectorAll('button')])){
+    for(const b of new Set([entry,fold,add,stop,back,prevPassage,nextPassage,...shadow.querySelectorAll('button')])){
       const words=titles.get(b);
       if(!words)continue;
       const name=t(...words);
@@ -2546,7 +2726,7 @@
         if(!active)continue;
         if(attr==='class' && node.classList.contains('hidden')===(record.oldValue||'').split(/\s+/).includes('hidden'))continue;
         if(attr==='style' && (node as HTMLElement).style.display!=='none' && !/display:\s*none/.test(record.oldValue||''))continue;
-        if(!(node.matches(selector)||node.matches('[data-message-author-role]')||
+        if(!(node.matches(selector)||node.matches(configSelector)||node.matches('[data-message-author-role]')||
           waiting||node.matches(needs)||node.matches(streamMarker)||node.querySelector(streamMarker)||
           (main?.contains(node)&&!node.closest(selector)&&node.querySelector(selector))))continue;
       }
@@ -2604,8 +2784,9 @@
       sidebarSize.observe(sidebar);
     }
   }
-  let previousWidth=0;
+  let previousWidth=0,previousHeight=0;
   const panelSize=new ResizeObserver(([entry])=>{
+    if(previousHeight!==entry.contentRect.height){previousHeight=entry.contentRect.height;resumeNearby()}
     if(previousWidth!==entry.contentRect.width){previousWidth=entry.contentRect.width;measureCards()}
     else if(active&&!aside.hidden)updateLongCards();
     updateUnread();

@@ -500,7 +500,7 @@ async function run(page) {
     const recovery=await context.newPage();
     try { await require('./recovery.cjs')(recovery,url,worker,assert,eventually); }
     finally { await recovery.close(); }
-    for(const name of ['orient','question-surface','complex','shell','interaction','preference','local','quotes','boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','theme-motion','resize-motion','continuity','focus-rail','composition']){
+    for(const name of ['orient','question-surface','find-reading','editing','complex','shell','interaction','preference','local','quotes','boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','theme-motion','resize-motion','deep-list','continuity','focus-rail','composition']){
       // Each independent scenario starts in the ordinary ChatGPT view.
       await context.serviceWorkers()[0].evaluate(()=>chrome.storage.local.remove('split'));
       const page = await context.newPage();

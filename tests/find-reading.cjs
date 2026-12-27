@@ -1,0 +1,68 @@
+// Results remain original questions. Only a deliberate choice moves the reader.
+module.exports=async(p,url,otherUrl,assert,eventually)=>{
+  const root=p.locator('#turndeck-root'),cards=root.locator('.turn'),nav=root.locator('nav');
+  const query=root.locator('.search input'),next=root.getByRole('button',{name:'下一处匹配'});
+  const prev=root.getByRole('button',{name:'上一处匹配'}),back=root.locator('.back');
+  const scroll=p.locator('#scroll'),y=()=>scroll.evaluate(n=>n.scrollTop);
+  const top=()=>nav.evaluate(n=>n.scrollTop);
+  const settle=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  const search=async(term='波长 λ')=>{
+    await root.locator('.more').click();await root.locator('.search-action').click();
+    await query.fill(term);
+  };
+  const checkHit=async(id,count)=>{
+    const hit=await p.locator('#'+id).boundingBox();
+    assert.ok(hit&&hit.y>45&&hit.y<400,'chosen passage visible: '+id);
+    assert.equal(await root.locator('.passages output').innerText(),count);
+    assert.equal(await p.evaluate(()=>CSS.highlights.get('turndeck-passage')?.values().next().value?.toString()),'波长 λ');
+  };
+  await p.setViewportSize({width:1240,height:760});
+  await p.goto(url);
+  await p.evaluate(()=>{
+    for(let i=0;i<18;i++){append('user','继续');append('assistant','补充')}
+    const gap='<p>另一段文字</p>'.repeat(25);
+    append('user','波长 λ 指什么？');
+    append('assistant','').innerHTML=gap+'<p id="first">波<strong>长 λ</strong></p>';
+    append('tool','波长 λ');
+    append('assistant','').innerHTML=gap+'<p id="second">波长 λ</p><button>波长 λ</button>'+
+      gap+'<p id="third">波长 λ</p>'+gap;
+    append('user','继续');append('assistant','').innerHTML=gap+'<p id="only">波长 λ</p>'+gap;
+  });
+  await require('./enter.cjs')(root.locator('.entry'));
+  await cards.first().click();await scroll.evaluate(n=>n.scrollTop=280);
+  await nav.evaluate(n=>n.scrollTop=96);await settle();
+  const origin=await y(),list=await top();
+  const returned=async()=>{
+    await back.click();await settle();
+    assert.equal(await cards.first().getAttribute('aria-current'),'true');
+    assert.ok(Math.abs(await y()-origin)<=1);assert.equal(await top(),list);
+    assert.equal(await root.locator('.passages').count(),0);
+    assert.equal(await p.evaluate(()=>CSS.highlights.has('turndeck-passage')),false);
+  };
+  await search();await settle();
+  assert.deepEqual(await root.locator('.turn:visible').allInnerTexts(),['波长 λ 指什么？','继续']);
+  assert.equal(await y(),origin);
+  await query.press('Enter');await checkHit('first','1 / 3');
+  await p.keyboard.press('Enter');await checkHit('second','2 / 3');
+  // Replacing the host's markup must not leave an obsolete Range in use.
+  await p.locator('#third').evaluate(n=>n.innerHTML='<em>波长 λ</em>');
+  await next.click();await checkHit('third','3 / 3');
+  await next.click();await checkHit('first','1 / 3');
+  await prev.click();await checkHit('third','3 / 3');
+  await p.locator('#third').evaluate(n=>n.insertAdjacentHTML('afterend','<p id="fourth">波长 λ</p>'));
+  await next.click();await checkHit('fourth','4 / 4');
+  await returned();
+  await search('光在空气');await query.press('Enter');
+  assert.equal(await y(),0);await returned();
+  await search();await root.locator('.turn:visible').first().click();
+  await root.locator('.turn:visible').last().click();
+  assert.ok((await p.locator('#only').boundingBox()).y<400);
+  assert.equal(await root.locator('.passages').count(),0);
+  await returned();
+  await p.setViewportSize({width:458,height:780});await root.locator('.pick').waitFor();
+  await search();await query.press('Enter');
+  await next.click();await checkHit('second','2 / 4');
+  await p.setViewportSize({width:1240,height:760});
+  await root.locator('.dock .passages').waitFor();await next.click();await checkHit('third','3 / 4');
+  console.log('PASS · multi-hit reading, keyboard navigation, live markup, reversible search and narrow layout');
+};

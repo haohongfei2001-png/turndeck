@@ -41,4 +41,48 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await fields.first().fill('页面临时输入');await p.reload();await fields.first().waitFor();
   assert.deepEqual(await values(),['乙']);
   console.log('PASS · isolated accounts, same-chat tabs, close/reopen, explicit removal, unknown identity and sent drafts');
+
+  // A failed read lets the user type locally. Erasing this new text before
+  // retry must leave the original record and its editing deadline intact.
+  const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker');
+  await worker.evaluate(()=>{
+    const local=chrome.storage.local,get=local.get.bind(local);
+    local.get=key=>{
+      if(typeof key!=='string'||!key.startsWith('draft.'))return get(key);
+      local.get=get;return Promise.reject(new Error('test-only'));
+    };
+  });
+  await p.reload();
+  const retry=root.locator('.retry-read');
+  await retry.waitFor();
+  await fields.first().fill('暂时编辑');await fields.first().fill('');
+  await retry.click();
+  await eventually(async()=>(await values()).join()==='乙','Clearing temporary input deleted the old draft');
+  await p.reload();await fields.first().waitFor();assert.deepEqual(await values(),['乙']);
+  console.log('PASS · clearing temporary text after an interrupted durable read and reloading');
+
+  // Simulate a draft crossing its deadline immediately after restoration.
+  // Only the isolated worker clock is held back, never the live editor's.
+  await worker.evaluate(async()=>{
+    const local=chrome.storage.local;
+    const [key,row]=Object.entries(await local.get(null)).find(([k,r])=>k.startsWith('draft.')&&r.items.join()==='乙');
+    const now=Date.now, deadline=now()-1;
+    await local.set({[key]:{...row,expires:[deadline],until:deadline}});
+    globalThis.resumeClock=()=>{Date.now=now;delete globalThis.resumeClock};
+    Date.now=()=>deadline-1;
+  });
+  try{await p.reload();await fields.first().waitFor();assert.deepEqual(await values(),['乙'])}
+  finally{await worker.evaluate(()=>globalThis.resumeClock())}
+  await root.locator('[data-td-add]').click();await fields.last().fill('丙');
+  assert.deepEqual(await values(),['乙','丙'],'Expiry interrupted a live editor');
+  const switchChat=async(path,label)=>p.evaluate(([path,label])=>{
+    history.pushState({},'',path);
+    document.querySelector('section .whitespace-pre-wrap').textContent=label;
+    document.querySelector('form').dataset.conversation=label;
+  },[path,label]);
+  await switchChat(otherUrl,'B');
+  await eventually(async()=>await fields.count()===1&&(await values())[0]==='','Missing clean second chat');
+  await switchChat(url,'A');
+  await eventually(async()=>(await values()).join()==='丙','Restored expired drafts from page cache');
+  console.log('PASS · expiry across same-document navigation without clearing a live editor');
 };
