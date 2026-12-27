@@ -46,11 +46,10 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await edit.press('Enter');
   await eventually(async()=>(await root.locator('.dock').innerText()).includes('确认'),'Waiting for a receipt');
   assert.match(await root.locator('.dock').innerText(),/确认/);
-  await root.locator('.send-notice:not(:empty)').waitFor({timeout:28000});
-  assert.equal(await edit.count(),0);
-  assert.match(await root.locator('.send-notice').innerText(),/未确认/);
-  assert.equal(await root.locator('.send-notice').getAttribute('role'),'status');
+  await root.locator('.status:not(:empty)').filter({hasText:'未确认'}).waitFor({timeout:28000});
+  assert.equal(await panel.isVisible(),true);
+  assert.equal(await root.locator('.status').getAttribute('role'),'status');
   assert.deepEqual(await p.evaluate(()=>window.fixture.sent),[]);
-  await root.locator('.entry').click();assert.equal(await edit.inputValue(),'尚未确认的文字');
+  assert.equal(await edit.inputValue(),'尚未确认的文字');
   console.log('PASS · unacknowledged timeout and visible accessible feedback');
 };

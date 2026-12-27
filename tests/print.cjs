@@ -24,8 +24,11 @@ async function verify(page,guest){
     document.querySelector('#ds-sidebar').append('HIDDENHISTORY');
     document.querySelector('.whitespace-pre-wrap').textContent='NEIGHBORQUESTION';
     document.querySelector('.markdown').textContent='NEIGHBORANSWER';
-    append('user','QUESTIONSTART\n'+('A question about light and the atmosphere.\n'.repeat(9))+'QUESTIONEND');
-    append('assistant','ANSWERSTART');
+    const first=append('user','QUESTIONSTART\n'+('A question about light and the atmosphere.\n'.repeat(9))+'QUESTIONEND');
+    append('user','UNLINKEDNEIGHBOR');
+    const second=append('user','COQUESTION');
+    window.linked=append('assistant','ANSWERSTART').parentElement.parentElement;
+    linked.dataset.responseFor=[second,first].map(n=>n.parentElement.dataset.messageId).join(' ');
     append('tool','HIDDENTOOL');
     const body=append('assistant','');
     body.innerHTML='<button>HIDDENCONTROL</button>'+Array.from({length:105},(_,i)=>'<p>LINE'+String(i).padStart(3,'0')+' Verify every line across page breaks.</p>').join('')+'<p>ANSWEREND</p>';
@@ -35,6 +38,8 @@ async function verify(page,guest){
   });
   const root=page.locator('#turndeck-root'),drafts=root.locator('textarea'),add=root.locator('[data-td-add]');
   await require('./enter.cjs')(root.locator('.entry'));await root.locator('.turn').nth(3).click();
+  const scope=page.locator('[data-td-shared]');
+  await scope.waitFor();assert.match(await scope.getAttribute('data-td-shared'),/2.*[Pp]rint.*4, 6/);
   const scroller=page.locator('[data-td-scroll]');
   await scroller.evaluate(el=>el.scrollTop=416);
   await drafts.first().fill('FIRSTPRIVATE');
@@ -73,28 +78,27 @@ async function verify(page,guest){
     assert.deepEqual(await state(),before,'Cancelled print changed the editor or reading state');
     const text=await print(folded?'folded':'expanded',folded ? .85 : 1);
     assert.doesNotMatch(text,/PRIVATE|NEIGHBOR|AFTERQUESTION|AFTERANSWER|HIDDEN|Undo|ChatGPT/);
-    assert.match(text,/QUESTIONSTART.*QUESTIONEND.*ANSWERSTART.*ANSWEREND/);
+    assert.match(text,/QUESTIONSTART.*QUESTIONEND.*COQUESTION.*ANSWERSTART.*ANSWEREND/);
+    for(const marker of ['QUESTIONSTART','COQUESTION','ANSWERSTART','ANSWEREND'])
+      assert.equal(text.split(marker).length,2,'Print each part exactly once');
     assert.deepEqual(text.match(/LINE\d{3}/g),Array.from({length:105},(_,i)=>'LINE'+String(i).padStart(3,'0')));
     assert.deepEqual(await state(),before,'PDF generation changed the editor or reading state');
   }
-  // Deliberately leave a tempting unlinked question next to both linked
-  // prompts. Native order, not the order of the reference tokens, wins.
-  await page.evaluate(()=>{
-    const current=document.querySelectorAll('section')[6],answer=current.nextElementSibling;
-    const extra=append('user','LINKEDINPUTSTART\n'+('Detailed instruction.\n'.repeat(7))+'LINKEDINPUTEND');
-    const excluded=append('user','UNLINKEDNEIGHBOR');
-    current.before(extra.closest('section'),excluded.closest('section'));
-    answer.dataset.responseFor=current.firstElementChild.dataset.messageId+' '+extra.parentElement.dataset.messageId;
-  });
-  const scope=page.locator('[data-td-shared]');
-  await scope.waitFor();assert.match(await scope.getAttribute('data-td-shared'),/2.*[Pp]rint.*4, 6/);
-  const before=await state(),joint=await print('shared');
-  assert.match(joint,/LINKEDINPUTSTART.*LINKEDINPUTEND.*QUESTIONSTART.*QUESTIONEND.*ANSWERSTART.*ANSWEREND/);
-  assert.doesNotMatch(joint,/PRIVATE|NEIGHBOR|AFTERQUESTION|AFTERANSWER|HIDDEN/);
-  assert.deepEqual(joint.match(/LINE\d{3}/g),Array.from({length:105},(_,i)=>'LINE'+String(i).padStart(3,'0')));
-  for(const marker of ['LINKEDINPUTSTART','QUESTIONSTART','ANSWERSTART','ANSWEREND'])
-    assert.equal(joint.split(marker).length,2,marker+' duplicated');
-  assert.deepEqual(await state(),before,'Printing a shared result disturbed editing');
+  // Fail closed if the linked answer is missing another participant.
+  await page.evaluate(()=>{window.refs=linked.dataset.responseFor;linked.dataset.responseFor+=' unknown'});
+  await root.locator('.clear-search').click();
+  await root.locator('.turn').nth(5).click();
+  const incomplete=await print('unverified');
+  assert.match(incomplete,/completeanswerisunavailable/i);
+  assert.doesNotMatch(incomplete,/PRIVATE|LINE\d{3}|QUESTIONSTART|COQUESTION|HIDDEN/);
+  await page.evaluate(()=>delete linked.dataset.responseFor);
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+  const single=await print('single');
+  assert.match(single,/COQUESTION.*ANSWERSTART.*ANSWEREND/);
+  assert.doesNotMatch(single,/PRIVATE|QUESTIONSTART|NEIGHBOR|AFTERQUESTION|HIDDEN/);
+  assert.deepEqual(single.match(/LINE\d{3}/g),Array.from({length:105},(_,i)=>'LINE'+String(i).padStart(3,'0')));
+  await page.evaluate(()=>linked.dataset.responseFor=refs);
+  await scope.waitFor();
   // If the selected version is no longer complete, the extension must avoid
   // presenting a partial transcript as a finished printout.
   await page.evaluate(()=>document.querySelectorAll('[data-td-answer]').forEach(el=>el.dataset.messageStatus='failed'));
@@ -126,6 +130,6 @@ async function verify(page,guest){
     const page=context.pages()[0]||await context.newPage();
     page.setDefaultTimeout(8000);
     for(const guest of [false,true])await verify(page,guest);
-    console.log('PASS · I76, '+(injected?'page scripts':'MV3')+' · expanded, folded, shared, cancelled and native printing');
+    console.log('PASS · I76, '+(injected?'page scripts':'MV3')+' · expanded, folded, cancelled and native printing');
   }finally{await context.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

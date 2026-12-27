@@ -29,9 +29,9 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await drafts.first().focus();await fold.click();
   assert.match(await root.locator('.draft-preview span').innerText(),/光穿过大气的距离/);
   await p.reload();await chip.last().waitFor();await install();
-  assert.deepEqual(await chip.allTextContents(),['月球上的白昼','光穿过大气的距离']);
+  assert.deepEqual(await chip.allTextContents(),['待修复 · 月球上的白昼','待修复 · 光穿过大气的距离']);
   assert.notEqual(await chip.first().getAttribute('title'),await chip.last().getAttribute('title'));
-  assert.equal(await root.locator('.repair').count(),0);
+  assert.equal(await root.locator('.repair').count(),2);
   await drafts.first().fill('甲');await drafts.last().fill('丢不得的乙');
   await drafts.last().selectText();await drafts.first().focus();await fold.click();
   await quote(2);
@@ -52,10 +52,13 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   });
   await root.locator('.settings').filter({hasText:'Second'}).waitFor();
   await drafts.last().press('Enter');
-  await eventually(async()=>await p.evaluate(()=>fixture.sent.length===1),'Cross-reply native quote was not sent');
-  assert.deepEqual(await p.evaluate(()=>[fixture.sent,fixture.received]),[['丢不得的乙'],['月球上的白昼']]);
+  await root.locator('.quote-limit').last().waitFor();
+  assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
   assert.equal(await turns.first().getAttribute('aria-current'),'true');
   assert.ok(Math.abs(await p.locator('#scroll').evaluate(el=>el.scrollTop)-320)<3);
+  await turns.nth(2).click();await drafts.last().press('Enter');
+  await eventually(async()=>await p.evaluate(()=>fixture.sent.length===1),'Native quote from visible source');
+  assert.deepEqual(await p.evaluate(()=>[fixture.sent,fixture.received]),[['丢不得的乙'],['月球上的白昼']]);
   assert.equal(await p.locator('[data-td-quoting]').count(),0);
   await eventually(async()=>await drafts.count()===1,'Confirm the exact quote owner');
   await drafts.first().press('End');await p.keyboard.type('extra');
@@ -65,7 +68,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   assert.deepEqual(await p.evaluate(()=>fixture.sent),['丢不得的乙']);
   await p.reload();await chip.first().waitFor();
   assert.deepEqual(await drafts.evaluateAll(xs=>xs.map(x=>x.value)),['甲']);
-  assert.equal(await chip.textContent(),'月球上的白昼');
+  assert.match(await chip.textContent(),/待修复.*月球上的白昼/);
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[],'No queued or replayed submission');
-  console.log('PASS · I68 quote focus, I77 material-only drafts, I78 restored sources and I79 native cross-reply selection');
+  console.log('PASS · I68 quote focus, I77 material-only drafts, I78 excerpt recovery and I79 no hidden source replay');
 };

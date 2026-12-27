@@ -1,4 +1,4 @@
-// I80/I81/I72. Same identifiers and local synthetic transcript after restart.
+// I80/I81/I94. Same identifiers and local synthetic transcript after restart.
 const {longUrl,longFixture,checkLong}=require('./long-answers.cjs');
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
@@ -41,17 +41,22 @@ async function check(page,phase){
     await first.click();await settled();
     const y=await scroll.evaluate(e=>e.scrollTop);
     assert.ok(Math.abs(y-625)<3,'Expected 625 after short answers, got '+y);
+    await turns.nth(1).click();await settled();
+    const other=await scroll.evaluate(e=>e.scrollTop);
+    assert.ok(Math.abs(other-477)<3,'Second answer lost its independent position, got '+other);
+    await first.click();await settled();
   };
   await page.goto(url);
   if(phase===0){
     await opened();await first.click();await field.fill('待写');
     await scroll.evaluate(el=>el.scrollTop=625);
+    await turns.nth(1).click();await scroll.evaluate(el=>el.scrollTop=477);
     // Switch before the debounce fires. Do not rely on idle time to save
-    // the one real offset. Give each short answer time to store its selection.
+    // both real offsets. Give each short answer time to store its selection.
     for(let i=2;i<=26;i++){await turns.nth(i).click();await page.waitForTimeout(250)}
     await page.reload();await resume();
     await turns.nth(26).click();await page.waitForTimeout(400);
-    console.log('PASS · I80 one long-answer anchor survives 25 short selections and reload');
+    console.log('PASS · I80/I94 two long-answer anchors survive 25 short selections and reload');
     return;
   }
   if(phase===1){
@@ -78,21 +83,15 @@ async function check(page,phase){
     return;
   }
   await opened();
-  if(phase===2){
-    await newest.waitFor();
-    assert.equal(await first.getAttribute('aria-current'),'true');
-    await switched();assert.equal(await newest.count(),0);
-    await page.waitForTimeout(370);
-  }else{
-    assert.equal(await newest.count(),0);
-    console.log('PASS · I72 unread survives restart and stays cleared after explicit opening');
-  }
+  assert.equal(await newest.count(),0,'Reload and restart must not infer unread changes');
+  assert.equal(await first.getAttribute('aria-current'),'true');
+  console.log('PASS · previously unseen replies are not replayed after restart');
 }
 async function run(){
   const expected=[];
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-activity-'));
   try{
-    for(let phase=0;phase<4;phase++){
+    for(let phase=0;phase<3;phase++){
       const ctx=await chromium.launchPersistentContext(dir,{channel:'chromium',headless:true,executablePath:process.env.CHROMIUM_PATH,
         locale:'zh-CN',viewport:{width:1280,height:800},args:['--disable-extensions-except='+extension,'--load-extension='+extension,'--host-resolver-rules=MAP * ~NOTFOUND']});
       try{

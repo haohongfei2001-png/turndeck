@@ -49,6 +49,10 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await state(/筛选外.*正在回答/);
   assert.deepEqual(await page.evaluate(()=>fixture.sent),['再举一个例子']);
   await page.evaluate(()=>fixture.finish());await state(/筛选外.*有新回答/);
+  // Wait for our receipt before injecting a second, unrelated question.
+  // The filtered status can appear one frame before the draft is retired.
+  await eventually(async()=>await draft.isEditable()&&await draft.inputValue()==='',
+    'The submitted draft must clear exactly once before the next question');
   await page.evaluate(()=>{append('user','补充一下')});
   await state(/等待回答/);
   await page.evaluate(()=>{

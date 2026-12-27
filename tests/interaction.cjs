@@ -39,19 +39,20 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await cards.first().click();await scroll.evaluate(e=>e.scrollTop=374);await settle();
   await drafts.last().focus();await menu('native-action');
   const native=p.locator('#prompt-textarea');
-  assert.equal(await native.innerText(),'B');
+  await eventually(()=>native.evaluate(el=>document.activeElement===el),'Explicit native focus');
+  assert.equal((await native.innerText()).trim(),'');
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
   await native.fill('');await scroll.evaluate(e=>e.scrollTop=e.scrollHeight);
   await entry.click();assert.equal(await active(),first);assert.equal(await position(),374);
   await drafts.last().focus();await menu('native-action');
-  await native.press('End');await p.keyboard.insertText(' 在原框继续');await p.locator('form button').click();
+  await native.press('End');await p.keyboard.insertText('独立的原框输入');await p.locator('form button').click();
   await p.evaluate(()=>fixture.finish());await entry.click();await settle();
-  assert.deepEqual(await values(),[long]);
-  assert.deepEqual(await p.evaluate(()=>fixture.sent),['B 在原框继续']);
+  assert.deepEqual(await values(),[long,'B']);
+  assert.deepEqual(await p.evaluate(()=>fixture.sent),['独立的原框输入']);
   await p.evaluate(()=>document.querySelector('form').insertAdjacentHTML('afterbegin','<span data-composer-attachment>附件</span>'));
   await menu('native-action');assert.equal(await native.innerText(),'');
-  await entry.click();assert.deepEqual(await values(),[long]);
-  console.log('PASS · explicit original reading wins, native handoff, cancel, edited submission and attachment protection');
+  await entry.click();assert.deepEqual(await values(),[long,'B']);
+  console.log('PASS · explicit original reading wins, independent native submission and attachment protection');
   await p.evaluate(()=>{
     for(let i=5;i<=80;i++){
       append('user',i>72?'继续':'问题 '+i);

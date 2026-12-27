@@ -166,25 +166,20 @@ async function leaseFor(tab,scope){
   }
   return {lease,slot};
 }
-const groupReading=slot=>'reading.'+slot;
-async function context(scope,slot,initial){
-  const bookmark='reading.'+scope,group=groupReading(slot),activity='activity.'+scope;
-  const data=await local.get([group,bookmark,activity]);
-  // Legacy builds stored only the conversation-wide fallback. Once a group
-  // has its own place, a different tab's last read must never replace it.
-  const row=data[group] || (initial?data[bookmark]:undefined);
-  const changes=data[activity];
+// Reading follows the conversation. A draft lease controls edits only.
+async function context(scope,slot){
+  const key='reading.'+scope;
+  const row=(await local.get(key))[key];
   const places=row?.until>Date.now()?row.list:[];
   const last=row?.until>Date.now()?row.last:undefined;
-  return {slot,...await policy(),places:last?[last,...places.filter(p=>p[0]!==last[0]||p[1]!==last[1])]:places,
-    activity:changes?.until>Date.now()?changes.list:[]};
+  return {slot,...await policy(),places:last?[last,...places.filter(p=>p[0]!==last[0]||p[1]!==last[1])]:places};
 }
 async function metadata(tab,message){
   const {scope,op,place,target}=message;
   const prefs=await policy(op==='context');
   if(op!=='context'&&(message.epoch||'')!==prefs.epoch)return false;
   const {lease,slot}=await leaseFor(tab,scope);
-  if(op==='context')return context(scope,slot,true);
+  if(op==='context')return context(scope,slot);
   if(message.slot&&message.slot!==slot)return false;
   if(op==='groups'){
     return (await available(scope)).map(({slot,record})=>({slot,edited:record.until-ttl,count:original(record).items.length}));
@@ -193,44 +188,25 @@ async function metadata(tab,message){
     if(message.slot!==slot)return;
     const next=(await available(scope)).find(g=>g.slot===target);
     if(!next)return;
-    const data=await context(scope,target,false);
+    const data={...prefs,slot:target};
     if(!(message.deadline>Date.now()))return;
     await storage.set({[lease]:target});
     return {...data,drafts:original(next.record)};
   }
-  const activity=op==='activity';
-  const bookmark=(activity?'activity.':'reading.')+scope;
-  const key=activity||!message.slot?bookmark:groupReading(slot);
-  const data=await local.get(key===bookmark?key:[key,bookmark]);
-  const row=data[key]||data[bookmark];
+  const key='reading.'+scope;
+  const row=(await local.get(key))[key];
   const list=row?.until>Date.now()?row.list:[];
   if(!place){
     if(row&&!list.length)await local.remove(key);
     return list;
   }
-  const index=list.findIndex(p=>p[0]===place[0]&&p[1]===place[1]);
-  // One event per substantive arrival/open. An older tab cannot relight
-  // a version another tab already opened, or clear longer unseen text.
-  if(activity&&index>=0){
-    const prior=list[index];
-    if(prior.length===6&&place.length===6){
-      // Equality includes replacements of the same length and new artifacts.
-      // A stale page cannot overwrite another page's newer observation.
-      const same=prior[4]===place[4]&&prior[5]===place[5];
-      if(same?prior[3]<=place[3]:message.previous!==prior[4]+'.'+prior[5])return prior;
-    }else if(prior[2]>place[2] || (prior[2]===place[2]&&prior[3]<=place[3]))return prior;
-  }
-  // Track the last selection separately. A short answer needs no scroll
-  // record. Preserve useful offsets when upgrading the legacy combined list.
-  // A shared answer has one position, including an intentional return to
-  // the top. Keep the chosen prompt as the last selection, not a stale peer.
-  const peers=!activity&&Array.isArray(message.sharedIds)&&message.sharedIds.includes(place[0])
-    ?new Set(message.sharedIds):null;
-  const rest=list.filter((p,i)=>i!==index&&(p[1]!==place[1]||!peers?.has(p[0])));
-  const next=activity?{list:[place,...rest].slice(0,256),until:Date.now()+lifetime}:
-    {last:place,list:[place,...rest].filter(p=>p[2]||p[3]).slice(0,24),until:Date.now()+lifetime};
-  await local.set({[key]:next,[bookmark]:next});
-  return activity?place:true;
+  // Keep one offset per confirmed reply. Last selection may be a short
+  // question, or a different prompt for the same shared answer.
+  const peers=Array.isArray(message.peers)?message.peers:[];
+  const rest=list.filter(p=>p[1]!==place[1]||p[0]!==place[0]&&!peers.includes(p[0]));
+  const next={last:place,list:[place,...rest].filter(p=>p[2]||p[3]).slice(0,24),until:Date.now()+lifetime};
+  await local.set({[key]:next});
+  return true;
 }
 async function manage(message){
   const prefs=await policy(true);
@@ -409,9 +385,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (scope!==undefined && (!/^[0-9a-f]{64}$/.test(scope) || typeof scope!=='string' ||
       !message.key.startsWith('/c/') || !local))return;
   if (scope && !privateTab) {
-    if(['context','place','activity','groups','switch'].includes(op)){
+    if(['context','place','groups','switch'].includes(op)){
       const {place}=message;
-      if(place!==undefined&&(!Array.isArray(place)||(place.length!==6&&!(op==='activity'&&place.length===4))||
+      if(place!==undefined&&(!Array.isArray(place)||place.length!==6||
         !place.slice(0,2).every(x=>typeof x==='string'&&x.length<=256)||
         !place.slice(2).every(Number.isFinite)))return;
       run(serial,()=>metadata(id,message)).then(respond,()=>respond(null));

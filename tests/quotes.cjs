@@ -63,8 +63,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   assert.equal(await chip.count(),1);assert.equal(await p.evaluate(()=>fixture.sent.length),2);
   await add.click();await draft.last().fill('D');
   await p.reload();await chip.waitFor();
-  assert.equal(await chip.locator('span').innerText(),'月球上的白昼');
-  assert.equal(await chip.locator('.repair').count(),0);
+  assert.match(await chip.locator('span').innerText(),/待修复.*月球上的白昼/);
+  assert.equal(await chip.locator('.repair').count(),1);
   await p.evaluate(()=>document.querySelectorAll('[data-turn=assistant] [data-message-id]')[2].dataset.messageId='replacement');
   await chip.locator('.repair').waitFor();
   assert.match(await chip.locator('span').innerText(),/待修复.*月球上的白昼/);

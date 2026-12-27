@@ -65,7 +65,7 @@ async function checkLong(p,phase,expected,worker){
         const store=chrome.storage.local,get=store.get.bind(store);
         globalThis.releaseLong=()=>{store.get=get};
         store.get=async keys=>{
-          if(!Array.isArray(keys)||!keys.some(k=>k.startsWith('activity.')))return get(keys);
+          if(typeof keys!=='string'||!keys.startsWith('reading.'))return get(keys);
           store.get=get;
           await new Promise(done=>globalThis.releaseLong=done);
           return get(keys);

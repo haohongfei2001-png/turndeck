@@ -67,7 +67,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   for(const index of [1,2,0]){
     await drafts.nth(index).focus();
     await options.nth(index).click();
-    await entry.click();await first.waitFor();
+    assert.equal(await entry.isVisible(),false);await first.waitFor();
     assert.deepEqual(await values(),saved);
   }
   assert.deepEqual(await options.allTextContents(),['A+','自动+','工具+']);
@@ -78,9 +78,9 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     },{once:true});
   });
   await root.locator('.send').first().click();
-  await entry.waitFor();
+  await root.locator('.composer-note').waitFor();
   assert.deepEqual(await page.evaluate(()=>fixture.sent),[],'Never submit after a concurrent model change');
-  await entry.click();assert.deepEqual(await values(),saved);
+  assert.equal(await entry.isVisible(),false);assert.deepEqual(await values(),saved);
   assert.equal(await options.first().innerText(),'B');
   console.log('PASS · shared native controls target their own popup and block a changed configuration during submission');
 };

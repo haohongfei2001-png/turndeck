@@ -30,12 +30,13 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await root.locator('.more').click();await root.locator('.native-action').click();await settle();
   assert.equal((await p.locator('#prompt-textarea').innerText()).trim(),'');assert.deepEqual(await sent(),[]);
   await require('./enter.cjs')(root.locator('.entry'));
+  assert.deepEqual(await values(),lines);
   await drafts.first().click();await drafts.first().evaluate(n=>{n.scrollTop=36;n.setSelectionRange(0,0)});
   await p.locator('#scroll').hover();await p.mouse.wheel(0,360);await p.keyboard.type('OK');
   await p.keyboard.press('Enter');
   await eventually(async()=>(await sent()).length===1,'Visible draft remains usable');
   assert.deepEqual(await sent(),['OK'+lines[0]]);
-  console.log('PASS · I84 hidden draft rejects mutation, attachment, send and composer transfer');
+  console.log('PASS · I84 hidden draft rejects mutation, attachment, send and implicit native edits');
 
   await p.goto(otherUrl);await require('./enter.cjs')(root.locator('.entry'));
   const samples=['SECRET','PUBLIC','OTHER'];

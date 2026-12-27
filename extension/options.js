@@ -8,7 +8,7 @@ if(!zh){
   document.querySelector('#retention').textContent='Drafts in regular chats are kept for 7 days after the last edit.';
   document.querySelector('#policy').textContent='When this is off, new and edited drafts are lost when you reload or close the page. Editing a saved draft removes its old copy. Unchanged drafts keep their original expiry dates. Turning this back on saves only new drafts.';
   document.querySelector('h2').textContent='Clear recovery data';
-  document.querySelector('#scope').textContent='Remove Turndeck drafts, reading positions and new reply indicators for all accounts in this browser profile. ChatGPT conversations and other devices are unaffected.';
+  document.querySelector('#scope').textContent='Remove Turndeck drafts and reading positions for all accounts in this browser profile. ChatGPT conversations and other devices are unaffected.';
   clear.textContent='Clear local data…';
   document.querySelector('#warning').textContent='After clearing, open pages keep your input but stop saving. Copy anything you need before reloading.';
 }

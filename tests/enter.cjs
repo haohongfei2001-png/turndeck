@@ -3,14 +3,10 @@
 module.exports = async entry => {
   const page=entry.page(), root=page.locator('#turndeck-root');
   await root.locator('.entry:visible,.utilities:visible').first().waitFor();
-  const active=root.locator('.utilities');
   if(await entry.isVisible()){
-    // A late preference can open the reader between isVisible() and click().
-    // Accept only that exact transition. Never repeat a click on the toggle.
-    try{await entry.click()}
-    catch(error){
-      if(error.name!=='TimeoutError'||await entry.isVisible()||!await active.isVisible())throw error;
-    }
+    // Preference resolution may open the reader between isVisible and click.
+    try {await entry.click({timeout:5200})}
+    catch(error){if(!await root.locator('.utilities').isVisible()||await entry.isVisible())throw error}
   }
-  await active.waitFor();
+  await root.locator('.utilities').waitFor();
 };

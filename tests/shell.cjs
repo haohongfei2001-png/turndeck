@@ -81,8 +81,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   assert.equal(await drafts.first().inputValue(),'新稿不能丢');
   assert.equal(await answer.innerText(),'有一段可以引用的文字');
   await turns.last().click();assert.equal(await answer.innerText(),'延迟的真实正文');
-  // The site can remove its suggestion one task after input. A real
-  // handoff must still track this draft, without submitting the suggestion.
+  // The site can remove a suggestion one task after input. Even an
+  // identical independent submission must leave the draft alone.
   await p.evaluate(()=>{
     const e=document.querySelector('[data-composer-markdown]');
     e.addEventListener('input',()=>{
@@ -93,6 +93,10 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   });
   await root.locator('.more').click();await root.locator('.native-action').click();
   await entry.waitFor();
+  const native=p.locator('[data-composer-markdown]');
+  await eventually(()=>native.evaluate(el=>document.activeElement===el),'Explicit native focus');
+  assert.equal((await native.innerText()).trim(),'');
+  await p.keyboard.insertText('新稿不能丢');
   await p.locator('[data-composer-markdown] [data-cumberbatch]').waitFor({state:'detached'});
   assert.equal(await p.locator('[data-composer-markdown]').innerText(),'新稿不能丢');
   await p.locator('[data-composer-primary-action]').click();
@@ -102,7 +106,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
     item.querySelector('[data-dil-response]').textContent='确认';
   });
   await entry.click();
-  await eventually(async()=>await drafts.first().inputValue()==='','Recognize handoff despite a transient suggestion');
+  assert.equal(await drafts.first().inputValue(),'新稿不能丢');
+  assert.equal(await p.evaluate(()=>fixture.sent[1][0]),'新稿不能丢');
   await drafts.first().press('Escape');await entry.waitFor();
   assert.equal(await p.locator('[data-virtualized-turn]:visible').count(),4);
   // A cached page may precede the current one even after a full URL

@@ -45,7 +45,7 @@ async function daily(p,rounds=24,minutes=0){
     const q='补问 '+(i+1);
     await field.last().fill(q);
     if(i%4===0){
-      await cards.nth(1).click();
+      await cards.nth(1).click();await cards.first().click();
       await p.locator('[data-td-answer] h2').evaluate(n=>{
         const range=new Range();range.selectNodeContents(n);
         getSelection().removeAllRanges();getSelection().addRange(range);
@@ -82,7 +82,7 @@ async function daily(p,rounds=24,minutes=0){
     await wait(()=>p.evaluate(()=>fixture.pending),'Missing submission '+q);
     await p.evaluate(()=>fixture.finish());
     await wait(async()=>await field.count()===2,'Did not reconcile '+q);
-    questions.push(q);quotes.push(i%4===0?'光穿过大气的距离':'');
+    questions.push(q);quotes.push(i%4===0?'光在空气中的散射':'');
     assert.deepEqual(await p.evaluate(()=>fixture.sent),questions);
     assert.deepEqual(await p.evaluate(()=>fixture.sources),quotes);
     const edited=other.slice(0,at)+'。'+other.slice(end);
