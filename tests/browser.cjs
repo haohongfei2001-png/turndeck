@@ -516,7 +516,7 @@ async function run(page) {
     const recovery=await context.newPage();
     try { await require('./recovery.cjs')(recovery,url,worker,assert,eventually); }
     finally { await recovery.close(); }
-    for(const name of ['retry-owner','focus-send','quote-recovery','history-target','viewport','destination','continuous','verbatim','quote-integrity','shared','temporary','transfer','delivery','parallel','native-return','reading','orient','question-surface','find-reading','editing','complex','shell','interaction','preference','local','quotes','materials','attachment-guard','boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','theme-motion','resize-motion','deep-list','continuity','focus-rail','composition','precision']){
+    for(const name of ['retry-owner','focus-send','quote-recovery','history-target','viewport','destination','continuous','verbatim','quote-integrity','shared','temporary','transfer','delivery','parallel','native-return','reading','orient','question-surface','find-reading','editing','complex','shell','interaction','preference','local','quotes','materials','attachment-guard','boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','theme-motion','resize-motion','deep-list','continuity','focus-rail','composition','precision','dictation','desktop-input']){
       // Each independent scenario starts in the ordinary ChatGPT view.
       await context.serviceWorkers()[0].evaluate(()=>chrome.storage.local.remove('split'));
       const page = await context.newPage();

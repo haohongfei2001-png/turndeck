@@ -246,6 +246,14 @@
     .tools .attach { color:var(--ink); width:var(--action); height:var(--action) }
     .tools .attach svg { width:22px; height:22px; stroke-width:1.9 }
     .tools .remove:enabled:hover { color:var(--danger) }
+    .tools .mic { margin-left:auto; color:var(--ink); margin-right:5px }
+    .tools .mic.native-mic { opacity:0 }
+    .tools .mic:not([hidden])+.send { margin-left:0 }
+    .draft.recording { border-color:var(--focus) }
+    .voice { display:flex; align-items:center; justify-content:space-between; width:100%;
+      padding:0 6px; color:var(--ink); font-size:13px }
+    .voice .icon { width:32px; height:32px; color:var(--ink) }
+    .voice .finish { background:var(--send); color:var(--send-ink); border-radius:50% }
     .tools .send { margin-left:auto; background:var(--send); color:var(--send-ink);
       width:var(--action); height:var(--action); transition:background-color .14s,opacity .14s }
     .tools .send svg { width:20px; height:20px; stroke-width:2.1 }
@@ -799,7 +807,7 @@
   const form = (e:El) => e.closest('form') || e.closest('#thread-bottom-container') || e.parentElement!;
   const visible = (el: El | null) => !!el && !!el.getClientRects().length && !el.hidden;
   // An old submit ID can survive a control changing to recording or voice mode.
-  const audioControl=(b:El)=>b.matches('[data-composer-voice-start],[data-composer-dictation],[data-start-dictation],[data-submit-dictation],[data-cancel-dictation],[data-send-dictation],[data-recording="true"]')||
+  const audioControl=(b:El)=>b.matches('[data-dictation-button],[data-composer-voice-start],[data-composer-dictation],[data-start-dictation],[data-submit-dictation],[data-cancel-dictation],[data-send-dictation],[data-recording="true"]')||
     /voice|dictat|microphone|record|audio|语音|語音|听写|聽寫|麦克风|麥克風|录音|錄音/i
       .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
   const otherAction=(b:HTMLButtonElement)=>audioControl(b)||/stop|停止|中止/i
@@ -849,7 +857,22 @@
     }
     return text;
   }
+  // The signed-in shell can deliver a file without a text bubble. Its
+  // actionable preview belongs to an accepted user prompt, never a reply.
+  const receivedFile='[data-accepted-prompt-id] button[aria-label][aria-busy="false"]';
+  function shellPrompt(el:El){
+    const bubble=$('[data-user-message-bubble]',el);
+    if(bubble)return bubble;
+    if(!$('[data-conversation-role="user"]',el))return null;
+    const file=$(receivedFile,el);
+    return file?.ariaLabel&&file.parentElement?.textContent?.includes(file.ariaLabel)?
+      file.closest<El>('[data-accepted-prompt-id]'):null;
+  }
   const textOf = (el:El) => {
+    if(el.matches('[data-accepted-prompt-id]')){
+      const names=all(receivedFile,el).map(b=>b.ariaLabel).filter(Boolean);
+      if(names.length)return names.join(' · ');
+    }
     const body = $('[data-user-message-copy]',el) ||
       (el.matches('[data-user-message-bubble]')?all('.whitespace-pre-wrap',el).find(n=>!n.closest('[data-annotation-attachment]')):
         $('.whitespace-pre-wrap',el)) || el;
@@ -897,9 +920,9 @@
         if(!msg)continue;
       }
       // New app-shell markup groups multiple transcript items inside a
-      // virtualized turn. Only a user bubble starts a new question.
+      // virtualized turn. File-only prompts have no text bubble.
       const shell=el.hasAttribute('data-transcript-key');
-      const user=shell?$('[data-user-message-bubble]',el):null;
+      const user=shell?shellPrompt(el):null;
       const answer=shell?$('[data-chatgpt-assistant-response]',el):null;
       // A pending response can have a transient key, or no response body
       // at all. In a known group only a real answer can confirm a send.
@@ -912,7 +935,9 @@
         if($('textarea,[contenteditable="true"]',el) || (msg && msg.dataset.messageAuthorRole!=='user'))return [];
         const promptId=msg?.dataset.messageId || el.dataset.messageId ||
           user?.closest<El>('[data-accepted-prompt-id]')?.dataset.acceptedPromptId || el.dataset.transcriptKey;
-        const id = el.dataset.turnId || el.dataset.transcriptKey || promptId || el.id || el.dataset.testid;
+        // The shell reuses transcript keys, even across distinct file-only
+        // prompts. The accepted prompt identity survives that reuse.
+        const id = el.dataset.turnId || (shell?promptId:el.dataset.transcriptKey) || promptId || el.id || el.dataset.testid;
         if(!id||ids.has(id)) return [];
         ids.add(id);
         current = {user:el, question:textOf(user||msg||el), id, answers:[], promptId};
@@ -922,7 +947,7 @@
         current.answers.push(el);
         if(role==='assistant'){
           current.replyId=msg?.dataset.messageId || el.dataset.messageId || el.dataset.turnId ||
-            (shell?current.id+'/' + el.dataset.transcriptKey:undefined);
+            (shell?current.id+'/' + ($('[data-dil-message-id]',el)?.dataset.dilMessageId||el.dataset.transcriptKey):undefined);
           // Only genuine assistant text participates in search. A tool call
           // may separate two visible parts of the same reply.
           const body=answer||msg||el;
@@ -1102,7 +1127,7 @@
   async function offerGroups(){
     if(!writerAudience||writerAudience!==audience())return;
     for(const button of all('.recover-group',choices))button.remove();
-    if(!scope||!draftSlot||privateTab||switching||pending||unreadable.has(key))return;
+    if(!scope||!draftSlot||privateTab||switching||pending||voice||unreadable.has(key))return;
     const epoch=scopeEpoch,slot=draftSlot;
     try{
       const groups=await readMetadata(runtime?.sendMessage({op:'groups',...recoveryId()}));
@@ -1117,7 +1142,7 @@
     }catch{/* Keep all other actions available. */}
   }
   async function restoreGroup(target:string,slot:string,epoch:number){
-    if(!active||!drafts.length||switching||pending||draftSlot!==slot||scopeEpoch!==epoch||
+    if(!active||!drafts.length||switching||pending||voice||draftSlot!==slot||scopeEpoch!==epoch||
        route()!==key||identity(key)!==account||unreadable.has(key))return;
     const original=drafts;
     switching=write.inert=true;
@@ -1589,6 +1614,7 @@
     if(event.target===group)parkDraftFocus();
   });
   function guardDraftViewport(){
+    if(port)unpinMic();
     group.classList.toggle('scrolled',group.scrollTop>1);
     const owner=deliveryReview?.owner;
     if(owner&&!draftInView(owner))dismissReview();
@@ -1719,6 +1745,7 @@
     if(key==='z'||key==='y'&&event.ctrlKey)draftHistory(event,key==='y'||event.shiftKey);
   },{...listen,capture:true});
   function makeDraft(value='',focus=false,restored=false) {
+    if(port)unpinMic();
     const row=create('div','draft');
     const input=create('textarea');
     input.dir='auto';
@@ -1745,7 +1772,7 @@
       if(event.target===row||event.target===tools)focusDraft(draft);
     });
     const remove=button(['删除草稿','Delete draft'],'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7',()=>{
-      if(pending===draft||!drafts.includes(draft)||route()!==key||!draftInView(draft)) return;
+      if(voice?.d===draft||pending===draft||!drafts.includes(draft)||route()!==key||!draftInView(draft)) return;
       if(input.value||draft.quote!==undefined||hasFiles(draft)) {
         removed.push({draft,
           top:input.scrollTop,left:input.scrollLeft,start:input.selectionStart,end:input.selectionEnd,direction:input.selectionDirection});
@@ -1770,7 +1797,7 @@
     remove.addEventListener('pointercancel',()=>{preserved=undefined});
     remove.addEventListener('keydown',()=>{preserved=undefined});
     remove.classList.add('remove');
-    tools.append(fileControl(draft),remove,send);
+    tools.append(fileControl(draft),remove,micSlot(draft),send);
     row.append(input,tools);
     group.append(row);
     drafts.push(draft);
@@ -1793,7 +1820,7 @@
         if(!e.repeat && !send.disabled) void submit(draft);
       }
     });
-    updateControls();size(input);
+    updateControls();size(input);if(!restored)syncMics();
     if(focus){focusDraft(draft);save()}
   }
   // The site accepted the question but displayed a different representation.
@@ -1884,7 +1911,23 @@
   const configName=(b:HTMLButtonElement)=>b.innerText.trim()||b.dataset.modelSelector||
     b.dataset.reasoningSelector||b.dataset.toolMode||b.ariaLabel||b.title||b.textContent?.trim()||'';
   const configState=()=>JSON.stringify(configControls().map(b=>[configName(b),b.dataset.modelSelector,
-    b.dataset.reasoningSelector,b.dataset.toolMode,b.getAttribute('aria-pressed')]));
+    b.dataset.reasoningSelector,b.dataset.selectedReasoningEffort,b.dataset.toolMode,b.getAttribute('aria-pressed')]));
+  const openingSettings=new WeakSet<El>();
+  function pinSetting(target:El,control:El){
+    // An ancestor with a transform establishes a fixed-position origin.
+    // Correct the measured offset, including the hidden composer's inset.
+    const anchor=control.getBoundingClientRect();
+    target.setAttribute('data-td-anchor','');
+    target.style.setProperty('--td-x','0px');target.style.setProperty('--td-y','0px');
+    const origin=target.getBoundingClientRect();
+    target.style.setProperty('--td-x',anchor.left-origin.left+'px');
+    target.style.setProperty('--td-y',anchor.top-origin.top+'px');
+    openingSettings.add(target);
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      openingSettings.delete(target);
+      if(!target.matches('[aria-expanded=true],[data-state=open]'))unpin(target);
+    }));
+  }
   function unpin(target:El){
     target.removeAttribute('data-td-anchor');
     target.style.removeProperty('--td-x');target.style.removeProperty('--td-y');
@@ -1897,7 +1940,9 @@
     !otherAction(b)&&!isStop(b);
   function syncConfig(){
     if(deliveryReview&&deliveryReview.configuration!==configState())dismissReview();
-    for(const target of all('[data-td-anchor]:not([aria-expanded=true]):not([data-state=open])'))unpin(target);
+    for(const target of all('[data-td-anchor]:not([aria-expanded=true]):not([data-state=open])')){
+      if(!openingSettings.has(target))unpin(target);
+    }
     const controls=configControls().filter(configName);
     config.hidden=!controls.length;
     while(config.children.length>controls.length)config.lastElementChild!.remove();
@@ -1916,12 +1961,7 @@
         if(canOpenSetting(target)){
           // Position the native menu's anchor at its visible counterpart.
           // Leave the site's editor mounted and its tab order untouched.
-          if(composer?.contains(target)&&control){
-            const anchor=control.getBoundingClientRect();
-            target.setAttribute('data-td-anchor','');
-            target.style.setProperty('--td-x',anchor.left+'px');
-            target.style.setProperty('--td-y',anchor.top+'px');
-          }
+          if(composer?.contains(target)&&control&&target.hasAttribute('aria-haspopup'))pinSetting(target,control);
           target.click();syncConfig();
         }
       };
@@ -2019,17 +2059,18 @@
     drafts.forEach(({input,row,send},i)=>{
       const singleBlank=available.length===1&&!input.value&&drafts[i].quote===undefined&&!hasFiles(drafts[i]);
       for(const b of row.querySelectorAll<HTMLButtonElement>('.quote button,.quote-choice button,.attach,.draft-file button'))
-        b.disabled=pending?.input===input||row.hasAttribute('data-original');
+        b.disabled=voice?.d.input===input||pending?.input===input||row.hasAttribute('data-original');
       const wasHidden=row.hidden;
       row.hidden=drafts[i]===echoed;
       input.setAttribute('aria-label',drafts[i].originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+(i+1));
-      input.readOnly=pending?.input===input||row.hasAttribute('data-original');
-      send.disabled=locked||input.readOnly||!composer||(!input.value.trim()&&!hasFiles(drafts[i]))||!!drafts[i].filesMissing||!!$('.quote-choice',row);
+      input.readOnly=voice?.d.input===input||pending?.input===input||row.hasAttribute('data-original');
+      send.disabled=locked||!!voice||input.readOnly||!composer||(!input.value.trim()&&!hasFiles(drafts[i]))||!!drafts[i].filesMissing||!!$('.quote-choice',row);
       const remove=$<HTMLButtonElement>('.remove',row)!;
       remove.hidden=singleBlank;
-      remove.disabled=pending?.input===input;
+      remove.disabled=voice?.d.input===input||pending?.input===input;
       if(wasHidden&&!row.hidden)size(input);
     });
+    if(port&&(pending||!port.slot.isConnected))unpinMic();
     if(actions.parentElement!==dock)dock.append(actions);
     add.hidden=!!available.length&&!available.some(d=>d.input.value.trim()||d.quote!==undefined||hasFiles(d)||needsReview(d));
     if(transfer)settleFocus();
@@ -2393,7 +2434,14 @@
       const data=event.clipboardData;
       if(!data||(!data.files.length&&!data.types.includes('Files')))return;
       event.preventDefault();event.stopPropagation();
+      const field=d.input,text=data.getData('text/plain');
+      if(!editable(d)||!draftInView(d))return;
+      const start=field.selectionStart,end=field.selectionEnd;
       accept(data.files,[...data.items].filter(i=>i.kind==='file').length);
+      // Files and explicit clipboard text are one paste. Never turn the
+      // clipboard's file URI or an implicit local path into a prompt.
+      if(text&&event.target===field&&!/^(?:file:|\/|[a-z]:\\|\\\\)/im.test(text.trim())&&editable(d))
+        replaceSelection(field,text,start,end,'insertFromPaste');
     });
     d.row.addEventListener('dragover',event=>{
       if(!event.dataTransfer?.types.includes('Files'))return;
@@ -2420,7 +2468,9 @@
     attach.classList.add('attach');
     return attach;
   }
-  const fileSelector='[data-composer-image-attachment],[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment],'+
+  const desktopFile='form[data-thread-find-composer] [data-composer-attachments][data-visible-attachments] > div > span:has(button[aria-label]):not(:has([data-annotation-attachment]))';
+  const desktopPreview='button[aria-label][aria-keyshortcuts="Alt+Enter"]:enabled';
+  const fileSelector=desktopFile+',[data-composer-image-attachment],[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment],'+
     '[data-composer-attachment-pill]:not([data-annotation-attachment]),[data-composer-tool-parameter],[data-composer-material]';
   function fileFields(owner:Element){
     const fields=owner instanceof HTMLFormElement?owner.elements:owner.querySelectorAll('input');
@@ -2438,7 +2488,9 @@
   function uploadStatus(node:El){
     if(hasState(node,failedFile))return 'failed';
     let waiting=hasState(node,uploadingFile);
-    let ready=node.dataset.uploaded==='true'||!!(node.matches('[data-composer-image-attachment]')&&
+    const preview=node.matches(desktopFile)&&$(desktopPreview,node);
+    let ready=!!(preview&&preview.ariaLabel&&all('button[aria-label]',node).some(b=>
+      b!==preview&&b.ariaLabel?.endsWith(preview.ariaLabel!)))||node.dataset.uploaded==='true'||!!(node.matches('[data-composer-image-attachment]')&&
       $('img[data-composer-image-attachment-preview]',node));
     for(const value of [node.dataset.uploadStatus??node.dataset.status,
       ...all('[data-upload-status]',node).map(el=>el.dataset.uploadStatus)]){
@@ -2451,6 +2503,7 @@
   }
   const hasState=(node:El,selector:string)=>node.matches(selector)||!!$(selector,node);
   const fileNameMatches=(pill:El,file:File)=>{
+    if(pill.matches(desktopFile))return $(desktopPreview,pill)?.ariaLabel===file.name;
     const name=pill.dataset.fileName||$('[data-file-name]',pill)?.dataset.fileName||pill.title;
     if(name)return name===file.name;
     return pill.textContent?.trim()===file.name||$('img',pill)?.getAttribute('alt')===file.name||
@@ -2465,7 +2518,14 @@
     const fields=fileFields(owner);
     const source=photoSet(files)?'photos':'files';
     const candidates=fields.filter(f=>f.dataset.octaneNativeImagePickerSource===source);
-    const compatible=candidates.length?candidates:fields.filter(f=>!f.dataset.octaneNativeImagePickerSource);
+    // A signed-in form has separate photo, video, camera and Files inputs.
+    // Use only a unique matching picker, including disabled matches in this
+    // decision so a permission denial cannot route to an unrelated control.
+    const desktop=owner.matches('form[data-thread-find-composer]')&&fields.length>1&&!candidates.length;
+    const compatible=candidates.length?candidates:desktop?fields.filter(f=>
+      !f.hasAttribute('capture')&&(source==='photos'?f.accept==='image/*':!f.accept)):
+      fields.filter(f=>!f.dataset.octaneNativeImagePickerSource);
+    if(desktop&&compatible.length!==1)return;
     const usable=compatible.filter(f=>!f.matches(':disabled,[aria-disabled="true"],[capture],[webkitdirectory]'));
     // Disabled pickers are a denial, not an excuse to try paste or a camera.
     if(fields.length&&usable.length!==1)return;
@@ -2483,7 +2543,7 @@
     }
     // Bind each position as soon as its chip appears, not when the last file
     // finishes. Two different files can have the very same display name.
-    const captured:{node:El;fileId?:string;uploadId?:string}[]=[];
+    const captured:{node:El;fileId?:string;uploadId?:string;pendingTray?:Element|null}[]=[];
     const repeated=new Set(files.map(f=>f.name)).size!==files.length;
     const started=performance.now();
     return ()=>{
@@ -2496,13 +2556,28 @@
       for(const [i,node] of chips.entries()){
         const pinned=captured[i]??(captured[i]={node});
         const {fileId,uploadId}=node.dataset;
-        if(pinned.node!==node||pinned.fileId&&pinned.fileId!==fileId||pinned.uploadId&&pinned.uploadId!==uploadId)return 'failed';
+        // The desktop uploader replaces its progress node exactly once with
+        // a preview. Require the same tray, slot, unique name and both native
+        // controls. A replacement after readiness is never interchangeable.
+        if(pinned.node!==node){
+          if(!pinned.pendingTray||pinned.pendingTray!==node.closest('[data-composer-attachments]')||
+             pinned.node.isConnected||states[i]!=='ready'||!node.matches(desktopFile)||
+             !fileNameMatches(node,files[i])||pinned.fileId||pinned.uploadId)return 'failed';
+          pinned.node=node;
+        }
+        if(states[i]==='ready')pinned.pendingTray=undefined;
+        if(desktop&&!repeated&&node.matches(desktopFile)&&states[i]==='waiting'){
+          const remove=$('button[aria-label]',node);
+          if(!remove?.ariaLabel?.endsWith(files[i].name))return 'failed';
+          pinned.pendingTray=node.closest('[data-composer-attachments]');
+        }
+        if(pinned.fileId&&pinned.fileId!==fileId||pinned.uploadId&&pinned.uploadId!==uploadId)return 'failed';
         if(fileId)pinned.fileId=fileId;
         if(uploadId)pinned.uploadId=uploadId;
       }
       // The native photo picker can take longer than four seconds to
       // produce its first preview. Retain the cancellable upload deadline.
-      const awaitingPhoto=!chips.length&&field?.dataset.octaneNativeImagePickerSource==='photos'&&
+      const awaitingPhoto=!chips.length&&field&&(desktop||field.dataset.octaneNativeImagePickerSource==='photos')&&
         field.isConnected&&fileFields(owner).includes(field);
       const unresolved=performance.now()-started>4000?'failed':'waiting';
       if(chips.length!==files.length)return awaitingPhoto?'waiting':unresolved;
@@ -2510,6 +2585,7 @@
       // A filename alone is insufficient. The guest photo picker uses a
       // dedicated preview instead of an upload status.
       if(!states.every(state=>state==='ready'))return unresolved;
+      if(desktop&&nativeSubmit(e)?.matches(':disabled,[aria-disabled=true]'))return 'waiting';
       if(!chips.every((p,i)=>fileNameMatches(p,files[i])))return 'failed';
       if(repeated&&selected.length!==files.length)return 'failed';
       return 'ready';
@@ -2527,8 +2603,190 @@
     for(const badge of all('.draft-file small',d.row)){fileLabels.set(badge,status);badge.textContent=t(...status)}
   }
   const normalized=(text:string)=>text.trim().replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ');
-  const dictating=(e:El)=>hasState(form(e) as El,'[data-recording="true"],[data-dictating="true"],[data-testid="stop-recording-button"],[data-testid="stop-dictation-button"]')||
+  const desktopRecording='[data-dictation-button]:is([data-dictation-button="recording"],[data-dictation-button="transcribing"],[data-dictation-button="processing"])';
+  const dictating=(e:El)=>hasState(form(e) as El,desktopRecording+',[data-recording="true"],[data-dictating="true"],[data-testid="stop-recording-button"],[data-testid="stop-dictation-button"]')||
     all('[data-cancel-dictation],[data-submit-dictation],[data-send-dictation]',form(e)).some(b=>visible(b)&&!b.closest(inactive));
+  // The site starts dictation only on a real user gesture. Expose its actual
+  // button at the microphone slot, without moving it out of the native form.
+  type Voice={d:Draft;e:El;desktop:boolean;epoch:number;value:string;start:number;end:number;
+    phase:'starting'|'live'|'finish'|'cancel'|'return';timer:number;result?:string;conflict?:boolean};
+  let voice:Voice|undefined,port:{target:HTMLButtonElement;slot:HTMLButtonElement;d:Draft}|undefined;
+  const voiceBar=create('div','voice'),voiceLabel=create('span');
+  voiceLabel.setAttribute('role','status');
+  const cancelVoice=button(['取消听写','Cancel dictation'],'M6 6l12 12M6 18L18 6',ev=>endVoice(ev,false));
+  const finishVoice=button(['完成听写','Finish dictation'],'M5 12l5 5L20 7',ev=>endVoice(ev,true));
+  finishVoice.classList.add('finish');
+  voiceBar.append(cancelVoice,voiceLabel,finishVoice);
+  function voiceButton(e:El,action:'start'|'cancel'|'submit'){
+    const found=all(action==='start'?'button[data-start-dictation],button[data-dictation-button="idle"]':'button[data-'+action+'-dictation]',form(e)).filter(b=>visible(b)&&!b.closest(inactive));
+    const b=found[0];
+    if(found.length!==1||!(b instanceof HTMLButtonElement)||b.type!=='button'||
+      b.matches('[data-send-dictation],[data-composer-submit],[data-testid="send-button"],[data-composer-primary-action],#composer-submit-button,[aria-disabled=true],:disabled')||
+      ['start','cancel','submit'].some(a=>a!==action&&b.hasAttribute('data-'+a+'-dictation')))return;
+    return b;
+  }
+  function unpinMic(){
+    if(!port)return;
+    const {target,slot}=port;port=undefined;
+    target.removeEventListener('pointerleave',leaveMic);
+    target.removeEventListener('blur',leaveMic);
+    target.removeAttribute('popover');target.removeAttribute('data-td-mic');
+    target.style.removeProperty('--td-mic-x');target.style.removeProperty('--td-mic-y');
+    slot.classList.remove('native-mic');
+  }
+  function syncMics(){
+    const e=editor(),start=e&&voiceButton(e,'start');
+    const ready=e&&start&&!voice&&!pending&&!switching&&!occupied(e)&&!nativeQuote(e);
+    for(const d of drafts){
+      const mic=$<HTMLButtonElement>('.mic',d.row)!;
+      mic.hidden=!start||!!voice||!!d.originalOnly||needsReview(d);
+      mic.disabled=!ready||d.input.readOnly;
+    }
+    if(port&&(port.target!==start||port.slot.disabled||port.slot.hidden||!port.slot.isConnected))unpinMic();
+  }
+  function micSlot(d:Draft){
+    const slot=button(['开始听写','Start dictation'],'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4',
+      event=>{if(event.isTrusted)pin(true)});
+    slot.hidden=true;slot.classList.add('mic');
+    function pin(focus=false){
+      const e=editor(),target=e&&voiceButton(e,'start');
+      if(!target||!e||!editable(d)||needsReview(d)||!draftInView(d)||!boundComposer(e)||occupied(e)||nativeQuote(e)||voice||pending||switching)return;
+      if(port?.slot!==slot){
+        unpinMic();
+        if(target.hasAttribute('popover')||!target.showPopover)return;
+        const {left,top}=slot.getBoundingClientRect();
+        port={slot,target,d};
+        target.setAttribute('data-td-mic','');
+        target.style.setProperty('--td-mic-x',left+'px');target.style.setProperty('--td-mic-y',top+'px');
+        target.popover='manual';
+        try{target.showPopover()}catch{unpinMic();return}
+        slot.classList.add('native-mic');
+        target.addEventListener('pointerleave',leaveMic,{once:true});
+        target.addEventListener('blur',leaveMic,{once:true});
+      }
+      if(focus)target.focus({preventScroll:true});
+    }
+    slot.addEventListener('pointerenter',ev=>{if(ev.pointerType!=='touch')pin()});
+    return slot;
+  }
+  function leaveMic(ev:Event){if(port?.target===ev.target)unpinMic()}
+  window.addEventListener('resize',unpinMic,listen);
+
+  window.addEventListener('click',event=>{
+    if(!port||!event.composedPath().includes(port.target))return;
+    const {target,slot,d}=port,e=editor(),a=slot.getBoundingClientRect(),b=target.getBoundingClientRect();
+    if(!event.isTrusted||!e||voiceButton(e,'start')!==target||!editable(d)||needsReview(d)||!draftInView(d)||
+       !boundComposer(e)||!writerAudience||writerAudience!==audience()||occupied(e)||nativeQuote(e)||voice||pending||switching||
+       Math.abs(a.left-b.left)>1||Math.abs(a.top-b.top)>1||!a.width){
+      event.preventDefault();event.stopImmediatePropagation();unpinMic();return;
+    }
+    const field=d.input;
+    const desktop=target.hasAttribute('data-dictation-button');
+    voice={d,e,desktop,epoch:scopeEpoch,value:field.value,start:field.selectionStart,end:field.selectionEnd,phase:'starting',timer:0};
+    d.row.classList.add('recording');dock.prepend(voiceBar);
+    // The desktop editor owns its recording UI. Keep it visible, even for
+    // an unfamiliar recording state or a permission request.
+    if(desktop&&composer)tag(composer,'form',false);
+    finishVoice.hidden=cancelVoice.hidden=desktop;
+    voiceLabel.textContent=t('准备听写','Starting dictation');
+    finishVoice.disabled=cancelVoice.disabled=true;
+    voice.timer=window.setTimeout(()=>releaseVoice(true),8000);
+    queueMicrotask(()=>{unpinMic();updateControls();syncMics();schedule()});
+  },{...listen,capture:true});
+  function validVoice(v:Voice){
+    return active&&v===voice&&scopeEpoch===v.epoch&&key===route()&&boundComposer(v.e)&&
+      writerAudience&&writerAudience===audience()&&drafts.includes(v.d)&&v.d.input.value===v.value&&
+      !v.conflict&&!pending&&!switching&&!hasAttachments(v.e)&&!nativeQuote(v.e)&&visible(voiceBar);
+  }
+  function releaseVoice(fallback=false){
+    if(!voice)return;
+    const v=voice;voice=undefined;clearTimeout(v.timer);
+    v.d.row.classList.remove('recording');voiceBar.remove();
+    if(v.desktop&&active&&composer)tag(composer,'form');
+    updateControls();
+    if(fallback&&active){
+      if(dictating(v.e)){mayResume=false;closeReader(false);return}
+      notify(populated(v.e)?['请在原输入框核对听写内容。','Review dictation in the original composer.']:
+        ['未收到听写内容。','No dictation received.']);
+    }
+    if(active)schedule();
+  }
+  function endVoice(event:MouseEvent,finish:boolean){
+    const v=voice;
+    if(!event.isTrusted||!v||v.phase!=='live')return;
+    const target=voiceButton(v.e,finish?'submit':'cancel');
+    if(v.desktop||!target||!validVoice(v)||populated(v.e)){releaseVoice(true);return}
+    v.phase=finish?'finish':'cancel';
+    finishVoice.disabled=cancelVoice.disabled=true;
+    voiceLabel.textContent=finish?t('正在转写','Transcribing'):t('正在取消','Cancelling');
+    v.timer=window.setTimeout(()=>releaseVoice(true),finish?45000:5000);
+    target.click();schedule();
+  }
+  function checkVoice(v:Voice){
+    if(!validVoice(v)){releaseVoice(true);return}
+    if(v.desktop){
+      const stage=$('[data-dictation-button]',form(v.e))?.dataset.dictationButton;
+      if(stage==='recording'||stage==='transcribing'||stage==='processing'){
+        clearTimeout(v.timer);
+        v.phase=stage==='recording'?'live':'finish';
+        voiceLabel.textContent=v.phase==='live'?t('正在听写','Dictating'):t('正在转写','Transcribing');
+        return;
+      }
+      if(stage!=='idle'){releaseVoice();mayResume=false;closeReader(false);return}
+      if(v.phase==='live'){releaseVoice();return}
+    }
+    if(dictating(v.e)){
+      if(v.phase==='starting'&&voiceButton(v.e,'cancel')&&voiceButton(v.e,'submit')){
+        clearTimeout(v.timer);v.phase='live';finishVoice.disabled=cancelVoice.disabled=false;
+        voiceLabel.textContent=t('正在听写','Dictating');
+      }
+      return;
+    }
+    if(v.phase==='starting')return;
+    if(v.phase==='cancel'){releaseVoice();return}
+    if(v.phase!=='finish'&&v.phase!=='return'){releaseVoice(true);return}
+    if(!v.result||!v.result.trim()||!sameInput(v.e,v.result)){
+      if(!populated(v.e)&&!v.result){
+        if(v.phase!=='return'){
+          v.phase='return';clearTimeout(v.timer);v.timer=window.setTimeout(()=>releaseVoice(true),1500);
+        }
+      }else releaseVoice(true);
+      return;
+    }
+    const {d,e,result,start,end}=v;
+    // Only consume a single site-generated return from the otherwise empty
+    // editor. Preserve the draft first and keep the other editor's focus.
+    releaseVoice();
+    replaceSelection(d.input,result,start,end,'insertReplacementText');
+    if(e instanceof HTMLTextAreaElement&&boundComposer(e)&&sameInput(e,result)){
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(e,'');
+      e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'deleteContentBackward'}));
+    }
+    if(v.desktop&&e.isContentEditable&&boundComposer(e)&&sameInput(e,result)&&
+       !e.querySelector('img,[contenteditable=false],a,button')&&window.getSelection()?.isCollapsed!==false){
+      // Keep the site's own edit model in sync. Do not replace its DOM.
+      const prior=shadow.activeElement;
+      nativeInsert=true;composer?.setAttribute('data-td-insert','');
+      try{
+        e.focus({preventScroll:true});
+        if(document.activeElement===e&&boundComposer(e)&&sameInput(e,result)){
+          const range=document.createRange(),selection=window.getSelection();
+          range.selectNodeContents(e);selection?.removeAllRanges();selection?.addRange(range);
+          if(selection?.toString()===result)document.execCommand('delete');
+        }
+      }finally{
+        if(document.activeElement===e)e.blur();
+        nativeInsert=false;composer?.removeAttribute('data-td-insert');
+        if(prior instanceof HTMLElement&&prior.isConnected)prior.focus({preventScroll:true});
+      }
+    }
+    if(document.activeElement===document.body&&!shadow.activeElement&&draftInView(d)&&window.getSelection()?.isCollapsed!==false)focusDraft(d);
+  }
+  function replaceSelection(field:HTMLTextAreaElement,text:string,start:number,end:number,inputType:string){
+    field.dispatchEvent(new InputEvent('beforeinput',{bubbles:true,inputType,data:text}));
+    field.setRangeText(text,start,end,'end');
+    field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType,data:text}));
+  }
   const unavailable=(e:El)=>e.matches(':disabled,[readonly],[aria-disabled="true"]')
     || !!e.closest('[inert],[aria-busy="true"],[aria-readonly="true"]')
     || (!(e instanceof HTMLTextAreaElement)&&!e.isContentEditable)
@@ -2599,7 +2857,8 @@
   const nativeContainer=(e:El)=>e.closest<El>("[data-thread-composer-backdrop],footer[data-ds-composer],#thread-bottom-container")||form(e);
   function syncComposer(){
     const e=editor();
-    if(!e||!composer||!pending&&(occupied(e)||nativeQuote(e))){
+    syncMics();
+    if(!e||!composer||!voice&&!pending&&(occupied(e)||nativeQuote(e))){
       const message=!e||!composer?t('输入暂不可用，可继续写','Composer unavailable. Keep writing.'):
         stagedUpload?.editor===e&&hasAttachments(e)&&!populated(e)&&stagedUpload.check()!=='failed'?
           t('发送已取消，可从原稿继续','Cancelled. Resume from the same draft.'):
@@ -2627,10 +2886,10 @@
   function filesReceived(turn:Turn,draft:Draft){
     const files=draft.files;
     if(!files?.length)return true;
-    const marker='[data-file-name],[data-testid="file-name"],a[download],img[alt]';
+    const marker=receivedFile+',[data-file-name],[data-testid="file-name"],a[download],img[alt]';
     const actual=all(marker,turn.user).filter(p=>!p.closest(quoteMarker)&&!p.parentElement?.closest(marker));
     return files.length===actual.length&&actual.every((p,i)=>
-      (p.dataset.fileName||p.getAttribute('download')||p.getAttribute('alt')||p.textContent?.trim())===files[i].name);
+      ((p.matches(receivedFile)?p.ariaLabel:'')||p.dataset.fileName||p.getAttribute('download')||p.getAttribute('alt')||p.textContent?.trim())===files[i].name);
   }
   function echoMatches(turn:Turn,draft:Draft,text:string){
     return (text?turn.question===text:!!draft.files?.length)&&filesReceived(turn,draft);
@@ -2677,6 +2936,12 @@
   }
   // A manual native submission while the reader is closed is ambiguous.
   function nativeAction(event:Event){
+    if(voice&&event.target===voice.e){
+      if(event.type==='input'&&(voice.phase==='finish'||voice.phase==='return')&&!event.isTrusted&&!voice.result)
+        voice.result=composerText(voice.e);
+      else voice.conflict=true;
+      schedule();
+    }
     if(active&&!nativeInsert&&event.type==='input'&&event.target===editor())syncComposer();
     if(!active&&receipt&&event.target instanceof Node&&form(receipt.native).contains(event.target)
       &&(event.type==='submit'||event.isTrusted||content(receipt.native)))receipt=null;
@@ -2796,7 +3061,7 @@
   let sendAttempt=0;
   async function submit(d:Draft) {
     const text=d.input.value, e=editor(), from=key;
-    if(d.originalOnly || d.input.readOnly || !validReader() || !active || !drafts.includes(d) || !draftInView(d) || (!text.trim()&&!hasFiles(d)) || pending || streaming() || waitingForAnswer || busy || from!==route())return;
+    if(voice || d.originalOnly || d.input.readOnly || !validReader() || !active || !drafts.includes(d) || !draftInView(d) || (!text.trim()&&!hasFiles(d)) || pending || streaming() || waitingForAnswer || busy || from!==route())return;
     if(!navigator.onLine) {
       notify(offline);
       return;
@@ -2843,7 +3108,7 @@
     });
     monitor.observe(html,{subtree:true,attributes:true,attributeFilter:[...audienceKeys,
       'data-message-id','data-transcript-key','data-accepted-prompt-id','data-model-selector',
-      'data-tool-mode','data-reasoning-selector','data-workspace-id','data-user-id']});
+      'data-tool-mode','data-reasoning-selector','data-selected-reasoning-effort','data-workspace-id','data-user-id']});
     const validDestination=()=>{
       if(!changed&&sameDestination())return true;
       if(active&&key===from&&route()===from&&pending===d){
@@ -2926,6 +3191,11 @@
       // A throttled tab can stretch 32 short polls into several seconds.
       // Bound the wait for a usable native control, not the website's reply.
       const deadline=performance.now()+(files?.length?10000:1500);
+      // Files can enable Send before the signed-in editor has committed
+      // its text. Wait for the site to retire its empty paragraph marker,
+      // then allow the native state change to render before the final checks.
+      let stagedText=false;
+      const richText=text&&e.matches(shellEditor)&&!!(files?.length||quote);
       for(let first=true;performance.now()<deadline;first=false) {
         await (first?afterNativeInput():delay(45));
         if(!current())return;
@@ -2933,6 +3203,10 @@
         const send=nativeSubmit(e);
         if(!boundComposer(e)||!quoteMatches(e,d)||streaming()||configPending()||configState()!==configuration||!materialOK()||unavailable(e)
           ||(text?!sameInput(e,text):populated(e))||d.input.value!==text||!navigator.onLine)break;
+        if(richText){
+          if(all('[data-empty-paragraph=true]',e).some(p=>p.textContent?.length)){stagedText=false;continue}
+          if(!stagedText){stagedText=true;continue}
+        }
         if(!send||isStop(send)||!visible(send)||send.matches(':disabled,[aria-disabled=true],[data-visually-disabled=true],[aria-busy=true],[data-loading=true]'))continue;
         if(!validDestination())return;
         monitor.disconnect();
@@ -3120,7 +3394,7 @@
   function syncMaterial(card:El,user:El,reload=false){
     const photo=$<HTMLImageElement>('[data-user-message-bubble] img[src],.whitespace-pre-wrap img[src],[data-user-image-frame] img[src],img[data-attachment]',user);
     let material=$<HTMLButtonElement>('.material',card);
-    if(photo||$('[data-file-name],a[download],[data-annotation-attachment]',user)){
+    if(photo||$(receivedFile+',[data-file-name],a[download],[data-annotation-attachment]',user)){
       if(!material){material=create('button','material');card.append(material)}
       material.onclick=()=>revealNative(user);
       const title=photo?t('查看原图','View image'):t('查看原件','View source');
@@ -3376,6 +3650,7 @@
   writerSize.observe(write);
   function setWriter(show:boolean){
     if(!active||!narrow)return;
+    if(voice&&!show){mayResume=false;closeReader(false);return}
     dismissReview();rememberPosition();compactWriting=show;panelOpen=false;
     if(!geometry()){closeReader(false);return}
     if(show)for(const draft of drafts)size(draft.input);
@@ -3474,6 +3749,7 @@
   function setPanel(show:boolean){
     if(!active)return;
     rememberPosition();
+    if(voice&&(!show||narrow)){mayResume=false;closeReader(false);return}
     dismissReview();if(!narrow)widePanelOpen=show;
     panelOpen=show;
     if(!geometry()){closeReader(false);return}
@@ -3728,6 +4004,7 @@
   window.addEventListener('afterprint',endPrint,listen);
 
   function closeReader(focus:boolean) {
+    unpinMic();releaseVoice();
     for(const target of all('[data-td-anchor]'))unpin(target);
     if(!active)return;
     endPrint();sharedLabel=undefined;clearQuoteChoice();
@@ -3875,7 +4152,8 @@
       const e=editor();
       const m=conversation();
       // Recording controls must remain accessible until the site finishes.
-      if(e&&dictating(e)){mayResume=false;closeReader(false);entry.hidden=true;return}
+      if(voice)checkVoice(voice);
+      if(!voice&&e&&dictating(e)){mayResume=false;closeReader(false);entry.hidden=true;return}
       if(zh!==chinese())refreshLanguage();
       const night=dark();
       if(host.hasAttribute('data-dark')!==night) {
@@ -3898,7 +4176,7 @@
       if(!active) {
         if(!e)return;
         if(!viewReady||identifying){entry.hidden=true;return}
-        entry.hidden=!layout(m)||!$('[data-user-message-bubble],[data-message-author-role="user"],[data-message-role="user"],[data-turn="user"]',m);
+        entry.hidden=!layout(m)||!$(receivedFile+',[data-user-message-bubble],[data-message-author-role="user"],[data-message-role="user"],[data-turn="user"]',m);
         if(!entry.hidden&&mayResume&&preferSplit){
           const focused=document.activeElement;
           const writing=focused instanceof HTMLElement && (focused.isContentEditable ||
@@ -4079,7 +4357,7 @@
     }
   });
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
-    attributeFilter:[...audienceKeys,'data-accepted-prompt-id','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
+    attributeFilter:[...audienceKeys,'data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
       'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
       'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','hidden','aria-hidden','style','class','data-conversation-id','data-conversation']});
   if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
@@ -4137,7 +4415,7 @@
   document.addEventListener('focusout',resumeIfIdle,listen);
   document.addEventListener('selectionchange',resumeIfIdle,listen);
   document.addEventListener('focusin',event=>{
-    if(active && !pending && !nativeInsert && event.target===editor())closeReader(false);
+    if(active && !voice && !pending && !nativeInsert && event.target===editor())closeReader(false);
   },listen);
   function dismissMenu(event:Event){
     if(!choices.hidden&&!event.composedPath().includes(utility))menu(false);

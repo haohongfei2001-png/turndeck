@@ -154,3 +154,16 @@ html[data-td-active] [data-app-shell-main-surface] [data-td-scroll] :is([data-th
     content:"暂时无法确认完整回答，请回到原对话核对后再打印。";
   }
 }
+
+/* The native microphone occupies a visible slot only while being operated.
+   Other native inputs remain outside the split reader's tab order. */
+html[data-td-active] [data-td-form]:has([data-td-mic]) { interactivity:auto !important }
+html[data-td-active] [data-td-form]:has([data-td-mic]) :is(button,input,textarea,a,[tabindex],[contenteditable]):not([data-td-mic], [data-td-mic] *, :has([data-td-mic])) { interactivity:inert !important }
+html[data-td-active] button[data-td-mic]:popover-open {
+  position:fixed !important; inset:var(--td-mic-y) auto auto var(--td-mic-x) !important;
+  pointer-events:auto !important; margin:0 !important; padding:0 !important;
+  width:34px !important; height:34px !important; min-width:0 !important; min-height:0 !important;
+  border:0 !important; border-radius:50% !important; background:transparent !important;
+}
+html[data-td-active] button[data-td-mic]:popover-open svg { width:20px !important; height:20px !important }
+@media print { button[data-td-mic] { display:none!important } }
