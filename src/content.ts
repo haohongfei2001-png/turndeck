@@ -791,7 +791,20 @@
     const local=known.get(key);
     let list=unreadable.has(key)?undefined:local;
     let waiting:number[]=[], failed=false;
+    const current=()=>epoch===readEpoch && !disposed && route()===key;
+    const allowLocalEditing=()=>{
+      unreadable.add(key);dock.prepend(retryRead);
+      if(!merge)for(const text of local?.length?local:[''])makeDraft(text);
+      merge=true;
+    };
     if(!list && runtime?.sendMessage) {
+      // A stalled read is not an empty collection. Keep waiting for the same reply,
+      // but let the writer work locally under the existing no-overwrite policy.
+      const timer=merge?undefined:window.setTimeout(()=>{
+        if(!current())return;
+        allowLocalEditing();
+        notify(['仍在读取此前草稿，新文字暂留本页','Still loading drafts. New edits are on this page only.']);
+      },350);
       try {
         const result=await runtime.sendMessage({op:'read',key,resume:unreadable.has(key)}) as {items?:unknown;pending?:number[]}|string[]|null;
         const items=Array.isArray(result)?result:result?.items;
@@ -800,11 +813,11 @@
           if(!Array.isArray(result)&&Array.isArray(result?.pending))waiting=result.pending;
         }else failed=true;
       } catch {failed=true}
+      finally {clearTimeout(timer)}
     }
-    if(epoch!==readEpoch||disposed||route()!==key)return;
+    if(!current())return;
     if(failed){
-      unreadable.add(key);dock.prepend(retryRead);
-      if(!merge)for(const text of local?.length?local:[''])makeDraft(text);
+      allowLocalEditing();
       notify(['没有取回此前的草稿，已暂停覆盖。','Previous drafts unavailable. Saving paused.']);
       return;
     }
@@ -813,15 +826,20 @@
     if(waiting.length&&list)uncertain.set(key,new Set([...(uncertain.get(key)??[]),...waiting.map(i=>normalized(list![i]))]));
     if(merge) {
       folded=false;
+      // A temporary blank field may already hold focus or an IME composition.
+      if(list?.some(Boolean) && drafts.length===1 && !drafts[0].input.value &&
+        !drafts[0].row.contains(shadow.activeElement) && !pending){
+        group.replaceChildren();drafts=[];
+      }
       for(const text of list??[])if(text)makeDraft(text);
     }else {
       const texts=recovering?[...(local??[]),...(list??[])]:list;
       for(const text of texts?.length?texts:[''])makeDraft(text);
     }
-    if(recovering)save();
+    if(recovering && known.has(key))save();
     updateControls();
     if(drafts.some(d=>uncertain.get(key)?.has(normalized(d.input.value))))notify(unconfirmed);
-    else if(recovering)notify(['已恢复草稿','Drafts restored']);
+    else if(recovering)notify(list?.some(Boolean)?['已恢复草稿','Drafts restored']:['草稿可正常保存','Draft saving available']);
   }
   function size(input:HTMLTextAreaElement){
     if(!input.getClientRects().length)return;
@@ -1110,8 +1128,11 @@
       return;
     }
     const value=normalized(text);
-    if(!retry&&uncertain.get(from)?.has(value)) {
-      notify(unconfirmed);
+    // An unread record can contain a pending send for this exact text.
+    if(!retry&&(unreadable.has(from)||uncertain.get(from)?.has(value))) {
+      notify(unreadable.has(from)
+        ? ['此前草稿尚未取回，请先核对原对话，避免重复发送。','Earlier drafts unavailable. Check the chat to avoid sending twice.']
+        : unconfirmed);
       const resend=create('button','retry',t('仍要发送','Send anyway'));
       resend.onclick=event=>{
         if(!event.isTrusted||!resend.isConnected||key!==from||d.input.value!==text)return;

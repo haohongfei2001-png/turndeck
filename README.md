@@ -58,7 +58,7 @@ npm test
 npm run perf
 ```
 
-`npm test` 检查功能和交互。`npm run perf` 分别在无扩展与分栏状态测合成对话，输出首开、切题、生成时输入和连续拖宽的诊断数据。如何判断环境受限、复核真实上屏和线上原生差距，见[性能与体验中心](PERFORMANCE_CENTER.md#如何取得可信结果)。
+`npm test` 检查功能和交互。`npm run perf` 先检查诊断逻辑，再用无扩展与分栏两组合成页面检查首开、近远切换、生成中输入和拖宽。命令完成只说明测试运行情况。如何判断环境受限、复核真实上屏和线上原生差距，见[性能与体验中心](PERFORMANCE_CENTER.md#如何取得可信结果)。
 
 分栏测试加载完整的 Manifest V3 扩展，使用临时浏览器配置和本地合成对话。网页请求由测试拦截，不向 ChatGPT 提交问题。也可以通过环境变量 `CHROMIUM_PATH` 指定支持加载解压扩展的 Chromium 或 Chrome for Testing 可执行文件。
 

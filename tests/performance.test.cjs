@@ -1,0 +1,41 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {stats, inspect, bounded} = require('./performance.cjs');
+
+test('two long stalls survive a good P95 and a throttled control clock', () => {
+  const switchReady=stats([...Array(38).fill(20),2000,2000]);
+  assert.deepEqual(switchReady,{n:40,p50:20,p95:20,max:2000,
+    spikes:[{sample:39,ms:2000},{sample:40,ms:2000}]});
+  for(const period of [1000/60,null])
+    assert.deepEqual(inspect({switchReady},period),['switchReady spike']);
+});
+
+test('first open is distinct from an already loaded switch', () => {
+  const cold={turns:450,openRead:270,openWrite:340};
+  assert.deepEqual(inspect(cold,1000/60),[]);
+  assert.deepEqual(inspect({...cold,firstDistant:270},1000/60),['firstDistant spike']);
+  assert.deepEqual(inspect({...cold,openWrite:410},null),['openWrite spike']);
+});
+
+test('ordinary timing warnings need a stable clock and separate workloads', () => {
+  const input={streamKeyReady:stats([25]),visibleKeyReady:stats([70])};
+  assert.deepEqual(inspect(input,null),[]);
+  assert.deepEqual(inspect(input,1000/60),['visibleKeyReady']);
+  const drag={dragFrames:stats([9,9]),dragHandler:stats([5,5]),gapsOver1_5Frames:0};
+  assert.deepEqual(inspect(drag,1000/60),[]);
+  assert.deepEqual(inspect(drag,1000/120),['drag']);
+});
+
+test('missing or corrupt samples are never reported as fast', () => {
+  for(const samples of [[],[10,NaN],[undefined],[-1],[Infinity]])
+    assert.throws(()=>stats(samples),/invalid samples/);
+});
+
+test('a stopped frame clock reports its phase and allows the next run', async () => {
+  let stage='starting';
+  await assert.rejects(bounded(()=>{
+    stage='frame clock';
+    return new Promise(()=>{});
+  },20,()=>stage),/No result within 20 ms at frame clock/);
+  assert.equal(await bounded(()=>42,1000,()=> 'next'),42);
+});

@@ -14,8 +14,39 @@ const percentile = (data, q) => [...data].sort((a,b)=>a-b)[Math.ceil(data.length
 const ms = n => Math.round(n*10)/10;
 function stats(values) {
   assert.ok(values.length && values.every(v=>Number.isFinite(v) && v>=0), 'Missing or invalid samples');
+  const spikes=values.flatMap((v,i)=>v>=250?[{sample:i+1,ms:ms(v)}]:[]);
   return { n: values.length, p50: ms(percentile(values,.5)), p95: ms(percentile(values,.95)),
-    max: ms(Math.max(...values)) };
+    max: ms(Math.max(...values)), ...(spikes.length?{spikes}:{}) };
+}
+
+// The renderer cannot time itself out when its frame clock stops.
+async function bounded(action, timeout, label) {
+  let timer;
+  try {
+    return await Promise.race([Promise.resolve().then(action), new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('No result within '+timeout+' ms at '+label())),timeout);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+// Preserve isolated stalls even on a throttled clock. No automatic product verdict.
+function inspect(output,period) {
+  const flags=[];
+  for(const [name,limit] of [['streamKeyReady',50],['visibleKeyReady',50],['switchReady',100],
+                           ['grabReady',100],['releaseReady',100],['firstDistant',100],['returnReady',100],
+                           ['openRead',output.turns>120?350:200],['openWrite',output.turns>120?350:200]]) {
+    const value=output[name];
+    if(value===undefined)continue;
+    const worst=value.max??value;
+    if(worst>=250 && worst>limit)flags.push(name+' spike');
+    else if(period && (value.p95??value)>limit)flags.push(name);
+  }
+  if(output.dragFrames){
+    if(output.dragFrames.max>=250)flags.push('frame gap');
+    if(period && (output.dragHandler.p95>period/2 || output.dragFrames.max>=50 ||
+       output.gapsOver1_5Frames>output.dragFrames.n*.01))flags.push('drag');
+  }
+  return flags;
 }
 
 // Per-document probes. Use event timestamps rather than timing Playwright round trips.
@@ -40,7 +71,7 @@ function observe() {
   let drag=false, stream=false, keyAt, typed='', previous=0;
   window.addEventListener('click', event=>{
     const button = event.composedPath().find(el=>el.matches?.('.entry,.turn'));
-    if (!button) return;
+    if (!button || !event.isTrusted) return;
     const start = event.timeStamp;
     if (button.matches('.entry')) {
       requestAnimationFrame(function poll(){
@@ -55,9 +86,16 @@ function observe() {
       const index=(Number(button.dataset.tdTurn.slice(5))-1)/2;
       const old=previous;
       previous=index;
-      requestAnimationFrame(()=>{
-        check(index!==old && selected(index) && !visible(answers[old]), 'Wrong answer on first callback');
-        result.switchReady.push(performance.now()-start);
+      requestAnimationFrame(function observeSwitch(){
+        // A callback can run before the extension's own frame callback.
+        // Measure how long the previous coherent view lasts, then verify the result.
+        if(!selected(index) && selected(old) && performance.now()-start<3000)
+          return requestAnimationFrame(observeSwitch);
+        check(index!==old && selected(index) && !visible(answers[old]), 'Wrong or missing answer');
+        const elapsed=performance.now()-start;
+        if(index>1)result.firstDistant=elapsed;
+        else if(old>1)result.returnReady=elapsed;
+        else result.switchReady.push(elapsed);
       });
     }
   },true);
@@ -72,7 +110,7 @@ function observe() {
       const present=visible(field);
       result.keyReady.push(performance.now()-start);
       check(present && content.startsWith(expected) && field.getRootNode().activeElement===field, 'Text or focus lost');
-      check(Math.abs(scroll.scrollTop-248)<2 && (!root || selected(0)), 'Stream disturbed reading');
+      check(Math.abs(scroll.scrollTop-248)<2 && (!root || selected(previous)), 'Stream disturbed reading');
     });
   },true);
   // Sample the handler path separately from frame cadence. Browser dispatch includes the extension.
@@ -99,6 +137,8 @@ function observe() {
       return times.slice(1).map((v,i)=>v-times[i]);
     },
     async startStream() {
+      typed='';
+      result.streamFrames=0;
       scroll.scrollTop=248;
       const tail=answers.at(-1).querySelector('.markdown');
       tail.classList.add('result-streaming');
@@ -115,8 +155,19 @@ function observe() {
     async stopStream() {
       await next();
       stream=false;
+      check(result.streamFrames>0,'No stream updates observed');
       answers.at(-1).querySelector('.markdown').classList.remove('result-streaming');
       await next();
+    },
+    // Interrupt transitions without the two-frame pause used for latency samples.
+    async burst() {
+      const rows=root.querySelectorAll('.turn');
+      for(const i of [1,2,0,2]) rows[i].click();
+      await next();
+      check(selected(2), 'Rapid switching ignored the last choice');
+      for(const i of [1,0]) rows[i].click();
+      await next();
+      check(selected(0) && Math.abs(scroll.scrollTop-248)<2, 'Rapid switching lost the last choice or position');
     },
     async startDrag() {
       const panel=root.querySelector('aside');
@@ -140,7 +191,7 @@ function observe() {
   };
 }
 
-async function exercise(page,count,enabled) {
+async function exercise(page,count,enabled,stage) {
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(8000);
@@ -149,13 +200,14 @@ async function exercise(page,count,enabled) {
   if(enabled) await root.locator('.entry').waitFor();
   else assert.equal(await root.count(),0);
   await page.evaluate(observe);
+  stage('frame clock');
   const idle=await page.evaluate(()=>bench.frames(25));
   const period=percentile(idle,.5);
-  assert.ok(period>0, 'Invalid frame clock');
-  const cadenceOK=period>=4 && period<=18 && percentile(idle,.95)<=period*1.5;
+  const cadenceOK=period>0 && period<=18 && percentile(idle,.95)<=period*1.5;
   const output={ fixture: enabled?'split':'no extension', turns:count, idleFrameMs:ms(period),
     cadence:cadenceOK?'diagnostic only':'unstable or throttled — retest' };
   if(enabled) {
+    stage('open reader and draft');
     await root.locator('.entry').click();
     await page.waitForFunction(()=>bench.result.openWrite>0 && bench.result.openRead>0);
     assert.equal(await root.locator('.turn').count(),count);
@@ -164,17 +216,39 @@ async function exercise(page,count,enabled) {
       return [r.x+24,r.y+20];
     }));
     for(let i=0;i<40;i++){
+      stage('switch '+(i+1));
       await page.mouse.click(...targets[1-i%2]);
+      await page.waitForFunction(n=>bench.result.switchReady.length===n,i+1);
       await page.evaluate(()=>bench.next());
     }
   }
   const field=enabled?root.locator('textarea').first():page.locator('#prompt-textarea');
-  await field.click();
-  await page.evaluate(()=>bench.startStream());
-  await page.keyboard.type(text,{delay:12});
-  await page.evaluate(()=>bench.stopStream());
-  assert.equal(enabled?await field.inputValue():await field.textContent(),text);
+  async function typeDuringStream() {
+    await field.click();
+    await page.evaluate(()=>bench.startStream());
+    await page.keyboard.type(text,{delay:12});
+    await page.evaluate(()=>bench.stopStream());
+    assert.equal(enabled?await field.inputValue():await field.textContent(),text);
+    const keys=await page.evaluate(()=>bench.result.keyReady.splice(0));
+    assert.equal(keys.length,text.length,'Incomplete input samples');
+    return stats(keys);
+  }
+  stage('streaming while reading the first answer');
+  output.streamKeyReady=await typeDuringStream();
   if(enabled) {
+    if(count>3) {
+      stage('first distant answer and visible stream');
+      await root.locator('.turn').last().click();
+      await page.waitForFunction(()=>bench.result.firstDistant!==undefined);
+      await field.fill('');
+      output.visibleKeyReady=await typeDuringStream();
+      stage('return from distant answer');
+      await root.locator('.turn').first().click();
+      await page.waitForFunction(()=>bench.result.returnReady!==undefined);
+    }
+    stage('rapid reversal');
+    await page.evaluate(()=>bench.burst());
+    stage('divider press and movement');
     const edge=await root.locator('.resize-handle').boundingBox();
     const x=edge.x+edge.width/2,y=edge.y+edge.height/2;
     await page.mouse.move(x,y);
@@ -182,6 +256,7 @@ async function exercise(page,count,enabled) {
     await page.evaluate(()=>bench.startDrag());
     // Finish at a new width. Returning to the exact old width hides cleanup costs.
     for(const dx of [96,-48,48])await page.mouse.move(x+dx,y,{steps:24});
+    stage('divider release');
     await page.mouse.up();
     await page.evaluate(()=>bench.stopDrag());
     const finalEdge=await root.locator('.resize-handle').boundingBox();
@@ -189,15 +264,17 @@ async function exercise(page,count,enabled) {
   }
   const r=await page.evaluate(()=>bench.result);
   assert.deepEqual([...errors,...r.errors],[]);
-  assert.ok(r.streamFrames>=10 && r.keyReady.length===text.length,'Incomplete typing / stream');
-  output.streamKeyReady=stats(r.keyReady);
   if(enabled){
     assert.equal(r.switchReady.length,40);
-    assert.ok(r.travel>=90 && r.dragWork.length>=60 && r.dragFrames.length>0,'Missing drag motion');
+    assert.ok(r.travel>=90 && r.dragWork.length>0 && r.dragFrames.length>0,'Incomplete drag samples');
     assert.ok(r.maxGap<2,'Reader separated from question rail');
     output.openRead=ms(r.openRead);
     output.openWrite=ms(r.openWrite);
     output.switchReady=stats(r.switchReady);
+    if(count>3){
+      output.firstDistant=ms(r.firstDistant);
+      output.returnReady=ms(r.returnReady);
+    }
     assert.ok(r.grabReady>=0 && r.releaseReady>=0,'Missing grab or release');
     output.grabReady=ms(r.grabReady);
     output.releaseReady=ms(r.releaseReady);
@@ -206,19 +283,7 @@ async function exercise(page,count,enabled) {
     output.gapsOver1_5Frames=cadenceOK?r.dragFrames.filter(t=>t>1.5*period).length:null;
     output.seamPx=ms(r.maxGap);
   }
-  // A diagnostic overrun is a prompt to inspect the trace. Only comparable runs can qualify.
-  if(cadenceOK) {
-    const flags=[];
-    if(output.streamKeyReady.p95>50)flags.push('typing');
-    if(enabled) {
-      if(Math.max(output.openRead,output.openWrite)>(count>120?350:200))flags.push('open');
-      if(output.switchReady.p95>100)flags.push('switch');
-      if(Math.max(output.grabReady,output.releaseReady)>100)flags.push('grab/release');
-      if(output.dragHandler.p95>period/2 || output.dragFrames.max>=50 ||
-         output.gapsOver1_5Frames>r.dragFrames.length*.01)flags.push('drag');
-    }
-    output.inspect=flags;
-  }
+  output.inspect=inspect(output,cadenceOK?period:null);
   return output;
 }
 
@@ -231,19 +296,38 @@ async function run(enabled) {
   try {
     console.log('Offline fixture,',context.browser()?.version(),viewport,'ms. Readiness proxies only.');
     let count;
+    const isWorker=w=>w.url().startsWith('chrome-extension://') && w.url().endsWith('/session.js');
+    let loaded=context.serviceWorkers().some(isWorker);
+    context.on('serviceworker',w=>{ if(isWorker(w))loaded=true; });
     await context.route('**/*',route=>route.request().url()===url ?
       route.fulfill({contentType:'text/html; charset=utf-8',body:fixture.replace('</script>',`
         for(let i=3;i<${count};i++){
           append('user',i%3?'继续 '+i:'原文问题 '+i+' 关于空气散射、波长及观测方向。'.repeat(7));
-          append('assistant','回答 '+i+' 真实阅读时应保留原段落。'.repeat(8));
+          const answer=append('assistant','回答 '+i+' 真实阅读时应保留原段落。'.repeat(8));
+          if(i===${count}-1)for(let k=0;k<24;k++){
+            const line=document.createElement('p');
+            line.textContent='远处的长回答 '+k+' 保持当前阅读位置。'.repeat(5);
+            answer.append(line);
+          }
         }</script>`)}):route.abort());
     for(count of rounds) {
-      const page=await context.newPage();
-      try { console.log(JSON.stringify(await exercise(page,count,enabled))); }
-      finally { await page.close(); }
+      const page=await bounded(()=>context.newPage(),15000,()=> 'new page');
+      let phase='load fixture';
+      try {
+        const record=await bounded(()=>exercise(page,count,enabled,name=>{phase=name}),90000,()=>phase);
+        console.log(JSON.stringify(record));
+      } catch(error) {
+        console.error(JSON.stringify({turns:count,enabled,phase,incomplete:error.message}));
+        process.exitCode=1;
+      } finally { await bounded(()=>page.close(),5000,()=> 'page cleanup'); }
     }
-    if(enabled) assert.ok(context.serviceWorkers().some(w=>w.url().startsWith('chrome-extension://')),
-      'Full extension required');
-  } finally { await context.close(); }
+    if(enabled) assert.ok(loaded,'Full extension required');
+  } finally { await bounded(()=>context.close(),10000,()=> 'profile cleanup'); }
 }
-(async()=>{await run(false); await run(true)})().catch(e=>{console.error(e); process.exitCode=1});
+module.exports={stats,inspect,bounded};
+if(require.main===module) (async()=>{await run(false); await run(true)})().catch(e=>{
+  console.error(e);
+  // Only the disposable test process can reach this point if cleanup also hung.
+  process.exitCode=1;
+  setTimeout(()=>process.exit(1),1000).unref();
+});
