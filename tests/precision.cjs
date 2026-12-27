@@ -50,15 +50,47 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   assert.deepEqual(await page.evaluate(()=>fixture.sent),[]);
   console.log('PASS · folded multiline editor with search in short and compact windows');
 
+  await viewport(1280,814);
+  await page.goto(otherUrl);
+  const sample='傍晚时地平线变红，头顶却还是蓝色。这两种颜色能用同一个原理解释吗？';
+  await page.locator('[data-turn=user] .whitespace-pre-wrap').first().evaluate((n,text)=>{n.textContent=text},sample);
+  await require('./enter.cjs')(one('.entry'));
+  await drafts.first().waitFor();
+  const question=one('.turn span');
+  // A remembered split can paint the original fixture before the mutation is observed.
+  await eventually(async()=>await question.textContent()===sample,'New question did not reach the rail');
+  await settle();
+  assert.equal(await question.evaluate(n=>Math.round(n.clientHeight/parseFloat(getComputedStyle(n).lineHeight))),2,
+    'A two-line question should not acquire an extra line in the default rail');
+  const checkOrigin=async()=>{
+    const x=(await question.boundingBox()).x;
+    const input=one('.draft:not([hidden]) textarea');
+    const start=await input.evaluate(n=>n.getBoundingClientRect().left+parseFloat(getComputedStyle(n).paddingLeft));
+    assert.ok(Math.abs(start-x)<1,'Draft text must stay aligned with the question');
+  };
+  await drafts.first().fill('星空');
+  await checkOrigin();
+  await viewport(960,720);await checkOrigin();
+  await click('[data-td-add]');await drafts.last().fill('月光');
+  await checkOrigin();await click('.fold-drafts');await checkOrigin();
+  await click('.draft-preview');await checkOrigin();
+  await drafts.first().fill('从月球上看地球呢？');
+  let previous=0;
+  for(const width of [1120,1180,1200,1208,1240,1280,1440]){
+    await viewport(width,720);
+    const room=await drafts.first().evaluate(n=>n.getBoundingClientRect().width-parseFloat(getComputedStyle(n).paddingLeft));
+    assert.ok(room>=previous-1,'Widening the rail reduced the writing area at '+width);
+    previous=room;
+  }
+  console.log('PASS · natural question wrapping, aligned draft modes and steady growth through the compact breakpoint');
+
   await viewport(1146,720);
-  await page.goto(otherUrl);await require('./enter.cjs')(one('.entry'));
   await page.evaluate(()=>{
     for(const [key,text] of [['modelSelector','GPT-5.4 Pro'],['reasoningSelector','扩展思考'],['toolMode','深度研究']]){
       const el=document.createElement('button');el.type='button';el.dataset[key]='';
       el.textContent=text;el.setAttribute('aria-haspopup','menu');document.querySelector('form').append(el);
     }
   });
-  await drafts.first().fill('星空');await click('[data-td-add]');await drafts.last().fill('月光');
   await eventually(async()=>await root.locator('.settings').count()===3,'Configuration controls missing');
   for(const width of [900,1146,1250,1440]){
     await viewport(width,720);

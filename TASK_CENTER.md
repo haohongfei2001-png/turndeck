@@ -37,9 +37,9 @@
 
 ## 当前基线
 
-**Turndeck 4 · 独立设计分支，未发布。** `dev/4` 接续主线 [2540161](https://github.com/haohongfei2001-png/turndeck/commit/254016169faa095f175bfe72643dc527f225cbb8)，保留每稿就地添加附件、一次提交及当前精简规范。Mac 和云端分别构建的 `Turndeck-4.zip` SHA-256 均为 `936d0fc4c4c22fc1d622112cb4853d16c92cd952b74b606ed5c95be6dc71de0f`。未替换日用浏览器。[3 版的访客与前台复验记录](https://github.com/haohongfei2001-png/turndeck/blob/66df886a59035fb80ef0296c8ef6a61759779c09/TASK_CENTER.md#当前基线)仅用于对照。
+**Turndeck 4 · 独立设计分支，未发布。** `dev/4` 继承主线 [66df886](https://github.com/haohongfei2001-png/turndeck/commit/66df886a59035fb80ef0296c8ef6a61759779c09)。本次依照[设计中心](DESIGN_CENTER.md#实际界面设计)返工，保留每稿就地添加附件、一次提交与独立编辑。Mac 和云端构建的 `Turndeck-4.zip` SHA-256 均为 `00152406de4f1d59931ef6937bf99ccdea8e38ede82bb3ee86f368f10f78587b`。未替换日用浏览器。
 
-- **界面。** [问题栏、编辑与菜单](tests/precision.cjs)核对原生按钮命中、菜单缩窗后的焦点、七组矮窗、四档宽度、配置和编辑图标。[本机恢复](tests/options-appearance.cjs)核对中英、深浅色、键盘、减弱动态、强制颜色、取消清除及回执失败。
-- **同一构建复验。** [26beb13](https://github.com/haohongfei2001-png/turndeck/commit/26beb137a1ac9f7c9bd9a5f3e2d163c6c6874da9) 在 Mac 的 Chrome for Testing 153 中加载完整扩展，以临时配置和本地对话走完[浏览器回归](tests/browser.cjs)的基础、恢复及 47 组独立场景。[存储](tests/persistence.cjs)与[实际打印 PDF](tests/print.cjs)一并通过。15 项 P0 的本地反例已复核，线上覆盖单列。
-- **升级与连续读写。** 完成 [3 → 4 原地替换](tests/upgrade.cjs)，身份、分栏偏好、两份未发稿和继续编辑均正常。另验[逐稿附件](tests/materials.cjs)，覆盖选择、粘贴、拖入、异常、取消、上传时继续编辑另一稿及实际接收次数。[500 行原文](tests/transfer.cjs)在原有测试时限内逐字通过。[连续读写](tests/daily.cjs)完成 24 轮，刷新后保留未提交内容。[恢复回归](tests/persistence.cjs)核对配额、删除、已送达、延迟读取、账号隔离、关闭保存和单独清除。仅普通刷新等待存储返回，故意延迟的反例仍在返回前输入。另用 Chromium 138 核对带图稿及另一份草稿同时编辑时的布局，并交叉核对 PDF 不含未发稿。
-- **仍待验证。** 本轮独立浏览器访问 ChatGPT 访客页返回 403。没有在日用账号或真实网站发送。登录态附件上传、实际回显、模型与工具菜单、听写和系统输入法、长时使用及实屏高刷仍需现场核对。初稿的 500 行填充曾超时。最终包性能复测中，无扩展与分栏的对照帧率均不稳定。冷启动、长稿输入和拖宽需在稳定负载下重测。未将旧版或初稿的通过记录记作本包通过。
+- **外观对照。** 用同一组中文原文和草稿，在 Chromium 138 的 15 档窗口宽度下对照 3 版、4 版初稿和本包。1280 像素宽时，初稿三行的例题恢复成两行，首份短稿连同操作键由两行合为一行。各档中，草稿与问题文字的起点偏差小于 1 像素，新增和发送按钮的中心对齐。深色未选中题目的查找高亮实测文字对比度约 7∶1。新增[排版回归](tests/precision.cjs)覆盖换行、单稿与多稿、折叠和拖宽。
+- **扩展复验。** Mac 独立 Chrome for Testing 153 加载完整扩展，以临时配置和本地合成对话执行[浏览器回归](tests/browser.cjs)。覆盖基础流程、恢复和 47 组独立场景，含原生按钮命中、菜单焦点、长题展开、短窗发送与附件。末组首次测量时，分栏尚未显示替换后的问题。改为等整句原文同步后再量行数，用同一扩展包单独复验末组。另验[设置页](tests/options-appearance.cjs)、[实际打印 PDF](tests/print.cjs)与[本机恢复](tests/persistence.cjs)。
+- **升级与连续编辑。** 从 3 版[原地升级](tests/upgrade.cjs)，身份、分栏偏好、两份未发稿和刷新后继续编辑通过。[连续读写](tests/daily.cjs)完成 24 轮模拟提交，交替编辑、引用、折叠及重载后核对稿件。
+- **未验范围。** 上一次独立浏览器访问访客页返回 403，见[初稿记录](https://github.com/haohongfei2001-png/turndeck/blob/1d9a02f8c7423d055456f1c4520e3e9ce20ffea3/TASK_CENTER.md#当前基线)。本包没有在真实网站或日用账号发送。登录态上传与回显、模型与工具菜单、听写、系统输入法、长时使用和实屏高刷新率仍需现场核对。冷启动、长稿输入和拖宽性能待稳定负载下复测。15 项 P0 的本地反例与线上证据分开记录。

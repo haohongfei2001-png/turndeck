@@ -64,27 +64,25 @@
   style.textContent = `
     @media print { :host { display:none!important } }
     :host { all:initial; color-scheme:light;
-      --bg:#f5f6f4; --ink:#192320; --body:#444d4a; --muted:#596560; --sub:#65706b;
-      --rule:#e1e6e3; --edge:#d7dedb; --surface:#fff; --shade:#eaeeec; --hover:#0e32240e;
-      --sel:#e0ede7; --accent:#176657; --dot:#268270; --on:#fff; --danger:#ad3b2d;
-      --active:#ecf5f0; --focus:#72a89a; --quiet:#fcfdfc; --disabled:#edf0ee;
-      --shadow:0 1px 2px #16291f08,0 3px 9px #16291f05;
-      --float:0 2px 5px #10261e0a,0 12px 38px -8px #10261e33;
-      --pad:clamp(12px,1vw,18px); --inset:16px; --rim:9px; --action:32px;
+      --bg:#fff; --ink:#202229; --body:#40434b; --muted:#59616f; --sub:#636b79;
+      --rule:#ebebed; --edge:#dcdde1; --surface:#fff; --shade:#f5f6f8; --hover:#17223b0e;
+      --sel:#edf2fd; --accent:#36589f; --dot:#526fb7; --on:#fff; --danger:#ad352b;
+      --shadow:0 1px 2px #17223b08,0 4px 14px #17223b06;
+      --float:0 1px 4px #17223b0b,0 10px 36px #17223b1c;
+      --pad:clamp(12px,1vw,18px); --inset:16px;
       font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif;
       color:var(--ink); -webkit-font-smoothing:antialiased; text-align:start; }
     :host([data-dark]) { color-scheme:dark;
-      --bg:#1b1e1d; --ink:#f3f6f4; --body:#cdd3d0; --muted:#abb7b1; --sub:#a8b3af;
-      --rule:#373e3b; --edge:#424b47; --surface:#2a2e2c; --shade:#292e2b; --hover:#ddfff212;
-      --sel:#253e36; --accent:#8addc4; --dot:#74cab2; --on:#132b23; --danger:#ffaea1;
-      --active:#233a32; --focus:#609f8e; --quiet:#232725; --disabled:#393f3c;
-      --shadow:0 1px 4px #0002; --float:0 2px 6px #0003,0 12px 36px #0006 }
+      --bg:#202020; --ink:#f5f6f8; --body:#d2d2d6; --muted:#b3b9c7; --sub:#a8afbe;
+      --rule:#353538; --edge:#48484c; --surface:#2c2c2f; --shade:#2b2b2e; --hover:#eaf0ff10;
+      --sel:#2c3851; --accent:#b2c9ff; --dot:#99b8fc; --on:#1d294c; --danger:#ffaba4;
+      --shadow:0 2px 6px #0002; --float:0 1px 4px #0002,0 8px 32px #0005 }
     * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:transparent transparent }
     *:hover { scrollbar-color:color-mix(in srgb,var(--muted) 26%,transparent) transparent }
     [hidden] { display:none!important }
     button,input,textarea { appearance:none; font:inherit; border:none; background:none; color:inherit;
       padding:0; margin:0; min-width:0 }
-    button { cursor:pointer; border-radius:8px; transition:background-color .12s ease-out,color .12s ease-out; touch-action:manipulation }
+    button { cursor:pointer; border-radius:8px; transition:background-color .13s,color .13s; touch-action:manipulation }
     button:enabled:hover { background:var(--hover); color:var(--ink) }
     button:enabled:active { background-color:color-mix(in srgb,var(--muted) 15%,transparent); transition:none }
     button:focus-visible,.resize-handle:focus-visible { outline:2px solid var(--dot); outline-offset:-2px }
@@ -104,28 +102,31 @@
       width:min(280px,90vw); padding:10px 13px; background:var(--surface); color:var(--ink);
       border:1px solid var(--edge); border-radius:12px; box-shadow:var(--shadow); pointer-events:none }
     aside { position:fixed; z-index:34; top:var(--td-top); left:var(--td-left); bottom:0; display:flex;
-      flex-direction:column; background:var(--bg); border:0;
+      flex-direction:column; background:var(--bg); border-right:1px solid var(--rule);
       isolation:isolate; container-type:inline-size }
-    /* Reserve an optical gutter without shifting the drag edge or obscuring native history. */
-    aside:not([role=dialog],.composing) { margin-bottom:8px; padding-left:8px; background:var(--td-bg) }
-    aside:not([role=dialog],.composing)::before { content:""; position:absolute; inset:0 0 0 8px;
-      background:var(--bg); border-radius:20px; pointer-events:none; z-index:-1 }
     .resize-handle { position:absolute; top:0; right:-4px; bottom:0; width:8px; touch-action:none; cursor:col-resize }
-    .resize-handle:after { content:""; position:absolute; inset:16px 3px; border-radius:2px; transition:background .12s ease-out .06s }
+    .resize-handle:after { content:""; position:absolute; inset:0 3px; transition:background .14s .08s }
     .resize-handle:hover:after,.resize-handle:active:after { background:color-mix(in srgb,var(--dot) 60%,transparent) }
     .tools,.dock,.search,.mobile-bar { display:flex; align-items:center; gap:4px }
+    /* Spend the extra 80px of rail width gradually. A discrete change in
+       padding at 300px used to wrap short drafts as the rail got wider. */
+    nav,.write,.search {
+      --space:clamp(0px,(100cqi - 280px) / 80,1px);
+      --pad:min(clamp(12px,1vw,18px),calc(8px + 10 * var(--space)));
+      --inset:clamp(14px,5cqi,16px)
+    }
     .search { background:var(--surface); margin:var(--pad) var(--pad) 0; padding:0 4px 0 var(--inset); height:40px;
       border-radius:12px; flex:none; color:var(--sub); box-shadow:0 0 0 1px var(--edge) }
     .search:focus-within { box-shadow:0 0 0 1px var(--dot),0 0 0 4px color-mix(in srgb,var(--dot) 8%,transparent) }
     .search:focus-within>svg { color:var(--accent) }
-    .search input { outline:none; flex:1; margin-left:4px; color:var(--ink); min-width:0 }
+    .search input { outline:none; flex:1; margin-left:4px; color:var(--ink) }
     .search svg { width:17px; height:17px }
     .empty { padding:20px 12px; color:var(--muted); text-align:center }
     nav,.drafts { overflow:auto; overscroll-behavior:contain; scroll-padding-block:6px }
     nav { padding:var(--pad); flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
-    /* Keep question geometry fixed across hover, keyboard focus and selection. */
+    /* Resting cards share the reading surface. Keep the same hit area in every state. */
     .card { position:relative; --card:var(--bg); background:var(--card); --vertical:10px;
-      border-radius:12px; margin:0 0 8px; transition:background-color .12s ease-out }
+      border-radius:11px; margin:0 0 8px; transition:background-color .12s }
     .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 52px; overflow:clip }
     .card:has(+ .empty) { margin-bottom:0 }
     @media (hover:hover) {
@@ -133,16 +134,14 @@
       .card.selected:hover { --card:color-mix(in srgb,var(--dot) 6%,var(--sel)) }
     }
     .card.selected { --card:var(--sel) }
-    .card:has(.turn:active) { --card:color-mix(in srgb,var(--dot) 16%,var(--bg)); transition:none }
-    .card.selected:before { content:""; position:absolute; left:5px; top:var(--vertical);
-      width:3px; height:24px; border-radius:3px; background:var(--dot); pointer-events:none }
+    .card:has(.turn:active) { --card:color-mix(in srgb,var(--muted) 13%,var(--bg)); transition:none }
+    .card.selected:before { content:""; position:absolute; left:0; top:0; bottom:0; margin:auto;
+      width:3px; height:50%; max-height:38px; border-radius:4px; background:var(--dot); pointer-events:none }
+    .card.selected.full:before { top:var(--vertical); bottom:auto }
     .turn,.turn:enabled:is(:hover,:active) { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
       color:var(--body); background:none; font-size:15px; line-height:24px; overflow-wrap:anywhere;
       border-radius:inherit; line-break:strict; text-wrap:pretty }
     .card:is(:hover,.selected) .turn { color:var(--ink) }
-    .card.selected .turn { -webkit-text-stroke:.18px }
-    .card:not(.clipped,.full) .turn span { text-wrap:balance }
-    .turn small { display:block; font-size:12px; line-height:19px; color:var(--muted); -webkit-text-stroke:0 }
     .turn span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
       white-space:pre-wrap; overflow:hidden }
     /* Only the last line yields space to the independent disclosure. */
@@ -152,7 +151,8 @@
     .card.full:not(.tall) span:after { content:""; display:inline-block; width:60px; height:1px }
     .expand { position:absolute; right:calc(var(--inset) - 6px); bottom:calc(var(--vertical) - 4px);
       font-size:13px; height:32px; display:flex; align-items:center; gap:2px; color:var(--muted); padding:0 5px }
-    mark { background:light-dark(#ffe5a3,#705322); color:var(--ink); border-radius:3px; box-decoration-break:clone }
+    :host([data-dark]) mark { background:#665123; color:var(--ink) }
+    mark { background:color-mix(in srgb,#efb928 40%,transparent); color:inherit; border-radius:3px }
     .card:is(.full,:has(.material)) { display:grid; grid-template-columns:minmax(0,1fr) }
     .card:is(.full,:has(.material)) :is(.turn,.expand) { grid-area:1 / 1 }
     .card:is(.full,:has(.material)) .expand { position:static; align-self:end; justify-self:end;
@@ -166,7 +166,7 @@
       background:linear-gradient(transparent,var(--card) 10px); pointer-events:none; z-index:-1 }
     .card.full.tall { overflow:clip }
     .selected .expand,.expand:enabled:hover { color:var(--accent) }
-    .expand:enabled:hover { background:var(--hover) }
+    .expand:enabled:hover { text-decoration:underline; text-underline-offset:3px }
     .expand svg { width:14px; height:14px; transition:transform .15s }
     .full .expand svg { transform:rotate(180deg) }
     .turn.new:before,.turn.busy:before { content:""; position:absolute; right:4px; top:calc(var(--vertical) + 8px);
@@ -182,51 +182,58 @@
       padding:6px var(--pad) var(--pad) }
     .write:before { content:""; position:absolute; bottom:100%; left:1px; right:0; height:12px;
       pointer-events:none; background:linear-gradient(transparent,var(--bg)) }
-    /* The active editor has a complete outline. The reading mark belongs to the question alone. */
-    .drafts { padding:4px; margin:0 -4px -4px; display:flex; flex-direction:column; gap:7px;
-      overflow-anchor:none; min-height:0; scrollbar-width:none }
-    .draft { --text-inset:calc(var(--inset) - var(--rim));
-      display:flex; align-items:center; flex-wrap:wrap; gap:6px 4px; flex:none;
-      padding:8px calc(var(--rim) - 1px); background:var(--surface); border:1px solid var(--edge);
-      border-radius:16px; box-shadow:var(--shadow); transition:border-color .12s,box-shadow .12s }
-    .multiple .draft:not(:focus-within) { background:var(--quiet); border-color:var(--rule); box-shadow:none }
+    /* One text column for questions, draft text, files and status. The
+       shared add control and each send button have the same centre. */
+    .write { --rim:calc(6px + 3 * var(--space)); --action:32px;
+      --indent:calc(var(--inset) - var(--rim) - 1px) }
+    .drafts { min-height:0; scrollbar-width:none; padding:4px; margin:0 -4px -4px; display:flex; flex-direction:column; gap:8px; overflow-anchor:none }
+    .draft { display:flex; align-items:center; flex-wrap:wrap; gap:6px 2px;
+      background:var(--surface); border:1px solid var(--edge); border-radius:16px;
+      padding:10px var(--rim); flex:none; box-shadow:var(--shadow); transition:border-color .14s,box-shadow .14s }
+    .draft:focus-within { border-color:var(--dot) }
+    .drafts:focus-visible { outline:2px solid var(--dot); outline-offset:-2px; border-radius:16px }
+    /* One editing surface, with the group actions outside the scroll area. */
+    .drafts.multiple { margin:0; padding:0; gap:0; border-radius:16px;
+      background:var(--surface); box-shadow:inset 0 0 0 1px var(--edge),var(--shadow) }
+    .multiple .draft { position:relative; column-gap:0; border-radius:0; border-color:transparent;
+      box-shadow:none; background:none; transition:background-color .12s }
+    .multiple .draft:focus-within { background:color-mix(in srgb,var(--dot) 7%,transparent) }
+    .multiple .draft:not([hidden]) ~ .draft:before { content:""; position:absolute;
+      left:calc(var(--inset) - 1px); right:calc(var(--inset) - 1px); top:-1px; height:1px; background:var(--rule) }
     .multiple .draft:not(:focus-within) textarea { color:var(--body) }
-    .draft:focus-within { border-color:var(--focus);
-      box-shadow:0 0 0 3px color-mix(in srgb,var(--dot) 9%,transparent),var(--shadow) }
-    .drafts:focus-visible { outline:2px solid var(--dot); outline-offset:-2px; border-radius:18px }
+    .multiple .draft:focus-within:after { content:""; position:absolute; width:3px;
+      height:24px; left:-1px; top:14px; border-radius:2px; background:var(--dot) }
     .draft,.tools { cursor:text }
     textarea { outline:none; resize:none; display:block; width:100%; line-height:24px; font-size:15px;
-      padding:0 0 0 var(--text-inset); min-height:24px; max-height:18vh; caret-color:var(--accent) }
+      padding:0 0 0 var(--indent); min-height:24px; max-height:18vh; caret-color:var(--accent) }
     textarea::placeholder,input::placeholder { color:var(--sub); opacity:1 }
-    .quote { display:flex; flex:1 0 100%; min-width:0; align-items:center; gap:6px; margin:1px 0 2px; padding:5px 4px 5px 10px; border-radius:2px 9px 9px 2px; background:var(--active);
+    .quote { display:flex; flex:1 0 calc(100% - var(--indent)); min-width:0; align-items:center; gap:6px; margin:0 0 2px var(--indent); padding-left:8px;
       border-left:2px solid var(--dot); color:var(--muted); font-size:13px; line-height:19px }
     .quote span { flex:1; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
       overflow:hidden; overflow-wrap:anywhere; white-space:pre-wrap }
     .quote svg { width:15px; height:15px }
     .quote-limit { flex:1 0 100%; font-size:13px; line-height:19px; color:var(--muted) }
     .draft-file,.quote-choice { flex:1 0 100%; min-width:0; display:flex; align-items:center;
-      gap:6px; padding-left:var(--text-inset); font-size:13px; color:var(--muted); cursor:default; background:var(--bg); border-radius:9px }
+      gap:6px; padding-left:var(--indent); font-size:13px; color:var(--muted); cursor:default }
     .draft-file span,.quote-choice span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1 }
     .draft-file svg { width:16px; height:16px }
     .draft-file img { width:32px; height:32px; object-fit:cover; border-radius:6px; flex:none }
     .quote span { white-space:pre-wrap; tab-size:4 }
     .quote-choice button,.repair { color:var(--accent); padding:5px; flex:none }
     .cancel-upload { padding:4px 6px; color:var(--accent) }
-    .draft-state { flex:1 0 100%; padding-inline:6px; font-size:12px; line-height:18px; color:var(--muted) }
+    .draft-state { flex:1 0 100%; padding-inline:var(--indent); font-size:12px; line-height:18px; color:var(--muted) }
     .draft-state.failed { color:var(--danger) }
     .draft-file.missing { color:var(--danger) }
     .tools { flex:1 0 auto; gap:0; justify-content:flex-end }
     .tools .enlarge { margin-right:auto }
     .tools [data-td-add] { color:var(--ink) }
-    .tools .icon { width:30px; border-radius:9px }
+    .tools .icon { width:calc(24px + 5 * var(--space)) }
     .tools .icon:not(.send) svg { width:17px; height:17px }
-    .tools .remove:enabled:hover { color:var(--danger); background:color-mix(in srgb,var(--danger) 9%,transparent) }
-    .enlarge[aria-pressed=true] { color:var(--accent); background:var(--active) }
-    .tools .send { margin-left:4px; background:var(--ink); color:var(--surface); border-radius:50%; width:var(--action); height:var(--action) }
-    .multiple .draft:not(:focus-within) .send:enabled:not(:hover) { background:var(--sel); color:var(--accent) }
+    .tools .remove:enabled:hover { color:var(--danger) }
+    .tools .send { margin-left:calc(4 * var(--space)); background:var(--ink); color:var(--surface); border-radius:50%; width:var(--action); height:var(--action) }
     .tools .send:enabled:hover { background:var(--accent); color:var(--on) }
-    .tools .send svg { width:19px; height:19px; stroke-width:2.25 }
-    .tools .send:disabled { background:var(--disabled); color:color-mix(in srgb,var(--sub) 67%,var(--surface)); opacity:1 }
+    .tools .send svg { stroke-width:2.15 }
+    .tools .send:disabled { background:var(--rule); color:var(--sub); opacity:1 }
     /* Let the browser keep short drafts on one line. When the text no longer fits,
        the whole control group moves below, leaving the full line for writing. */
     @supports (field-sizing:content) {
@@ -239,21 +246,20 @@
     @media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)) {
       .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:0 }
       .draft:is(:hover,:focus-within) :is(.remove,.enlarge) { transition:none }
+      .multiple .draft:not(:hover,:focus-within) .send:enabled { background:var(--shade); color:var(--muted) }
     }
     .draft-preview { display:flex; align-items:baseline; gap:10px; width:100%; text-align:start;
-      padding:7px var(--inset); color:var(--body); border-radius:10px; margin-bottom:5px; flex:none;
-      background:var(--shade); font-size:13px }
+      padding:8px var(--inset); color:var(--body); border-radius:10px; margin-bottom:4px; flex:none }
     .draft-preview small { font-size:12px; color:var(--accent); flex:none }
     .draft-preview span,.pick span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
     .status { color:var(--muted); margin:0 4px 6px; font-size:13px; overflow-wrap:anywhere }
     .status:empty { display:none }
     .dock { color:var(--muted); font-size:12px; flex:none; flex-wrap:wrap; margin-bottom:5px; gap:2px 6px }
-    .draft-actions { display:flex; align-items:center; margin-left:auto; padding-right:var(--rim); gap:4px; order:1 }
+    .draft-actions { display:flex; align-items:center; margin-left:auto; gap:4px; order:1; padding-right:calc(var(--rim) + 1px) }
     .draft-actions .icon { height:30px }
-    .dock:not(:has(.configuration)) .draft-actions:only-child { width:100%; justify-content:space-between; padding-left:calc(var(--inset) - 6px) }
-    .draft-actions [data-td-add] { color:var(--ink); width:var(--action); border-radius:50% }
-    .draft-actions:has([data-td-add][hidden]) { padding-right:calc(var(--rim) + var(--action) + 4px) }
-    .draft-actions .fold-drafts { display:flex; width:auto; gap:4px; padding:0 6px; font-size:13px; font-weight:500 }
+    .draft-actions [data-td-add] { color:var(--ink); width:var(--action) }
+    .draft-actions:has([data-td-add][hidden]) { padding-right:calc(var(--rim) + 1px + var(--action) + 4px) }
+    .draft-actions .fold-drafts { display:flex; width:auto; gap:4px; padding:0 6px; font-size:13px; font-weight:500; font-variant-numeric:tabular-nums }
     .fold-drafts svg { width:15px }
     .settings,.need,.material,.older { display:flex; align-items:center; color:var(--accent);
       font-size:13px; max-width:100%; min-height:30px; padding:4px 8px; gap:6px; overflow-wrap:anywhere }
@@ -285,37 +291,35 @@
     .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:6px; z-index:32 }
     .restore { left:calc(var(--td-left) + 6px); right:auto }
     .more,.restore { width:34px; height:34px; border-radius:10px; background:var(--td-bg) }
-    .more svg { width:20px; height:20px; stroke-width:2.6 }
     .more[aria-expanded=true] { background:var(--shade); color:var(--ink) }
-    .choices { max-height:calc(100dvh - var(--td-top) - 64px); overflow-y:auto; position:absolute; top:40px; right:0; width:max-content; min-width:196px; max-width:calc(100vw - 20px); padding:6px;
+    .choices { max-height:calc(100dvh - var(--td-top) - 64px); overflow-y:auto; position:absolute; top:40px; right:0; width:max-content; min-width:182px; max-width:calc(100vw - 24px); padding:5px;
       background:var(--surface); border:1px solid var(--edge); border-radius:14px; box-shadow:var(--float) }
-    .choices button { display:flex; width:100%; min-height:38px; text-align:start; overflow-wrap:anywhere; justify-content:flex-start; gap:11px;
-      padding:8px 11px; color:var(--ink); align-items:center; border-radius:9px }
-    .choices .icon:enabled:hover { background:var(--shade) }
+    .choices button { display:flex; width:100%; height:auto; min-height:40px; text-align:start; overflow-wrap:anywhere; justify-content:flex-start; gap:11px;
+      padding:10px; color:var(--ink); align-items:center; border-radius:9px }
     .choices svg { color:var(--muted) }
-    .choices button:is(:hover,:focus-visible) svg { color:var(--accent) }
+    .choices button:is(:hover,:focus-visible) svg { color:var(--ink) }
     .choices button:last-child { margin-top:7px; position:relative }
     .choices button:last-child:before { content:""; position:absolute; left:10px; right:10px; top:-4px; height:1px; background:var(--rule) }
     .dismiss { position:absolute; top:10px; left:calc(100% + 5px); width:34px; height:34px;
       color:var(--ink); border-radius:50%; background:var(--surface); box-shadow:var(--shadow) }
     .dismiss:enabled:hover { background:var(--bg); color:var(--accent) }
-    .shade { position:fixed; inset:0; background:#081b164d; z-index:33 }
+    .shade { position:fixed; inset:0; background:#0d122052; z-index:33 }
     .mobile-bar { position:fixed; bottom:0; left:var(--td-left); right:0; z-index:31; padding:8px 54px 8px 10px;
-      border-top:1px solid var(--rule); background:var(--bg); gap:8px; height:60px }
+      border-top:1px solid var(--rule); background:var(--surface); gap:6px; height:60px }
+    :host([data-dark]) .mobile-bar { --shade:#3b3b40; --hover:#46464b }
     .mobile-bar button { height:40px; border-radius:12px; gap:9px; padding:0 12px }
     .passages { display:flex; align-items:center; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
     .passages .icon { padding:0 }
     .passages output { min-width:44px; text-align:center; white-space:nowrap; padding:0 4px }
     .dock .passages { margin-inline-start:auto }
     .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--shade); color:var(--ink) }
-    .mobile-bar .pick { background:var(--surface); box-shadow:var(--shadow); min-width:0 }
     .pick svg { color:var(--accent) }
     .pencil { width:40px; background:var(--sel); color:var(--accent) }
     :host([data-narrow]) .utilities { top:auto; bottom:13px; right:10px }
-    :host([data-narrow]) .more { background:var(--bg) }
-    :host([data-narrow]) .more:is(:hover,[aria-expanded=true]) { background:var(--shade) }
+    :host([data-narrow]) .more { background:transparent }
+    :host([data-narrow]) .more:is(:hover,[aria-expanded=true]) { background:var(--hover) }
     :host([data-narrow]) .choices { top:auto; bottom:42px }
-    :host([data-narrow]) aside[role=dialog] { box-shadow:var(--float); border-start-end-radius:18px }
+    :host([data-narrow]) aside[role=dialog] { box-shadow:var(--float) }
     aside[role=dialog] .write { display:none }
     /* Keep the same editors mounted across breakpoints, including the IME session. */
     aside.composing { top:auto; bottom:60px; right:0; border:0; z-index:30 }
@@ -325,7 +329,7 @@
     aside.composing .drafts { min-height:68px }
     aside.composing .draft.large textarea { --limit:max(42px,calc(var(--room) - 255px)) }
     aside[role=dialog] > .icon.stop { align-self:center; flex:none; margin-bottom:6px }
-    .pencil[aria-expanded=true] { background:var(--ink); color:var(--surface) }
+    .pencil[aria-expanded=true] { background:var(--shade); color:var(--muted) }
     .pick small { color:var(--accent); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
     .pick small:not(:empty)+span { display:none }
     aside { --room:calc(100dvh - var(--td-top)) }
@@ -333,31 +337,25 @@
     .draft.large textarea { --limit:max(42px,calc(var(--room) - 205px));
       max-height:min(45vh,var(--limit)); min-height:min(32vh,var(--limit)) }
     .write:has(.large:not([hidden])) { max-height:min(80%, max(135px, calc(var(--room) - 111px))) }
-    @container (max-width:300px) {
-      nav,.write,.search { --pad:8px; --inset:14px; --rim:8px }
-      .draft { column-gap:2px }
-      .tools .icon:not(.send) { width:24px }
-      .multiple .draft { column-gap:0 }
-      .multiple .tools .send { margin-left:1px }
-    }
-    /* When search and a folded preview share a short viewport, scroll the
-       text first and keep the current row of actions in reach. */
-    @media (max-height:520px) {
-      .write { max-height:min(72%,calc(var(--room) - 62px)); overflow:auto }
-      .draft-preview { padding-block:4px; margin-bottom:3px }
-      .drafts:not(.multiple) .draft.multiline:not(.large):not(:has(> div:not(.tools))) {
-        flex:0 1 auto; min-height:80px; flex-flow:column nowrap }
-      .drafts:not(.multiple) .draft.multiline:not(.large) textarea { flex:0 1 auto; width:100% }
-      .drafts:not(.multiple) .draft.multiline:not(.large) .tools { flex:none; width:100% }
-      aside.composing .write { max-height:min(52dvh,calc(var(--room) - 136px)) }
-      .write .drafts { min-height:88px }
-    }
     @media(max-height:660px) {
       .card { --vertical:9px }
       .write { padding-top:3px; padding-bottom:10px }
     }
+    /* In a short viewport let the text scroll before its actions.
+       Leave the existing attachment and quotation layout intact. */
+    @media (max-height:520px) {
+      .write { max-height:min(72%,calc(var(--room) - 62px)); overflow:auto }
+      .draft-preview { padding-block:4px; margin-bottom:3px }
+      .drafts:not(.multiple) .draft.multiline:not(.large):not(:has(> div:not(.tools,[hidden]))) {
+        flex:0 1 auto; min-height:84px; flex-flow:column nowrap;
+        & > textarea { flex:0 1 auto; width:100% }
+        & > .tools { flex:none; width:100% }
+      }
+      aside.composing .write { max-height:min(52dvh,calc(var(--room) - 136px)) }
+      .write .drafts { min-height:92px }
+    }
     @media (forced-colors:active) {
-      .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:1; pointer-events:auto }
+      .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:1 }
       .card.selected:before { forced-color-adjust:none; background:Highlight }
       .turn.new:before,.has-unread:after { forced-color-adjust:none; background:CanvasText; border-color:Canvas }
       .turn.busy:before,.has-progress:before { forced-color-adjust:none; background:Canvas; border-color:CanvasText;
@@ -3253,7 +3251,7 @@
     const compact=innerWidth<720||available<724;
     const max=Math.min(480,available-470);
     // At most one quarter of the window, less if native history takes a large share.
-    const preferred=customWidth||Math.max(254,Math.min(376,innerWidth*.25,available*.32));
+    const preferred=customWidth||Math.max(254,Math.min(386,innerWidth*.25,available*.31));
     const width=compact?Math.min(356,available-44):Math.round(Math.min(max,preferred));
     const chrome=currentElement('[data-ds-top-chrome],header[data-app-shell-titlebar]') || $('header',root);
     const top=chrome?Math.min(84,Math.max(0,Math.round(chrome.getBoundingClientRect().bottom))):0;
