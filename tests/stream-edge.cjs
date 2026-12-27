@@ -59,6 +59,9 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await cards.nth(3).waitFor();
   await p.waitForTimeout(180);
   assert.deepEqual(await values(),['第一条','下一条']);
+  assert.deepEqual(await root.locator('textarea:visible').evaluateAll(els=>els.map(el=>el.value)),['下一条'],
+    'The native echo must not also occupy a read-only editor');
+  assert.equal(await root.locator('.fold-drafts:visible').count(),0);
   assert.equal(await root.locator('.new').count(),0);
   await drafts.last().press('Enter');
   assert.deepEqual(await sent(),['第一条']);
@@ -84,7 +87,9 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await send.first().click();
   await cards.nth(4).waitFor();
   await p.evaluate(()=>{window.fixture.body=window.fixture.part('assistant')});
-  await drafts.first().press('Escape');
+  assert.equal(await root.locator('textarea:visible').count(),0);
+  await root.locator('.dock [data-td-add]').waitFor();
+  await p.keyboard.press('Escape');
   await entry.click();
   await settle();
   assert.deepEqual(await values(),['下一条'],'An empty late reply cannot clear a draft');
@@ -126,9 +131,13 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await p.waitForTimeout(180);
   assert.deepEqual(await values(),['未收回答时停止']);
   assert.equal(await root.locator('.new').count(),0);
+  await root.locator('.dock [data-td-add]').click();
+  await drafts.last().fill('继续写的另一份');
+  assert.equal(await send.last().isDisabled(),true);
   await stop.click();
   await entry.waitFor();await entry.click();
-  assert.deepEqual(await values(),['未收回答时停止']);
+  assert.deepEqual(await values(),['未收回答时停止','继续写的另一份']);
+  assert.equal(await root.locator('textarea:visible').count(),2);
   assert.ok(await send.first().isEnabled());
   assert.deepEqual(await sent(),['第一条','下一条','最后一条','未收回答时停止']);
   console.log('PASS · stop before content keeps the unconfirmed draft and permits another manual request');

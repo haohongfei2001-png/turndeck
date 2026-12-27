@@ -61,18 +61,18 @@
   const style = create('style');
   style.textContent = `
     :host { all:initial; color-scheme:light;
-      --bg:#f6f7f9; --ink:#202229; --body:#3a3e47; --muted:#59616f; --sub:#636b79;
-      --rule:#e7e9ee; --edge:#dbdfe7; --surface:#fff; --paper:#fefefe; --hover:#17223b0e;
-      --sel:#e8edfc; --accent:#3e56aa; --dot:#516bc4; --on:#fff; --danger:#ad352b;
+      --bg:#fff; --ink:#202229; --body:#40434b; --muted:#59616f; --sub:#636b79;
+      --rule:#ebebed; --edge:#dcdde1; --surface:#fff; --shade:#f5f6f8; --hover:#17223b0e;
+      --sel:#edf2fd; --accent:#36589f; --dot:#526fb7; --on:#fff; --danger:#ad352b;
       --shadow:0 1px 2px #17223b08,0 4px 14px #17223b06;
       --float:0 1px 4px #17223b0b,0 10px 36px #17223b1c;
       --pad:clamp(12px,1vw,18px); --inset:16px;
       font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif;
       color:var(--ink); -webkit-font-smoothing:antialiased; text-align:start; }
     :host([data-dark]) { color-scheme:dark;
-      --bg:#191a1d; --ink:#f5f6f8; --body:#d6d9e1; --muted:#b3b9c7; --sub:#a8afbe;
-      --rule:#303237; --edge:#424650; --surface:#2a2d34; --paper:#222428; --hover:#eaf0ff10;
-      --sel:#293454; --accent:#bbcaff; --dot:#a1b6ff; --on:#1d294c; --danger:#ffaba4;
+      --bg:#202020; --ink:#f5f6f8; --body:#d2d2d6; --muted:#b3b9c7; --sub:#a8afbe;
+      --rule:#353538; --edge:#48484c; --surface:#2c2c2f; --shade:#2b2b2e; --hover:#eaf0ff10;
+      --sel:#2c3851; --accent:#b2c9ff; --dot:#99b8fc; --on:#1d294c; --danger:#ffaba4;
       --shadow:0 2px 6px #0002; --float:0 1px 4px #0002,0 8px 32px #0005 }
     * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:transparent transparent }
     *:hover { scrollbar-color:color-mix(in srgb,var(--muted) 26%,transparent) transparent }
@@ -96,7 +96,7 @@
       border:1px solid var(--edge); border-radius:12px; box-shadow:var(--shadow); pointer-events:none }
     aside { position:fixed; z-index:34; top:var(--td-top); left:var(--td-left); bottom:0; display:flex;
       flex-direction:column; background:var(--bg); border-right:1px solid var(--rule);
-      box-shadow:inset 1px 0 var(--rule); isolation:isolate; container-type:inline-size }
+      isolation:isolate; container-type:inline-size }
     .resize-handle { position:absolute; top:0; right:-4px; bottom:0; width:8px; touch-action:none; cursor:col-resize }
     .resize-handle:after { content:""; position:absolute; inset:0 3px; transition:background .14s .08s }
     .resize-handle:hover:after,.resize-handle:active:after { background:color-mix(in srgb,var(--dot) 60%,transparent) }
@@ -110,16 +110,19 @@
     .empty { padding:20px 12px; color:var(--muted); text-align:center }
     nav,.drafts { overflow:auto; overscroll-behavior:contain; scroll-padding-block:6px }
     nav { padding:var(--pad); flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
-    .card { position:relative; --card:var(--paper); background:var(--card); --vertical:11px;
-      --outline:color-mix(in srgb,var(--edge) 45%,var(--card)); border-radius:12px; margin:0 0 8px;
-      box-shadow:inset 0 0 0 1px var(--outline); transition:background-color .14s,box-shadow .14s }
+    /* Resting cards share the reading surface. Keep the same hit area in every state. */
+    .card { position:relative; --card:var(--bg); background:var(--card); --vertical:10px;
+      border-radius:11px; margin:0 0 8px; transition:background-color .12s }
     .card:has(+ .empty) { margin-bottom:0 }
-    .card:hover { --card:var(--surface); --outline:var(--edge) }
-    .card:has(.turn:active) { --card:color-mix(in srgb,var(--muted) 10%,var(--paper)); transition:none }
-    .card.selected { --card:var(--sel); --outline:color-mix(in srgb,var(--dot) 16%,var(--card)) }
-    .card.selected:hover { --outline:color-mix(in srgb,var(--dot) 42%,var(--card)) }
-    .card.selected:before { content:""; position:absolute; left:0; top:var(--vertical); bottom:var(--vertical);
-      width:3px; max-height:72px; border-radius:4px; background:var(--dot); pointer-events:none }
+    @media (hover:hover) {
+      .card:hover { --card:var(--shade) }
+      .card.selected:hover { --card:color-mix(in srgb,var(--dot) 6%,var(--sel)) }
+    }
+    .card.selected { --card:var(--sel) }
+    .card:has(.turn:active) { --card:color-mix(in srgb,var(--muted) 13%,var(--bg)); transition:none }
+    .card.selected:before { content:""; position:absolute; left:0; top:0; bottom:0; margin:auto;
+      width:3px; height:50%; max-height:38px; border-radius:4px; background:var(--dot); pointer-events:none }
+    .card.selected.full:before { top:var(--vertical); bottom:auto }
     .turn,.turn:enabled:is(:hover,:active) { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
       color:var(--body); background:none; font-size:15px; line-height:24px; overflow-wrap:anywhere;
       border-radius:inherit; line-break:strict; text-wrap:pretty }
@@ -136,14 +139,15 @@
     mark { background:color-mix(in srgb,#efb928 40%,transparent); color:inherit; border-radius:3px }
     .card.full { display:grid; grid-template-columns:minmax(0,1fr) }
     .card.full .turn,.card.full .expand { grid-area:1 / 1 }
-    .card.full .expand,.card.full .expand:enabled:hover { position:static; align-self:end; justify-self:end; margin:0 calc(var(--inset) - 6px) calc(var(--vertical) - 4px) 0;
-      background:var(--card); box-shadow:0 0 0 2px var(--card); bottom:5px }
-    .card.full.tall .turn { padding-bottom:43px }
-    .card.full.tall .expand,.card.full.tall .expand:enabled:hover { position:sticky; justify-self:stretch; justify-content:flex-end; padding:10px var(--inset) 9px;
-      margin:36px 1px 1px; height:45px; border-radius:0 0 11px 11px; bottom:-1px; box-shadow:none;
-      background:linear-gradient(transparent,var(--card) 10px) }
-    .card.full.tall .expand:after { content:""; position:absolute; inset:auto 0 -11px; height:12px;
-      background:var(--card); pointer-events:none }
+    .card.full .expand { position:static; align-self:end; justify-self:end;
+      margin:0 calc(var(--inset) - 6px) calc(var(--vertical) - 4px) 0 }
+    .card.full:not(.tall) .turn:dir(rtl)+.expand { justify-self:start; margin-inline:calc(var(--inset) - 6px) 0 }
+    .card.full.tall .turn { padding-bottom:46px }
+    .card.full.tall .expand { position:sticky; bottom:4px; height:36px; min-width:56px;
+      justify-content:center; margin-top:32px; isolation:isolate }
+    /* The fade can cover the column. Only the visible control may collapse it. */
+    .card.full.tall .expand:before { content:""; position:absolute; inset:-9px -24px -16px -100vw;
+      background:linear-gradient(transparent,var(--card) 10px); pointer-events:none; z-index:-1 }
     .card.full.tall { overflow:clip }
     .selected .expand,.expand:enabled:hover { color:var(--accent) }
     .expand:enabled:hover { text-decoration:underline; text-underline-offset:3px }
@@ -166,8 +170,9 @@
     .draft { display:flex; align-items:center; flex-wrap:wrap; gap:6px 4px;
       background:var(--surface); border:1px solid var(--edge); border-radius:16px;
       padding:9px; flex:none; box-shadow:var(--shadow); transition:border-color .14s,box-shadow .14s }
-    .draft:focus-within { border-color:var(--dot);
-      box-shadow:0 0 0 3px color-mix(in srgb,var(--dot) 9%,transparent),var(--shadow) }
+    .draft:not(:only-child,:focus-within) { background:var(--shade); border-color:transparent; box-shadow:none }
+    .draft:focus-within { border-color:var(--dot); box-shadow:var(--shadow) }
+    .draft,.tools { cursor:text }
     textarea { outline:none; resize:none; display:block; width:100%; line-height:24px; font-size:15px;
       padding:0 calc(var(--inset) - 10px); min-height:24px; max-height:18vh; caret-color:var(--accent) }
     textarea::placeholder,input::placeholder { color:var(--sub); opacity:1 }
@@ -211,7 +216,7 @@
     .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:10px; z-index:32 }
     .restore { left:calc(var(--td-left) + 6px); right:auto }
     .more,.restore { width:34px; height:34px; border-radius:10px; background:var(--td-bg) }
-    .more[aria-expanded=true] { background:var(--bg); color:var(--ink) }
+    .more[aria-expanded=true] { background:var(--shade); color:var(--ink) }
     .choices { position:absolute; top:40px; right:0; width:max-content; min-width:182px; padding:5px;
       background:var(--surface); border:1px solid var(--edge); border-radius:14px; box-shadow:var(--float) }
     .choices button { display:flex; width:100%; height:40px; justify-content:flex-start; gap:11px;
@@ -226,7 +231,7 @@
     .mobile-bar { position:fixed; bottom:0; left:var(--td-left); right:0; z-index:31; padding:8px 54px 8px 10px;
       border-top:1px solid var(--rule); background:var(--surface); gap:6px; height:60px }
     .mobile-bar button { height:40px; border-radius:12px; gap:9px; padding:0 12px }
-    .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--bg); color:var(--ink) }
+    .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--shade); color:var(--ink) }
     .pick svg { color:var(--accent) }
     .pencil { width:40px; background:var(--sel); color:var(--accent) }
     :host([data-narrow]) .utilities { top:auto; bottom:13px }
@@ -256,7 +261,9 @@
       button:focus-visible { outline:2px dashed Highlight }
       textarea:focus-visible,input:focus-visible { outline:1px solid Highlight }
     }
-    @media (prefers-reduced-motion:reduce) { *,*:before,*:after {transition:none!important;animation:none!important} }
+    :host([data-theme-change]) :is(button,.card,.draft), :host([data-theme-change]) .resize-handle::after {
+      transition:none!important }
+    @media (prefers-reduced-motion:reduce) { *,*::before,*::after {transition:none!important;animation:none!important} }
   `;
   const openPath='M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M10 4v16 M6 9h1 M6 12h1';
   const penPath='M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7 M10 14l1-4 8-8 3 3-8 8z';
@@ -285,7 +292,10 @@
     else rows.get(id)?.row.focus({preventScroll:true});
   };
   const fold=button(['收起其他草稿','Fold other drafts'],'M6 9l6 6 6-6',()=>{
-    folded=true;updateControls();focusDraft(drafts[drafts.length-1]);
+    const keep=editingDraft??availableDrafts().at(-1);
+    if(!keep)return;
+    editingDraft=keep;
+    folded=true;updateControls();focusDraft(keep);
   });
   fold.classList.add('fold-drafts');
   const preview=create('button','draft-preview');
@@ -293,7 +303,9 @@
   const previewCount=create('small');
   preview.append(previewCount,previewText);
   preview.onclick=()=>{
-    const target=drafts.slice(0,-1).find(d=>d.input.value.trim())||drafts[0];
+    const others=availableDrafts().filter(d=>d.row.hidden);
+    const target=others.find(d=>d.input.value.trim())??others[0];
+    if(!target)return;
     folded=false;updateControls();focusDraft(target);
   };
   const add = button(['再写一个问题','Add a draft'],'M5 12h14 M12 5v14',()=>{
@@ -344,8 +356,10 @@
     const [start,end]=hit;
     const excerpt=card.classList.contains('clipped')&&!card.classList.contains('full')
       && (start>23||question.slice(0,start).includes('\n'));
-    const context=question.slice(Math.max(0,start-28),start).split(/[，。！？：；、,.!?;:\n]/u).pop()!.trimStart();
-    const prefix=excerpt?'…'+Array.from(context).slice(-12).join(''):question.slice(0,start);
+    // A shared closing phrase can follow a full stop or a newline. Keep the
+    // preceding words in the excerpt, leaving the expanded original untouched.
+    const prefix=excerpt?'…'+Array.from(question.slice(Math.max(0,start-28),start)
+      .replace(/\s+/gu,' ')).slice(-12).join('').trimStart():question.slice(0,start);
     heading.replaceChildren(prefix,create('mark','',question.slice(start,end)),question.slice(end));
   }
   // Match the original string directly. Lowercasing can add code units (e.g. İ).
@@ -441,14 +455,52 @@
   handle.setAttribute('aria-orientation','vertical');
   handle.title=t('拖动调整宽度，双击复原','Drag to resize, double click to reset');
   handle.setAttribute('aria-label',handle.title);
+  // Keep distant cards at their measured height while resizing. They stay in
+  // the list and in the accessibility tree. Reconcile once when the drag ends.
+  const deferredCards=new Set<El>();
+  function deferDistantCards(){
+    const box=nav.getBoundingClientRect();
+    if(nav.scrollHeight<3*box.height)return;
+    const distant=[];
+    for(const {card} of rows.values()){
+      if(card.hidden)continue;
+      const rect=card.getBoundingClientRect();
+      if(rect.bottom<box.top-box.height || rect.top>box.bottom+box.height)
+        distant.push({card,height:rect.height});
+    }
+    for(const {card,height} of distant){
+      card.style.containIntrinsicBlockSize=height+'px';
+      card.style.contentVisibility='auto';
+      deferredCards.add(card);
+    }
+  }
+  function finishResize(){
+    if(!deferredCards.size)return;
+    const box=nav.getBoundingClientRect();
+    // One probe can fall into the gutter between two questions.
+    const hit=(offset:number)=>shadow.elementFromPoint(box.left+box.width/2,box.top+offset)?.closest<El>('.card');
+    const anchor=hit(24)??hit(40);
+    const top=anchor?.getBoundingClientRect().top;
+    for(const card of deferredCards){
+      card.style.removeProperty('contain-intrinsic-block-size');
+      card.style.removeProperty('content-visibility');
+    }
+    deferredCards.clear();
+    measureCards();
+    if(anchor&&top!==undefined)nav.scrollTop+=anchor.getBoundingClientRect().top-top;
+    updateUnread();
+  }
   let dragStart=0, startWidth=0;
   handle.onpointerdown=e=>{
     if(e.button!==0)return;
     handle.setPointerCapture(e.pointerId);dragStart=e.clientX;startWidth=aside.offsetWidth;
+    deferDistantCards();
   };
   handle.onpointermove=e=>{
     if(handle.hasPointerCapture(e.pointerId))adjustWidth(startWidth+e.clientX-dragStart);
   };
+  handle.onlostpointercapture=finishResize;
+  nav.addEventListener('scroll',finishResize,{passive:true});
   handle.ondblclick=()=>adjustWidth(0);
   handle.onkeydown=e=>{
     if(e.key==='Enter')adjustWidth(0);
@@ -479,7 +531,10 @@
   const pickText=create('span');
   pick.append(pickText);
   const pencil=button(['写草稿','Write draft'],penPath,()=>{
-    setPanel(true);if(drafts.length)focusDraft(drafts[drafts.length-1]);
+    setPanel(true);
+    const target=editingDraft??availableDrafts().at(-1);
+    if(target)focusDraft(target);
+    else if(pending)makeDraft('',true);
   });
   pencil.classList.add('pencil');
   bar.append(pick,pencil);
@@ -666,6 +721,8 @@
   const known = new Map<string,string[]>();
   let key='', active=false, disposed=false;
   let turns:Turn[]=[], selected='', drafts:Draft[]=[];
+  // Only the visible editing target changes. Preserve creation order for sending and recovery.
+  let editingDraft:Draft|undefined;
   let main:El|null=null, scroller:El|null=null, composer:El|null=null;
   let beforeScroll=0, beforeLeft=0, originalDocY=0, savedX=0, useDoc=false;
   let pending:Draft|null=null, waitingForAnswer=false, waitingId='', readEpoch=0;
@@ -784,7 +841,7 @@
   }
   async function loadDrafts(merge=false) {
     const epoch=++readEpoch;
-    if(!merge){group.replaceChildren();drafts=[]}
+    if(!merge){group.replaceChildren();drafts=[];editingDraft=undefined;folded=false}
     const local=known.get(key);
     let list=unreadable.has(key)?undefined:local;
     let waiting:number[]=[], failed=false;
@@ -873,6 +930,9 @@
     send.dataset.tdSend=''; send.classList.add('send');
     const draft:Draft={row,input,send,order:draftOrder++};
     const tools=create('div','tools');
+    row.addEventListener('click',event=>{
+      if(event.target===row||event.target===tools)focusDraft(draft);
+    });
     const remove=button(['移除草稿','Remove draft'],'M6 6l12 12M6 18L18 6',()=>{
       if(pending===draft||!drafts.includes(draft)||route()!==key) return;
       if(input.value) {
@@ -897,6 +957,7 @@
     row.append(input,tools);
     group.append(row);
     drafts.push(draft);
+    input.addEventListener('focus',()=>{editingDraft=draft});
     input.addEventListener('input',()=>{
       if(!drafts.includes(draft)||disposed||key!==route())return;
       if(receipt?.draft===draft)receipt=null;
@@ -918,6 +979,7 @@
   }
   function drop(draft:Draft) {
     if(receipt?.draft===draft)receipt=null;
+    if(editingDraft===draft){editingDraft=undefined;folded=false}
     draft.row.remove();
     drafts=drafts.filter(d=>d!==draft);
     forgetRemovedSend(normalized(draft.input.value));
@@ -952,16 +1014,27 @@
     const target=stopButton();
     if(target){stoppedId=turns.at(-1)?.id||'';target.click()}
   });
+  // A matching native echo owns the visible question. Keep the pending draft
+  // in recovery until a real reply arrives, even if only a placeholder exists.
+  function echoedDraft(){
+    return receipt?.echo&&receipt.draft===pending?pending:null;
+  }
+  function availableDrafts(echoed=echoedDraft()){
+    return echoed?drafts.filter(d=>d!==echoed):drafts;
+  }
   function updateControls() {
     const locked=busy||!!pending||waitingForAnswer;
     const message=busy ? t('正在回答，可继续写','Generating · Keep writing')
       : waitingForAnswer ? waitingLabel() : t('正在确认发送…','Confirming send…');
     if(locked&&note.textContent!==message)note.textContent=message;
-    if(drafts.length<2)folded=false;
+    const echoed=echoedDraft(),available=availableDrafts(echoed);
+    const transfer=echoed?.row.contains(shadow.activeElement);
+    if(editingDraft===echoed)editingDraft=undefined;
+    if(available.length<2||!editingDraft)folded=false;
     preview.hidden=!folded;
     if(folded){
-      const hidden=drafts.length-1;
-      const texts=drafts.slice(0,-1).map(d=>d.input.value.trim()).filter(Boolean);
+      const hidden=available.length-1;
+      const texts=available.filter(d=>d!==editingDraft).map(d=>d.input.value.trim()).filter(Boolean);
       previewCount.textContent=t(hidden+' 份草稿',hidden+(hidden===1?' draft':' drafts'));
       // Keep the folded row compact while leaving room for more than one preview.
       const summary=texts.map(text=>{
@@ -971,17 +1044,17 @@
       }).join(' · ')||t('空白草稿','Empty draft');
       if(previewText.textContent!==summary)previewText.textContent=summary;
     }else previewText.textContent='';
+    const addTarget=folded?editingDraft:available.at(-1);
     drafts.forEach(({input,row,send},i)=>{
-      const last=i===drafts.length-1;
-      const singleBlank=(drafts.length===1||folded)&&!input.value;
+      const singleBlank=(available.length===1||folded)&&!input.value;
       const wasHidden=row.hidden;
-      row.hidden=folded&&!last;
+      row.hidden=input===echoed?.input||(folded&&input!==editingDraft?.input);
       row.classList.toggle('multiline',input.value.includes('\n'));
       input.setAttribute('aria-label',t('问题草稿 ','Draft ')+(i+1));
       input.readOnly=pending?.input===input;
       send.disabled=locked||!input.value.trim();
       const remove=$<HTMLButtonElement>('.remove',row)!;
-      remove.hidden=singleBlank||drafts.length===1;
+      remove.hidden=singleBlank||available.length===1;
       remove.disabled=input.readOnly;
       const enlarge=$<HTMLButtonElement>('.enlarge',row)!;
       enlarge.hidden=singleBlank;
@@ -989,15 +1062,20 @@
         row.classList.remove('large');enlarge.setAttribute('aria-pressed','false');
         label(enlarge,t('放大编辑','Expand editor'));
       }
-      if(i===0&&fold.parentElement!==send.parentElement)send.parentElement!.prepend(fold);
-      if(last&&add.parentElement!==send.parentElement)send.before(add);
+      if(input===available[0]?.input&&fold.parentElement!==send.parentElement)send.parentElement!.prepend(fold);
+      if(input===addTarget?.input&&add.parentElement!==send.parentElement)send.before(add);
       if(wasHidden&&!row.hidden)size(input);
     });
-    fold.hidden=drafts.length<2||folded;
-    add.hidden=!drafts.length||!drafts[drafts.length-1].input.value.trim();
+    fold.hidden=available.length<2||folded;
+    add.hidden=!!addTarget&&!addTarget.input.value.trim();
     if(locked && !note.isConnected) dock.append(note);
     if(locked && stopButton()){if(!stop.isConnected)dock.append(stop)}else stop.remove();
     if(!locked)note.remove();
+    if(!addTarget&&echoed&&add.parentElement!==dock)dock.append(add);
+    if(transfer){
+      if(addTarget)focusDraft(addTarget);
+      else add.focus({preventScroll:true});
+    }
   }
 
   function hasAttachments(e:El){
@@ -1174,7 +1252,8 @@
             unresolved.delete(value);
             if(!unresolved.size)uncertain.delete(from);
             const shouldFocus=window.getSelection()?.isCollapsed!==false &&
-              (document.activeElement===e||document.activeElement===document.body||d.row.contains(shadow.activeElement));
+              (document.activeElement===e||document.activeElement===document.body||d.row.contains(shadow.activeElement)
+                ||(shadow.activeElement===add&&add.parentElement===dock));
             const index=drafts.indexOf(d);
             pending=null;drop(d);
             if(shouldFocus)focusDraft(drafts[Math.min(index,drafts.length-1)]);
@@ -1246,7 +1325,7 @@
     if(!active||aside.hidden)return;
     // A streaming answer or a draft growing by one line need not reflow every card.
     const metric=nav.clientWidth-2*parseFloat(getComputedStyle(nav).paddingLeft);
-    const dirty=[...rows.values()].filter(r=>!r.card.hidden&&r.measured!==metric);
+    const dirty=[...rows.values()].filter(r=>!r.card.hidden&&r.measured!==metric&&!deferredCards.has(r.card));
     if(!dirty.length)return;
     const full=dirty.map(({card})=>card.classList.contains('full'));
     const anchor=nav.scrollTop;
@@ -1259,7 +1338,7 @@
       item.measured=metric;
       item.expand.hidden=!clipped[i];
       item.card.classList.toggle('clipped',clipped[i]);
-      setExpanded(item,full[i]&&clipped[i]);
+      if(full[i])setExpanded(item,clipped[i]);
       if(item.hit)paintMatch(item);
     });
     updateLongCards();
@@ -1434,6 +1513,7 @@
     const top=chrome?Math.min(84,Math.max(0,Math.round(chrome.getBoundingClientRect().bottom))):0;
     return {left,width,top,compact,max};
   }
+  let compactFocus:HTMLButtonElement|undefined;
   function geometry() {
     const area=main&&layout(main);
     if(!area)return false;
@@ -1451,7 +1531,7 @@
     const overlay=useDoc?0:Math.max(0,left-Math.round(main!.getBoundingClientRect().left));
     // Leave a real gutter for Restore when collapsed. It must not intercept
     // a click on a citation, heading or link at the edge of the answer.
-    html.style.setProperty('--td-space',(overlay+(narrow?0:panelOpen?width:46))+'px');
+    scroller!.style.setProperty('--td-space',(overlay+(narrow?0:panelOpen?width:46))+'px');
     html.style.setProperty('--td-gutter',narrow?'0px':'26px');
     html.style.setProperty('--td-left',left+'px');
     html.style.setProperty('--td-bottom',narrow?'60px':'0px');
@@ -1474,11 +1554,24 @@
     bar.hidden=!narrow;
     collapse.hidden=narrow||!panelOpen;
     utility.hidden=false;
-    if(active&&narrow&&!panelOpen&&(aside.contains(focus)||focus===restore))pick.focus({preventScroll:true});
-    if(active&&!narrow&&(bar.contains(focus)||focus===dismiss)){
-      const target=panelOpen?rows.get(selected)?.row:restore;
-      target?.focus({preventScroll:true});
+    if(active&&narrow&&!panelOpen&&(aside.contains(focus)||focus===restore)){
+      compactFocus=focus instanceof HTMLButtonElement&&nav.contains(focus)?focus:undefined;
+      pick.focus({preventScroll:true});
     }
+    if(active&&!narrow&&(bar.contains(focus)||focus===dismiss)){
+      if(!panelOpen)restore.focus({preventScroll:true});
+      else {
+        // Resizing can hide a disclosure, and the selected question may be
+        // filtered out or off screen. Preserve the list position and answer.
+        measureCards();
+        const target=compactFocus??rows.get(selected)?.row;
+        const rect=target?.getBoundingClientRect(),box=nav.getBoundingClientRect();
+        if(rect&&rect.bottom>box.top+12&&rect.top<box.bottom-12)target?.focus({preventScroll:true});
+        else if(!search.hidden)query.focus({preventScroll:true});
+        else $('.turn',listAnchor()?.card??nav)?.focus({preventScroll:true});
+      }
+    }
+    if(!active||!narrow||panelOpen)compactFocus=undefined;
     if(active&&scroller)restorePosition();
     return true;
   }
@@ -1593,7 +1686,7 @@
     rememberPosition();
     scroller?.removeEventListener('scroll',rememberPosition);
     appliedScroll=-1;
-    active=false;streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
+    active=false;finishResize();streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
     watchedSidebar?.removeAttribute('data-td-edge');watchedSidebar=null;
     clearTimeout(answerTimer);waitingForAnswer=false;waitingId='';awaiting.hidden=true;
     delete html.dataset.tdActive;
@@ -1603,7 +1696,8 @@
       const attr='data-td-'+name;
       for(const el of all('['+attr+']'))el.removeAttribute(attr);
     }
-    for(const prop of ['--td-left','--td-space','--td-top','--td-bg','--td-bottom','--td-gutter'])html.style.removeProperty(prop);
+    scroller?.style.removeProperty('--td-space');
+    for(const prop of ['--td-left','--td-top','--td-bg','--td-bottom','--td-gutter'])html.style.removeProperty(prop);
     aside.hidden=utility.hidden=bar.hidden=shade.hidden=restore.hidden=true;
     menu(false);resetSearch();entry.hidden=false;
     if(scroller?.isConnected && route()===key) {
@@ -1679,7 +1773,7 @@
         receipt=null;closeReader(false);sendNotice.textContent='';
         forgetRemoval();
         key=path;readEpoch++;selected='';waitingId='';waitingForAnswer=false;stoppedId='';
-        turns=[];drafts=[];rows.clear();unseen.clear();positions.clear();
+        turns=[];drafts=[];editingDraft=undefined;rows.clear();unseen.clear();positions.clear();
         folded=false;preview.hidden=newest.hidden=empty.hidden=true;
         previewText.textContent=pickText.textContent=query.value='';
         group.replaceChildren();dock.replaceChildren(newest);nav.replaceChildren(empty);
@@ -1689,7 +1783,10 @@
       if(zh!==chinese())refreshLanguage();
       const night=dark();
       if(host.hasAttribute('data-dark')!==night) {
+        // Apply text and surfaces together. Cross-fading opposite palettes briefly erases the text.
+        host.setAttribute('data-theme-change','');
         host.toggleAttribute('data-dark',night);
+        requestAnimationFrame(()=>host.removeAttribute('data-theme-change'));
         if(active)geometry();
       }
       if(!key||!m||!e||!surface(m,e,key,true)||innerWidth<310||innerHeight<340) {
