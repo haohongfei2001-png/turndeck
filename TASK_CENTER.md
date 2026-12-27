@@ -4,9 +4,11 @@
 
 ## 当前基线
 
-- 2026-12-27 核验的产品代码基线为 [0.1.3 开发预览 a69d50c](https://github.com/haohongfei2001-png/turndeck/commit/a69d50cf3eb0ffc989a2bbcb30cbb51bd459621c)，已统一主线，尚未正式发行。
-- 实际 Mac 上的最终 0.1.3 测试目录与该提交的 content.ts、page.css、session.js、manifest.json、browser.cjs、fixture.html 六项文件哈希一致。13 组完整扩展离线浏览器回归通过。真实 ChatGPT 访客模式得到 HTTP 200，实测两份草稿手动发送其中一份、另一份继续编辑、阅读位置 186px 保持、两次切换宽度、返回原对话、重新进入、查找、折叠恢复（8 次恢复采样间隙均为 0）、700px 窄窗往返通过。历史 0.1.3 中间候选出现过恢复错位及网络断开，最终记录已通过以上范围，不据旧失败判断当前版本仍有同一缺陷。
-- 本机验收线索（留在开发机的隔离记录，仓库不复制原始浏览器资料）：`.local/cloud013final/suite.log`、`.local/cloud013final/live.log`。可复现的合成用例见[对应版本测试](https://github.com/haohongfei2001-png/turndeck/blob/a69d50cf3eb0ffc989a2bbcb30cbb51bd459621c/tests/browser.cjs)。这些证据不覆盖真正登录后全部功能、所有浏览器、升级或长周期使用。
+- 2026-12-27，以 [0.1.4 开发预览 832ad92](https://github.com/haohongfei2001-png/turndeck/commit/832ad92db79b6277b6cd1cea1b3a7bd3313053fd) 为本轮唯一候选。后续补验沿用同一版本，未正式发行。首轮 20 项缺陷的结果见[问题中心](ISSUE_CENTER.md)。
+- 云端编译和回归通过。离线 Chromium 注入构建后的页面脚本，用替代会话存储跑页面交互，另测真实后台脚本的消息和写入顺序。中英文分别经过 320–1440px 共九种尺寸，两份草稿和三行原文保留，回到宽窗后阅读位置为原来的 576px。连续 20 次返回原对话再进入，保留两份草稿和 450px 位置。
+- Mac 隔离目录与云端的运行代码、测试和编译结果一致。Chrome for Testing 153 加载完整 MV3 扩展，[离线套件](tests/browser.cjs)输出 28 项通过，包含独立后台测试与向真实扩展会话存储注入读取错误。云端和 Mac 重复覆盖的部分不叠加计数。
+- 真实 ChatGPT **访客模式**实测两份草稿手动发送一份，生成时锁定发送、仍能修改另一份，阅读位置保持在 186px。返回原对话可见两条回答，重进时草稿仍在。查找、折叠、恢复八帧间隙为零，700px 窄窗往返通过。未使用日用浏览器或个人账号。
+- 本机隔离记录为 `.local/cloud014final/suite.log` 和 `.local/cloud014final/live.log`。上轮 [0.1.3 记录](https://github.com/haohongfei2001-png/turndeck/blob/08943206b3ba787a4a17f00d1af34b9fc7391ab0/TASK_CENTER.md)可作历史对照。公开仓库只保存可复用的合成用例和结果说明。
 
 **分类**　P0 表示已确认的严重数据破坏、未授权发送、无法退出恢复等问题。P1 表示核心目的、安全性、可达性或可靠性明显受损，以及必须优先核实的高影响风险。P2 是普通体验、兼容范围和品质优化。轻重按实际后果调整。未证实的风险明确标为「待核」，不能计为已发现缺陷。尚无目标环境证据标为「待验」。已确认缺陷的修复状态、提交和验收范围只在问题中心维护。已知局限与产品决定分别说明，不借验收扩大产品。
 
@@ -17,21 +19,21 @@
 | 编号 | 优先级 · 状态 | 问题、当前依据与下一步 |
 | --- | --- | --- |
 | TD-001 | P1 · 待验 | **已登录的真实 ChatGPT 适配。** 最新实际证据为访客模式。经典 contenteditable 流程主要由合成页面覆盖。用隔离测试对话实际验证登录状态下进入历史、新问、选题、原生输入框、生成与停止、恢复与返回，涵盖中文/英文实际界面和当前网站可用的普通模型、长思考等状态。无授权或服务不可用时准确标待验，不把访客当作登录通过。 |
-| TD-002 | P1 · 待核 | **草稿生命周期与持久保护。** [session.js](https://github.com/haohongfei2001-png/turndeck/blob/a69d50cf3eb0ffc989a2bbcb30cbb51bd459621c/extension/session.js) 使用浏览器扩展会话存储，关闭标签、重启、重载扩展后不能保证取回。访客原对话刷新还可能消失。评估是否值得提供最小本地恢复及明确清除机制，避免未经决定的永久留存、云同步或账号串稿。结合已复现的异常，继续核验快速刷新、删除撤销、多个标签和账号切换的读写隔离。用明确状态表达可保留的范围。 [I01](ISSUE_CENTER.md#td-i01) · [I02](ISSUE_CENTER.md#td-i02) · [I15](ISSUE_CENTER.md#td-i15) |
-| TD-003 | P1 · 待核 | **发送确认与晚到回调。** [submit、closeReader](https://github.com/haohongfei2001-png/turndeck/blob/a69d50cf3eb0ffc989a2bbcb30cbb51bd459621c/src/content.ts#L621) 已有部分防护。合成页面已复现确认与退出边界问题。继续在真实网站核对快速退出、切会话、重试、停止、断网和页面重建时的结果。只手动单次发送，保留未确认文字，防止用户被误导后二次提交。覆盖同文重复、原生已有文字或附件、输入法与代码缩进。 [I03](ISSUE_CENTER.md#td-i03) · [I04](ISSUE_CENTER.md#td-i04) · [I05](ISSUE_CENTER.md#td-i05) |
-| TD-004 | P1 · 待验 | **复杂内容与分支配对正确性。** [collect](https://github.com/haohongfei2001-png/turndeck/blob/a69d50cf3eb0ffc989a2bbcb30cbb51bd459621c/src/content.ts#L374) 按原生页面消息结构读取，必须核验真实编辑历史问题、重新生成/选择分支、工具或思考消息、附件或图片问题、长代码、公式、表格、引用、复制、反馈事件。未知结构须安全保留原生页面，已加载消息与未加载历史不能混为一谈。用合成覆盖非常规结构，用真实页面覆盖实际能力。 [I07](ISSUE_CENTER.md#td-i07) · [I08](ISSUE_CENTER.md#td-i08) · [I18](ISSUE_CENTER.md#td-i18) |
-| TD-005 | P1 · 待验 | **网页生命周期与故障隔离。** 现有 [refresh/closeReader](https://github.com/haohongfei2001-png/turndeck/blob/a69d50cf3eb0ffc989a2bbcb30cbb51bd459621c/src/content.ts#L967) 可恢复原生布局及识别会话切换，仍须覆盖直接进入历史 URL、前进后退、DOM 重挂载、虚拟化、原生编辑器替换、扩展失效或停用及升级中断。恢复后原生消息、输入、附件、滚动以及网页自己的控件仍可用。验证停止观察和释放资源。 [I01](ISSUE_CENTER.md#td-i01) · [I04](ISSUE_CENTER.md#td-i04) · [I07](ISSUE_CENTER.md#td-i07) · [I08](ISSUE_CENTER.md#td-i08) |
-| TD-006 | P1 · 待验 | **连续阅读与弹性布局边界。** 当前正常回看、恢复首帧错位和窄窗往返已有 0.1.3 证据。已有扩展实测反例。继续在真实网页上检查中段选字、复杂内容后加载、边读边拖宽度、原生历史栏动画、浏览器缩放和外接屏、密集切题。检查文本语义锚点、中间帧不重叠和当前选择、列表位置不乱跳。延续 [已修场景](#常设回归与已结基线)。 [I06](ISSUE_CENTER.md#td-i06) · [I09](ISSUE_CENTER.md#td-i09) · [I10](ISSUE_CENTER.md#td-i10) · [I12](ISSUE_CENTER.md#td-i12) · [I13](ISSUE_CENTER.md#td-i13) · [I14](ISSUE_CENTER.md#td-i14) · [I16](ISSUE_CENTER.md#td-i16) · [I17](ISSUE_CENTER.md#td-i17) |
-| TD-007 | P1 · 待核 | **长对话与持续性能。** 120 轮合成导航的功能回归已通过，暂无真实长对话、频繁 DOM 变化、多标签与长时空闲资源的对照测量。关注 [refresh/MutationObserver](https://github.com/haohongfei2001-png/turndeck/blob/a69d50cf3eb0ffc989a2bbcb30cbb51bd459621c/src/content.ts#L1002) 全量扫描、重排、隐藏回答及草稿写入。相同负载对照原生与扩展，测点击到下一有效画面、输入回声、滚动中断、峰值和长时 CPU/内存，定位具体瓶颈再修，避免为了优化而新增架构。 [I16](ISSUE_CENTER.md#td-i16) |
-| TD-008 | P1 · 待验 | **自然可达与输入可访问性。** 现有按钮标签、IME 保护、明暗色及窄屏回归是基础，需在实际浏览器使用鼠标、Tab、Enter/Escape、系统输入法、缩放、减少动效及可用的辅助技术连续操作。验证选中与未读不只靠颜色，展开按钮无需误点卡片，焦点不被 sticky 元素或窄窗抽屉盖住。发现关键不可达、误发或文字丢失立即修。 [I05](ISSUE_CENTER.md#td-i05) · [I06](ISSUE_CENTER.md#td-i06) · [I10](ISSUE_CENTER.md#td-i10) · [I11](ISSUE_CENTER.md#td-i11) · [I19](ISSUE_CENTER.md#td-i19) · [I20](ISSUE_CENTER.md#td-i20) |
-| TD-009 | P2 · 待核 | **完整界面的视觉精修。** 已从右侧初版过渡到左侧原文卡片。实机有独立原生历史栏、问题栏、阅读区三列，需检查小屏三者比例、长中文每行密度、标点与展开按钮、空白、文本边沿、选中/未读/输入态、亮暗色、高 DPI 与原生内容共存。以真实长期使用和同条件对照自主选择，成熟部分保留。见[设计中心](DESIGN_CENTER.md)和[审美中心](AESTHETIC_CENTER.md)。 [I12](ISSUE_CENTER.md#td-i12) · [I13](ISSUE_CENTER.md#td-i13) · [I14](ISSUE_CENTER.md#td-i14) · [I18](ISSUE_CENTER.md#td-i18) · [I19](ISSUE_CENTER.md#td-i19) · [I20](ISSUE_CENTER.md#td-i20) |
-| TD-010 | P2 · 待核 | **首用、入口与低频操作精简。** 已有回答后才有分栏入口，初始提问使用原生界面。评估首用发现、折叠/返回、原生附件语音入口、查找与多个草稿的操作是否自然。实测回原页面读到另一答再进分栏时，仍恢复上次分栏所选。对照用户是要继续原生段落，还是找回上次分栏位置，这项取舍暂不作为缺陷。确保用户不用记快捷键或猜图标，常用路径一步直达，不恢复多余品牌、编号、标签等已否决元素。仅在证据显示实际收益时改变。 [I11](ISSUE_CENTER.md#td-i11) · [I15](ISSUE_CENTER.md#td-i15) · [I17](ISSUE_CENTER.md#td-i17) |
-| TD-011 | P1 · 待验 | **隐私、权限及发布前兼容性。** 当前 manifest 只限定 chatgpt.com 和 storage，草稿存储位于扩展会话。仍需核查意外外发、日志中的草稿、未知消息来源、权限变化/扩展停用时数据和样式恢复，隔离账号与普通/隐私窗口。只保留现有必要权限与授权范围，不上传资料，不误称已达到所有隐私要求。 [I01](ISSUE_CENTER.md#td-i01) |
-| TD-012 | P2 · 待验 | **安装、更新与长期日用验收。** 用独立 Chrome for Testing 安装干净候选、再从旧版升级，核对构建与版本身份，进行实际操作和跨会话持续使用，在目标 Chrome/Edge 条件可用时分别确认。确认发布所需清单、图标、权限说明、隐私声明、可重复打包与回退路径。没有发行授权不上传商店或替换日用安装，不提前改变产品范围。 |
+| TD-002 | P1 · 待核 | **草稿生命周期与持久保护。** [会话存储](extension/session.js)按标签页排队写入，已覆盖最后一次输入后立即切对话、刷新、连续撤销、多标签、读取错误和关闭清理。仍需验证切换账号。草稿限当前会话，持续写入失败只留本页。关闭标签、重载扩展和浏览器重启后的恢复不在承诺范围内，暂不增加永久存储或同步。 [I01](ISSUE_CENTER.md#td-i01) · [I02](ISSUE_CENTER.md#td-i02) · [I15](ISSUE_CENTER.md#td-i15) |
+| TD-003 | P1 · 待核 | **发送确认与晚到回调。** 已用合成页面验证同文历史、缩进、晚到确认、断网、再次进入、重复手动发送、未确认时的显式重试和原输入框保护。访客页验证正常发送和生成期间继续写稿。登录后按实际网页再验退出、停止、断网和切换会话。 [I03](ISSUE_CENTER.md#td-i03) · [I04](ISSUE_CENTER.md#td-i04) · [I05](ISSUE_CENTER.md#td-i05) |
+| TD-004 | P1 · 待验 | **复杂内容与分支配对正确性。** 合成页面覆盖编辑、重新生成、隐藏分支、工具和思考消息、附件、代码、公式、表格和引用。遇到归属不明的独立消息恢复原页面。登录后的实际工具、历史分支、附件、复制与反馈仍待验。 [I07](ISSUE_CENTER.md#td-i07) · [I08](ISSUE_CENTER.md#td-i08) · [I18](ISSUE_CENTER.md#td-i18) |
+| TD-005 | P1 · 待验 | **网页生命周期与故障隔离。** 网址单独变化、浏览器后退、原生编辑、页面重建与移除扩展界面后的恢复已有合成证据。实测还需覆盖历史直达、页面虚拟化、停用和升级中断，核对原输入、附件、滚动和控件。 [I01](ISSUE_CENTER.md#td-i01) · [I04](ISSUE_CENTER.md#td-i04) · [I07](ISSUE_CENTER.md#td-i07) · [I08](ISSUE_CENTER.md#td-i08) |
+| TD-006 | P1 · 待验 | **连续阅读与弹性布局边界。** 同段落上方图片加载与收起、历史补载、原生栏开合、矮窗同时查找与放大草稿均有合成回归。另验访客页宽窄切换与恢复。保留登录后历史栏实际动画、文本选择、浏览器缩放、持续拖宽和外接屏实测。 [I06](ISSUE_CENTER.md#td-i06) · [I09](ISSUE_CENTER.md#td-i09) · [I10](ISSUE_CENTER.md#td-i10) · [I12](ISSUE_CENTER.md#td-i12) · [I13](ISSUE_CENTER.md#td-i13) · [I14](ISSUE_CENTER.md#td-i14) · [I16](ISSUE_CENTER.md#td-i16) · [I17](ISSUE_CENTER.md#td-i17) |
+| TD-007 | P1 · 待核 | **长对话与持续性能。** 120 轮合成导航通过。另用 450 轮合成对话，在网页侧栏连续追加 35 个无关节点，本次记录到的整段消息查询由 0.1.3 的 18 次降至 0 次。此结果只衡量该操作的扫描次数。真实长对话、多标签、输入延迟和长期 CPU、内存仍待对照。 [I16](ISSUE_CENTER.md#td-i16) |
+| TD-008 | P1 · 待验 | **自然可达与输入可访问性。** 浏览器回归覆盖键盘焦点循环和返回、输入法合成事件、减少动效、等待与未读提示、可见的错误反馈和浅色提示字。实体指针、系统中文输入法、屏幕阅读器与缩放仍待实测。 [I05](ISSUE_CENTER.md#td-i05) · [I06](ISSUE_CENTER.md#td-i06) · [I10](ISSUE_CENTER.md#td-i10) · [I11](ISSUE_CENTER.md#td-i11) · [I19](ISSUE_CENTER.md#td-i19) · [I20](ISSUE_CENTER.md#td-i20) |
+| TD-009 | P2 · 待核 | **完整界面的视觉精修。** 已复看浅色和深色原文、展开与查找、收起草稿、窄窗以及连续过渡。保留独立三行问题卡。后续在不同像素密度和真实长中文内容中对照[设计中心](DESIGN_CENTER.md)与[审美中心](AESTHETIC_CENTER.md)，重点看断行、标点和三栏比例。 [I12](ISSUE_CENTER.md#td-i12) · [I13](ISSUE_CENTER.md#td-i13) · [I14](ISSUE_CENTER.md#td-i14) · [I18](ISSUE_CENTER.md#td-i18) · [I19](ISSUE_CENTER.md#td-i19) · [I20](ISSUE_CENTER.md#td-i20) |
+| TD-010 | P2 · 待核 | **首用、入口与低频操作精简。** 折叠后显示草稿数量及非空预览，查找结束可回到列表原处，窄窗抽屉有可见关闭入口。保留原生首问、附件和语音。首用发现及回原页面读到另一答后再次进入时，是否应跟随原页面选题，结合实际使用判断。保留现有上次分栏选择，不增加品牌、编号或标签。 [I11](ISSUE_CENTER.md#td-i11) · [I15](ISSUE_CENTER.md#td-i15) · [I17](ISSUE_CENTER.md#td-i17) |
+| TD-011 | P1 · 待验 | **隐私、权限及发布前兼容性。** 本轮权限仍只用 storage，网页匹配范围限 chatgpt.com。后台脚本测试覆盖来源、框架、扩展身份、消息格式和标签隔离。待验真实账号切换、隐私窗口、权限变更、停用后恢复以及日志与网络活动。 [I01](ISSUE_CENTER.md#td-i01) |
+| TD-012 | P2 · 待验 | **安装、更新与长期日用验收。** 独立 Chrome for Testing 用临时配置加载本轮候选并验证构建身份。旧版就地更新、跨会话长期使用、其他目标浏览器、可重复打包和回退待验。发行前另核清单、图标和隐私说明。无发行授权不上传商店，不替换日用安装。 |
 
 ## 常设回归与已结基线
 
-以下当前条件已有实际或合成证据，日常改动影响它们时复验。全量验收时按同一候选核对。只有出现新的失败才重开相应问题。历史问题不重复计算。
+以下保留历次已验证的范围，与当前基线交叉核对，日常改动影响它们时复验。全量验收时按同一候选核对。只有出现新的失败才重开相应问题。历史问题不重复计算。
 
 | 场景 | 最近证据及范围 |
 | --- | --- |
