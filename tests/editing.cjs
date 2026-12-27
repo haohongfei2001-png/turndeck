@@ -2,7 +2,7 @@
 module.exports=async(page,url,otherUrl,assert,eventually)=>{
   const root=page.locator('#turndeck-root'),panel=root.locator('aside'),entry=root.locator('.entry');
   const drafts=root.locator('textarea'),first=drafts.first(),last=drafts.last();
-  const add=root.locator('[data-td-add]'),fold=root.locator('.fold-drafts'),preview=root.locator('.draft-preview');
+  const add=root.locator('[data-td-add]'),group=root.locator('.drafts');
   const width=()=>panel.evaluate(el=>el.offsetWidth);
   const values=()=>drafts.evaluateAll(xs=>xs.map(x=>x.value));
   await page.setViewportSize({width:1146,height:860});
@@ -26,9 +26,11 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   }),'Opening a long question and viewing its file must have separate targets');
   await root.locator('.enlarge').first().click();
   assert.ok(await width()>normal);
-  await last.focus();await fold.click();
-  assert.equal(await width(),normal,'The hidden large editor still took space from the reply');
-  await preview.click();assert.ok(await width()>normal);
+  await last.focus();
+  assert.equal(await root.locator('textarea:visible').count(),2);
+  await root.locator('.enlarge').first().click();
+  assert.equal(await width(),normal,'Closing the large editor must restore space to the reply');
+  await root.locator('.enlarge').first().click();assert.ok(await width()>normal);
   await root.locator('.remove').last().click();
   await first.fill('');assert.equal(await width(),normal);
   await first.fill('原稿');await root.locator('.enlarge').click();
@@ -43,14 +45,16 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await root.locator('.enlarge').first().click();
   for(let i=0;i<8;i++){await add.click();await last.fill('第 '+(3+i)+' 稿')}
   const saved=await values();
-  assert.ok(await root.locator('.drafts').evaluate(el=>el.scrollTop>0));
+  assert.ok(await group.evaluate(el=>el.scrollTop>0));
   const inView=el=>{
     const b=el.getBoundingClientRect();
     return el.getRootNode().elementFromPoint(b.left+b.width/2,b.top+b.height/2)?.closest('button')===el;
   };
-  assert.ok(await fold.evaluate(inView)&&await add.evaluate(inView),'Group actions have scrolled away');
-  await fold.click();assert.ok(await last.isVisible());
-  await preview.click();assert.deepEqual(await values(),saved);
+  assert.ok(await add.evaluate(inView),'The new draft action scrolled away');
+  await first.click();
+  assert.ok(await group.evaluate(el=>el.scrollTop<el.scrollHeight-el.clientHeight));
+  assert.ok(await add.evaluate(inView),'The new draft action moved out of reach at the top');
+  await last.click();assert.deepEqual(await values(),saved);
   console.log('PASS · compact grouped drafts, reachable actions, attached question, precise undo and editor width');
 
   await page.evaluate(()=>{

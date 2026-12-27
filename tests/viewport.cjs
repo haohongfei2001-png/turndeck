@@ -1,4 +1,4 @@
-// Offscreen editors keep their selection. A summary never selects an editor.
+// Offscreen editors keep their selection. The gap between drafts is not an editor.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const root=p.locator('#turndeck-root'),drafts=root.locator('textarea'),group=root.locator('.drafts');
   const sent=()=>p.evaluate(()=>fixture.sent);
@@ -41,29 +41,29 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await p.goto(otherUrl);await require('./enter.cjs')(root.locator('.entry'));
   const samples=['SECRET','PUBLIC','OTHER'];
   await make(samples);await select(drafts.first());
-  const preview=root.locator('.draft-preview');
-  for(const target of ['text','count','space','keyboard']){
-    await drafts.last().click();await root.locator('.fold-drafts').click();
-    assert.equal(await preview.locator('small').innerText(),'另 2 份','Folded count describes other drafts, not the total');
-    if(target==='text'){
-      const rect=await preview.locator('span').evaluate(n=>{
-        const r=new Range(),at=n.textContent.indexOf('PUBLIC');
-        r.setStart(n.firstChild,at);r.setEnd(n.firstChild,at+6);
-        const b=r.getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2];
-      });
-      await p.mouse.click(...rect);
-    }else if(target==='count')await preview.locator('small').click();
-    else if(target==='space')await preview.click({position:{x:7,y:9}});
-    else await preview.press('Enter');
-    assert.ok(await group.evaluate(n=>n.getRootNode().activeElement===n));
+  const rows=root.locator('.draft');
+  for(const target of ['gap','keyboard']){
+    await drafts.last().click();
+    if(target==='gap'){
+      const a=await rows.nth(1).boundingBox(),b=await rows.last().boundingBox();
+      assert.ok(b.y>a.y+a.height,'Adjacent drafts need a visible separation');
+      await p.mouse.click(a.x+a.width/2,(a.y+a.height+b.y)/2);
+    }else{
+      await root.locator('[data-td-add]').press('Enter');
+      assert.equal(await drafts.count(),4);
+      await rows.last().locator('.remove').press('Enter');
+      assert.ok(await group.evaluate(n=>n.getRootNode().activeElement===n));
+    }
+    assert.ok(await drafts.evaluateAll(ns=>ns.every(n=>n.getRootNode().activeElement!==n)));
     await p.keyboard.type('abc');await p.keyboard.insertText('粘贴');await p.keyboard.press('Enter');await settle();
-    assert.deepEqual(await values(),samples);assert.deepEqual(await sent(),[]);
+    assert.deepEqual(await values(),samples,'Neutral focus changed another draft via '+target);
+    assert.deepEqual(await sent(),[],'Neutral focus submitted another draft via '+target);
     assert.deepEqual(await drafts.first().evaluate(n=>[n.selectionStart,n.selectionEnd]),[0,6]);
   }
   await drafts.nth(1).click();await p.keyboard.press('Enter');
   await eventually(async()=>(await sent()).length===1,'Only explicit selection can send');
   assert.deepEqual(await sent(),['PUBLIC']);
-  console.log('PASS · I85 summary text, spacing, count and keyboard only unfold');
+  console.log('PASS · I85 draft spacing and neutral keyboard focus cannot select or submit a neighbour');
 
   await p.evaluate(()=>{
     fixture.finish();

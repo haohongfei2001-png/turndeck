@@ -34,21 +34,22 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
 
   await viewport(1070,680);await drafts.first().fill('第一份');
   await click('[data-td-add]');await drafts.last().fill('请接着读\n第二行\n第三行\n第四行\n第五行');
-  await click('.fold-drafts');
   await menu.click();await click('.search-action');await one('.search input').fill('蓝色');
   await page.keyboard.press('Enter');
+  await drafts.last().click();
   for(const [width,height] of [[960,580],[960,460],[960,410],[960,390],[960,340],[700,340],[700,400]]){
     await viewport(width,height);
     if(await one('.pencil[aria-expanded=false]').isVisible())await click('.pencil');
-    const visible=one('.draft:not([hidden]) .send');
-    assert.ok(await visible.evaluate(el=>{
+    assert.equal(await root.locator('textarea:visible').count(),2,'Compact mode must keep both drafts');
+    const send=root.locator('.draft .send').last();
+    assert.ok(await send.evaluate(el=>{
       const box=el.getBoundingClientRect(),group=el.closest('.drafts').getBoundingClientRect();
       const hit=el.getRootNode().elementFromPoint(box.x+box.width/2,box.y+box.height/2);
       return box.top>=group.top && box.bottom<=group.bottom && box.bottom<=innerHeight && el.contains(hit);
     }),'Send must remain reachable at '+width+' × '+height);
   }
   assert.deepEqual(await page.evaluate(()=>fixture.sent),[]);
-  console.log('PASS · folded multiline editor with search in short and compact windows');
+  console.log('PASS · active multiline draft with a neighbour and search in short and compact windows');
 
   await viewport(1280,814);
   await page.goto(otherUrl);
@@ -60,21 +61,20 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   // A remembered split can paint the original fixture before the mutation is observed.
   await eventually(async()=>await question.textContent()===sample,'New question did not reach the rail');
   await settle();
-  assert.equal(await question.evaluate(n=>Math.round(n.clientHeight/parseFloat(getComputedStyle(n).lineHeight))),2,
-    'A two-line question should not acquire an extra line in the default rail');
-  const checkOrigin=async()=>{
-    const x=(await question.boundingBox()).x;
-    const input=one('.draft:not([hidden]) textarea');
-    const start=await input.evaluate(n=>n.getBoundingClientRect().left+parseFloat(getComputedStyle(n).paddingLeft));
-    assert.ok(Math.abs(start-x)<1,'Draft text must stay aligned with the question');
-  };
+  assert.ok(await question.evaluate(n=>n.scrollWidth<=n.clientWidth+1&&n.scrollHeight<=n.clientHeight+1),
+    'The sample question should fit the bubble without clipping or requiring disclosure at desktop width');
+  const checkOrigins=async()=>assert.ok(await drafts.evaluateAll(nodes=>{
+    const boxes=nodes.map(n=>n.getBoundingClientRect());
+    return boxes.every(b=>Math.abs(b.left-boxes[0].left)<1&&Math.abs(b.right-boxes[0].right)<1);
+  }),'Editing another draft must keep the writing areas aligned');
   await drafts.first().fill('星空');
-  await checkOrigin();
-  await viewport(960,720);await checkOrigin();
+  await viewport(960,720);
+  const origin=(await drafts.first().boundingBox()).x;
   await click('[data-td-add]');await drafts.last().fill('月光');
-  await checkOrigin();await click('.fold-drafts');await checkOrigin();
-  await click('.draft-preview');await checkOrigin();
+  assert.ok(Math.abs((await drafts.first().boundingBox()).x-origin)<1,'Adding a second draft shifted the original text');
+  await checkOrigins();
   await drafts.first().fill('从月球上看地球呢？');
+  await checkOrigins();
   let previous=0;
   for(const width of [1120,1180,1200,1208,1240,1280,1440]){
     await viewport(width,720);
@@ -82,7 +82,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     assert.ok(room>=previous-1,'Widening the rail reduced the writing area at '+width);
     previous=room;
   }
-  console.log('PASS · natural question wrapping, aligned draft modes and steady growth through the compact breakpoint');
+  console.log('PASS · natural question wrapping, aligned drafts and steady growth through the compact breakpoint');
 
   await viewport(1146,720);
   await page.evaluate(()=>{
@@ -95,21 +95,27 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   for(const width of [900,1146,1250,1440]){
     await viewport(width,720);
     const check=await root.evaluate(el=>{
-      const shadow=el.shadowRoot,rect=selector=>shadow.querySelector(selector).getBoundingClientRect();
-      const x=rect('.turn span').left;
-      const add=rect('[data-td-add]'),addCenter=add.left+add.width/2;
-      return [...shadow.querySelectorAll('.settings')].every(b=>b.scrollWidth<=b.clientWidth+1)
+      const shadow=el.shadowRoot;
+      const rail=shadow.querySelector('aside').getBoundingClientRect();
+      const buttons=[...shadow.querySelectorAll('.settings,[data-td-add]')];
+      const accessible=button=>{
+        const b=button.getBoundingClientRect();
+        return b.left>=rail.left&&b.right<=rail.right&&button.scrollWidth<=button.clientWidth+1&&
+          button.contains(shadow.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+      };
+      return buttons.length===4&&buttons.every(accessible)
         && [...shadow.querySelectorAll('.draft')].every(row=>{
-          const n=row.querySelector('textarea'),arrow=row.querySelector('.send').getBoundingClientRect();
-          return Math.abs(n.getBoundingClientRect().left+parseFloat(getComputedStyle(n).paddingLeft)-x)<1
-            && Math.abs(arrow.left+arrow.width/2-addCenter)<1;
+          const input=row.querySelector('textarea').getBoundingClientRect();
+          const attach=row.querySelector('.attach'),send=row.querySelector('.send');
+          return input.bottom<=send.getBoundingClientRect().top&&accessible(attach)&&accessible(send);
         });
     });
-    assert.ok(check,'Clipped configuration label or shifted axes at '+width);
+    assert.ok(check,'Clipped configuration label or blocked draft action at '+width);
+    await checkOrigins();
   }
   const enlarge=one('.enlarge'),icon=()=>enlarge.locator('path').getAttribute('d');
   const small=await icon();await enlarge.click();assert.notEqual(await icon(),small);
   await enlarge.click();assert.equal(await icon(),small);
   assert.deepEqual(await page.evaluate(()=>fixture.sent),[]);
-  console.log('PASS · shared configuration, aligned draft text, action axes and reversible editor glyph');
+  console.log('PASS · shared configuration, aligned draft text, independent actions and reversible editor glyph');
 };

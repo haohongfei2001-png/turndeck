@@ -27,12 +27,12 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   // Exercise normal DOM focus/selection and the actual trusted keyboard.
   await rows.last().evaluate(el=>{
     el.focus();el.setSelectionRange(3,3);
-    el.getRootNode().querySelector('.fold-drafts').click();
   });
-  assert.ok(await rows.first().isHidden(),'Folding switched back to the in-flight draft');
+  assert.equal(await rows.first().evaluate(el=>el.readOnly),true,'Only the in-flight editor must be read-only');
+  assert.equal(await rows.last().evaluate(el=>el.getRootNode().activeElement===el&&!el.readOnly),true);
   await p.keyboard.insertText('继续写');
   await p.evaluate(()=>{document.querySelector('form button').disabled=false});
-  await eventually(async()=>(await sent()).length===1,'Folding cancelled a valid in-flight send');
+  await eventually(async()=>(await sent()).length===1,'Switching editors cancelled a valid in-flight send');
   await p.evaluate(()=>fixture.finish());
   await eventually(async()=>await rows.count()===1,'Second draft did not survive acknowledgement');
   assert.equal(await rows.first().inputValue(),'下一稿继续写');
@@ -41,5 +41,5 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await p.reload();await enter();
   assert.equal(await rows.first().inputValue(),'下一稿继续写');
   assert.deepEqual(await sent(),[]);
-  console.log('PASS · I84 edit and fold during delayed submission, uninterrupted focus and exactly one delivery');
+  console.log('PASS · I84 edit another draft during delayed submission, uninterrupted focus and exactly one delivery');
 };

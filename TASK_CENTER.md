@@ -9,7 +9,7 @@
 
 | 范围及沿用任务 | 完成条件 | 反例 |
 | --- | --- | --- |
-| 编辑对象 · TD-008、TD-015 | 一稿发送或引用后立即操作另一稿，含撤销、候选确认、长按回车、滚出视野与折叠。核对实际目标、首字、原文与实收。 | [I61](ISSUE_CENTER.md#td-i61) [I68](ISSUE_CENTER.md#td-i68) [I74](ISSUE_CENTER.md#td-i74) [I84](ISSUE_CENTER.md#td-i84) [I85](ISSUE_CENTER.md#td-i85) |
+| 编辑对象 · TD-008、TD-015 | 一稿发送或引用后立即操作另一稿，含撤销、候选确认、长按回车、滚出视野及点击稿间空白。核对实际目标、首字、原文与实收。 | [I61](ISSUE_CENTER.md#td-i61) [I68](ISSUE_CENTER.md#td-i68) [I74](ISSUE_CENTER.md#td-i74) [I84](ISSUE_CENTER.md#td-i84) [I85](ISSUE_CENTER.md#td-i85) |
 | 提交与互斥 · TD-003、TD-013、TD-014、TD-021、TD-024 | 从按下到实际提交，核实目标、会话末端、全部材料、原文和交付次数。覆盖两页竞争、原生占用、断网、升级遗留、回显差异、操作结果不明和恢复。 | [I75](ISSUE_CENTER.md#td-i75) [I82](ISSUE_CENTER.md#td-i82) [I83](ISSUE_CENTER.md#td-i83) [I87](ISSUE_CENTER.md#td-i87) [I91](ISSUE_CENTER.md#td-i91) [I92](ISSUE_CENTER.md#td-i92) |
 | 本机数据与隐私 · TD-002、TD-011 | 核实七天到期、单稿清理、配额不足、关闭与重开保存、独立清除、旧页回写、共享范围和实际打印文件。原生删除成功信号不明时不能宣称已清。 | [I76](ISSUE_CENTER.md#td-i76) [I86](ISSUE_CENTER.md#td-i86) [I90](ISSUE_CENTER.md#td-i90) [I96](ISSUE_CENTER.md#td-i96) |
 
@@ -20,7 +20,7 @@
 | P1 每稿原生输入 · TD-025、TD-019、TD-013 | 在任意稿选文件、粘贴截图、拖放多件，混合文字和一段原生引用。核对共用配置和各稿独立材料。分栏只点一次发送，原地看上传状态，期间编辑其他稿。验证失败、补件、重试、取消、配置改变、同名不同文件、原生已有材料与实收。网站能用而分栏要求返回原页发附件，仍为未完成。特别核对 [I70](ISSUE_CENTER.md#td-i70)、[I93](ISSUE_CENTER.md#td-i93)。 |
 | P1 阅读与查找 · TD-004、TD-017、TD-018、TD-020 | 验真实分支、重新生成、代码表格、图片和原生结果的对应关系。查找只覆盖已加载内容。跨刷新手动重选核对原句，明确共答共用进度。重点查 [I94](ISSUE_CENTER.md#td-i94)、[I95](ISSUE_CENTER.md#td-i95)。 |
 | P1 网页适配 · TD-001、TD-005、TD-010、TD-022、TD-023 | 在真实 ChatGPT 区分访客和登录态。核对原生首问后立即写稿、偏好、授权和停止入口、页面重建、切会话、旧回调、回退与退出。保护原生未发内容及各页独立稿件。 |
-| P1 窗口与输入 · TD-006、TD-009、TD-008 | 按[审美中心](AESTHETIC_CENTER.md)看实际窗口。连做三稿、长答、拖宽、抽屉、收起、键盘、读屏、系统中文输入、明暗和缩放。看清目标、不挡正文，第一下操作就有效。 |
+| P1 窗口与输入 · TD-006、TD-009、TD-008 | 按[审美中心](AESTHETIC_CENTER.md)看实际窗口。对照网页用户消息和输入框。相邻长问分得清，常用的一两稿能直接编辑，三四稿可逐稿滚动操作。核对长答、拖宽、抽屉、问题栏开合、键盘、读屏、系统中文输入、明暗和缩放。 |
 | <a name="td-007"></a>P1 响应与持续使用 · TD-007 | 按[性能预算](PERFORMANCE_CENTER.md#速度与稳定性)复查 [I88](ISSUE_CENTER.md#td-i88) 多行提交与 I49 长对话拖宽。补真实长对话、实屏和高刷新率、反复进出后开销。分别说明原生等待、扩展耗时和测试限制。 |
 | P2 安装与日用 · TD-012 | 在独立配置核对构建内容，覆盖从基线原地升级、刷新、停用、重开和长期使用。保住偏好、稿件、有效读点，过期或已发的不复活。升级相关数据安全随 P0 先验。未授权不发布。 |
 
@@ -28,6 +28,7 @@
 
 | 取消的任务或验收 | 仍需守住的结果 |
 | --- | --- |
+| 草稿折叠、摘要和展开操作 | 每稿直接可编辑。空间不足时滚动查看，稿间空白不代选，离屏稿不能发起操作。 |
 | TD-016 双向移交、预填、接回、跟踪原生改写 | 两个编辑环境独立，原生被占用时不覆盖。保留升级和视图往返风险。 |
 | 每稿另建模型系统、独立上传服务、要求回原页补点发送 | 每稿享有网页可用输入能力，共用原生配置。仅在用户主动提交所选稿时调用原生发送通道。 |
 | 重启自动还原原生引文、跨版本自动修复 | 选段随稿可核对，原生失效允许在原稿重选或移除。 |
@@ -37,9 +38,11 @@
 
 ## 当前基线
 
-**Turndeck 4 · 独立设计分支，未发布。** 本轮在 `dev/4` 接续 [20ee72b](https://github.com/haohongfei2001-png/turndeck/commit/20ee72bc12f7a2b2cb36969059e06536269cb24c)，重做[草稿输入区](DESIGN_CENTER.md#实际界面设计)、组操作和附件呈现。各稿独立编辑、就地添加附件、一次提交一稿的产品范围保持一致。改动尚未合入 `main`。
+**Turndeck 4 · 独立开发分支，未发布。** `dev/4` 接续 [479b1e4](https://github.com/haohongfei2001-png/turndeck/commit/479b1e4f728fc0fab0cf24e7eb14249de80e0b11)。[上一构建的验证范围](https://github.com/haohongfei2001-png/turndeck/blob/479b1e4f728fc0fab0cf24e7eb14249de80e0b11/TASK_CENTER.md#当前基线)仅作历史依据。
 
-- **本轮已验。** Mac 独立 Chrome for Testing 加载完整扩展，在隔离的合成页面覆盖 13 个相关模块。输入与窗口覆盖 [precision](tests/precision.cjs)、[composition](tests/composition.cjs)、[editing](tests/editing.cjs)、[layout](tests/layout.cjs)、[viewport](tests/viewport.cjs)，材料和焦点覆盖 [materials](tests/materials.cjs)、[focus-send](tests/focus-send.cjs)、[quote-recovery](tests/quote-recovery.cjs)、[quotes](tests/quotes.cjs)、[focus-rail](tests/focus-rail.cjs)，明暗、语言和拖宽覆盖 [appearance](tests/appearance.cjs)、[theme-motion](tests/theme-motion.cjs)、[resize-motion](tests/resize-motion.cjs)。收尾重验材料、折叠、引用和语言，核对附件元信息与实际上传状态不被语言切换覆盖。
-- **完整窗口。** 使用三份草稿、文件选择、网页选段桥接和三个合成原生配置控件，核对浅色、深色、折叠及 960×660 窗口。长文件名保留后缀，折叠摘要说明「另 2 份」，加入引用后容得下的整稿连同工具一起进入视野，700×340 下发送仍可命中。Mac 与云端独立构建的包均为 `8e55ab4a1fe7770c768da41ee565821d75a71f4f91c706ad05cf6e6352fb612e`（SHA-256）。
-- **连续读写。** [daily](tests/daily.cjs) 在约 40 秒内完成 24 轮手动发送路径的模拟提交，穿插两稿编辑、阅读、引用、折叠和刷新，逐轮核对内容和编辑位置。这是连续操作回归，长期使用仍待验证。
-- **待验范围。** 本轮没有向真实 ChatGPT 服务提交，也未重跑完整的 47 组浏览器场景。真实登录态附件上传与回显、模型与工具菜单、听写、系统输入法、实屏高刷新率和长时使用继续待验。旧版升级、恢复、打印和性能的结果保留在[上一构建记录](https://github.com/haohongfei2001-png/turndeck/blob/20ee72bc12f7a2b2cb36969059e06536269cb24c/TASK_CENTER.md#当前基线)，不计为本轮通过。
+本次开发包的 SHA-256 为 `cfbd8494cee4413ea7f293b0768b630a41854f60613ef46a7310e30bd82f09fa`。Mac 与云端独立打包结果相同。
+
+- **界面。** 在本地合成对话中载入 ChatGPT 公开网页的样式表和主题定义，核对浅色、深色、连续长问、文件与引用分属不同草稿、三稿滚动和窄窗命中。另在 Mac 的独立 Chrome for Testing 中加载完整扩展，用网页同组主题变量复验。离线预览检查了 320 至 1920 像素间的 11 种窗口宽度，六条气泡的右边缘均对齐，最小间隔为 10 像素，问题和输入区均无横向溢出。
+- **连续使用。** Mac 合成对话通过 24 轮读写、逐稿恢复、低配额清理、关闭保存、跨页与重启、长答读点、选项界面及打印文件检查。从上一构建原地升级后，扩展身份、分栏偏好和两份未发稿均保留。
+- **待验。** Mac 隔离浏览器访问线上访客页返回 HTTP 403。未验证登录态布局、真实上传与回显、系统中文输入法或高刷实屏，未向真实对话发送内容。合成对话结果不作为这些项目的通过依据。
+- **完整回归。** Mac 上执行 `node tests/browser.cjs`，主流程、恢复和后续 47 个场景模块全部结束，记录 107 条通过结果。包括八条相同短问、450 轮跳转、连续切换主题、窄窗、收发边界与焦点保护。

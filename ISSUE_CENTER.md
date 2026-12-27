@@ -2,7 +2,7 @@
 
 记录已复现的缺陷及其最小反例。未证实的风险、适配与验证缺口见[任务中心](TASK_CENTER.md#当前任务)。点击编号可查[原始步骤、构建、数据及历次复验](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md)。历史结论只对当时的测试条件有效。合成表单、模拟执行和本地存储结果不证明线上接收、真实执行或实际泄露。
 
-**只追踪最新的 4 版。** 表中「通过」属于继承的历史核验，当前修改覆盖的路径见[本轮验证范围](TASK_CENTER.md#当前基线)。本轮使用 Mac 独立 Chrome for Testing 加载完整扩展，在合成对话上复核输入区相关场景。尚未重跑的反例与线上适配继续保留，历史通过不自动转成当前构建的结论。
+**只追踪最新的 4 版。** 表中「通过」属于继承的历史核验，当前修改覆盖的路径见[本轮验证范围](TASK_CENTER.md#当前基线)。尚未重跑的反例与线上适配继续保留，历史通过不自动转成当前构建的结论。
 
 <a name="all-versions"></a>
 ## 安全与提交
@@ -15,11 +15,11 @@
 | <a name="td-i68"></a>[I68](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i68) | 发送或新增引用后立即打字、回车，焦点跳到其他稿 | [通过](tests/focus-send.cjs) · [补验](tests/quote-recovery.cjs) | 不转焦到其他有内容的稿。原控件消失后立即按键不能误改或误发。 |
 | <a name="td-i74"></a>[I74](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i74) | 乙撤销改写甲，随后回车误发 | [通过](tests/history-target.cjs) | 撤销与重做只影响乙正文，核对原生框、其他稿和后续实收。 |
 | <a name="td-i75"></a>[I75](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i75) | 点击后、原生提交前末问或末答换版 | [通过](tests/destination.cjs) · [补验](tests/continuous.cjs) | 有实质变化就停发保稿。仅重排仍可发。用户发起前的普通上下文变化不打扰。 |
-| <a name="td-i76"></a>[I76](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i76) | 打印含未发稿、旁题，折叠后仍带出 | [PDF 核对通过](tests/print.cjs) | 核对实际打印文件，含共答和长稿。范围无法保证时停印，不把整场或私稿带出。 |
+| <a name="td-i76"></a>[I76](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i76) | 打印带出未发稿或无关问题 | [PDF 核对通过](tests/print.cjs) | 核对实际打印文件，含共答和长稿。范围无法保证时停印，不把整场或私稿带出。 |
 | <a name="td-i82"></a>[I82](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i82) | 原生全选替换后发送误删来源稿 | [通过](tests/transfer.cjs) | 撤销双向交接。原生改写或发送不改独立草稿。升级时不误清未确认副本。 |
 | <a name="td-i83"></a>[I83](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i83) | 视图往返后原生已发的稿还能重发 | [通过](tests/transfer.cjs) | 撤销往返预填。核对在途和升级遗留稿，已发不复活，待核不补发，不凭同文合并。 |
 | <a name="td-i84"></a>[I84](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i84) | 第六稿滚出视野仍能被覆盖或发送 | [通过](tests/viewport.cjs) · [补验](tests/continuous.cjs) | 完全不可见时不能发起操作。可见时已主动提交，随后切稿也只交付原稿一次。 |
-| <a name="td-i85"></a>[I85](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i85) | 点折叠摘要中乙的字却聚焦甲 | [通过](tests/viewport.cjs) | 只展开，不代选、不落焦到另一稿。立即回车不能误发。 |
+| <a name="td-i85"></a>[I85](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i85) | 操作稿件区时焦点误落到另一稿 | [原路径已移除，保留焦点反例](tests/viewport.cjs) | 点两稿之间的留白或让键盘焦点停在容器，再粘贴、输入、回车，不得改稿或发送。明确选乙后只提交乙。 |
 | <a name="td-i86"></a>[I86](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i86) | 临时标记消失又恢复，期间丢字或落盘 | [通过](tests/temporary.cjs) | 保住本页内容，未知期间不写持久存储。重开查所有副本和材料。 |
 | <a name="td-i87"></a>[I87](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i87) | 模拟操作已执行，回答失败后仍可重试 | [通过](tests/delivery.cjs) | 执行结果未知或可能已执行时不开放快捷重试。核对模拟动作次数，不猜测任务含义。 |
 | <a name="td-i90"></a>[I90](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i90) | 配额只余约 200 字节，乙增加 4096 字符后删除或送达甲，刷新甲又出现 | [低余量与重启通过](tests/persistence.cjs) | 甲的清理独立于乙写入。清理失败不能假报成功。刷新、重开、旧页写回和回车均不复活或重发。 |
@@ -57,11 +57,13 @@
 
 ## 4 版界面修复
 
-- **输入区的结构与操作位置粗糙。** 所有者否定了沿用第三版后仅作对齐修补的结果。多稿共用外框，工具随文字长度改排，新增入口在单稿和多稿间移动。本轮改为独立草稿、全宽正文和固定底部工具行，新增与折叠统一留在稿组栏。[输入回归](tests/composition.cjs)核对首字、短文、长文和悬停时的稳定性，[编辑回归](tests/editing.cjs)保留独立内容、选区、删除撤销及放大收回。
+- **点击新草稿时按钮移位。** 在上一稿等待核对时，按下鼠标会收掉一行提示，导致「新草稿」移出指针位置。现在「核对原对话」临时占用该稿的发送位置。[回归](tests/draft-edge.cjs)验证一次点击就新增一稿，原稿不变，后续只提交新稿一次。
+- **相邻问题难以分辨。** 仅选中项有底色，其他长问连成一片。改为每条问题独立成气泡，留出间隔，单独标记当前选题。点击长题的展开与收起仍只改变原文显示。
+- **输入框的操作位置不稳定。** 多稿共用外框时，工具随文字长度改排，新增入口在单稿和多稿间移动。现按网页输入框组织每稿，正文用足行宽，底部左侧添加附件、右侧发送。[输入回归](tests/composition.cjs)核对首字、短文、长文和悬停时的稳定性，[编辑回归](tests/editing.cjs)保留独立内容、选区、删除撤销及放大收回。
 - **附件名称和目标不够清楚。** 长文件名会连后缀一起省略，文件状态和文字挤在一行。现在名称与类型、大小分层显示，名称压缩时保留后缀，拖入时显示目标稿。[附件回归](tests/materials.cjs)继续核对逐稿归属、选择、粘贴、拖放和异常交付。
-- **材料与折叠状态含义失真。** 切换语言曾把附件元信息和上传状态统一改成「待上传」，现按当前实际信息翻译，并复验上传中的切换。折叠摘要改为「另 N 份」，避免误读成稿件总数。新增引用时，能完整放入的所属稿与工具一起呈现，保留其他稿的原选区。
+- **附件状态被错误重置。** 切换语言曾把附件元信息和上传状态统一改成「待上传」，现按当前实际信息翻译，并复验上传中的切换。新增引用时，能完整放入的所属稿与工具一起呈现，保留其他稿的原选区。
 - **右上角与网页操作重叠。** 原生引用按钮滚到「更多」同一高度时，点击可能打开扩展菜单。宽窗给菜单单独留出右侧空间。实际点击原生按钮，只触发一次引用，菜单保持关闭。缩窗导致当前菜单项消失时，焦点回到「更多」，可用方向键继续选择。
-- **短窗裁切与草稿错位。** 同时查找、折叠其他稿、保留多行编辑时，发送键会超出草稿可视范围。现在正文先在框内滚动，工具行保持可达。单稿与多稿按同一列排字，过长的配置组合可整项换行。已在[浏览器回归](tests/precision.cjs)核对七组短窗和四种栏宽，线上覆盖范围见[任务中心](TASK_CENTER.md#当前基线)。
+- **短窗裁切与草稿错位。** 短窗中同时查找和编辑多行文字时，发送键可能超出可视区域。[浏览器回归](tests/precision.cjs)检查正文滚动时的发送键命中、单稿与多稿的排版以及长配置换行。验证范围见[任务中心](TASK_CENTER.md#当前基线)。
 
 ## 早期回归
 

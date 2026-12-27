@@ -61,7 +61,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   assert.deepEqual(await values(),['第一条','下一条']);
   assert.deepEqual(await root.locator('textarea:visible').evaluateAll(els=>els.map(el=>el.value)),['下一条'],
     'The native echo must not also occupy a read-only editor');
-  assert.equal(await root.locator('.fold-drafts:visible').count(),0);
+  assert.equal(await root.locator('.draft:visible .send').count(),1,'A native echo must not leave an extra send action');
   assert.equal(await root.locator('.new').count(),0);
   await drafts.last().press('Enter');
   assert.deepEqual(await sent(),['第一条']);

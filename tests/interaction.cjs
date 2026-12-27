@@ -17,9 +17,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await drafts.first().focus();
   await drafts.first().evaluate(e=>e.setSelectionRange(192,201,'backward'));
   const selection=()=>drafts.first().evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection]);
-  await root.locator('.fold-drafts').click();
-  assert.equal(await root.locator('textarea:visible').inputValue(),long);
-  assert.equal(await root.locator('.draft-preview span').innerText(),'B');
+  assert.deepEqual(await root.locator('textarea:visible').evaluateAll(ns=>ns.map(n=>n.value)),[long,'B']);
   const small=await drafts.first().boundingBox();
   await root.locator('.enlarge').first().click();await settle();
   const large=await drafts.first().boundingBox();
@@ -27,12 +25,11 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await root.locator('.enlarge').first().click();await settle();
   assert.deepEqual(await selection(),[192,201,'backward']);
   assert.ok(Math.abs(await position()-292)<4);
-  await root.locator('.draft-preview').click();
   assert.deepEqual(await values(),[long,'B']);
-  await drafts.last().focus();await root.locator('.fold-drafts').click();
-  assert.equal(await root.locator('textarea:visible').inputValue(),'B');
-  await root.locator('.draft-preview').click();
-  console.log('PASS · fold follows the edited draft, long-form width, selection and reading position');
+  await drafts.last().focus();
+  assert.deepEqual(await selection(),[192,201,'backward']);
+  assert.deepEqual(await values(),[long,'B']);
+  console.log('PASS · switching editors preserves long-form width, selection and reading position');
   await menu('return-action');
   await p.locator('[data-turn=assistant]').nth(1).evaluate(n=>n.scrollIntoView());
   await entry.click();await settle();assert.equal(await active(),second);

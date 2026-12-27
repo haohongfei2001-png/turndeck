@@ -108,7 +108,10 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await add.click();await drafts.last().fill('一份无关的草稿');
   await root.locator('.remove').last().click();
   await first.fill(message);await check(first);
-  await add.click();await drafts.last().fill(message);
+  await add.click();
+  assert.equal(await drafts.count(),2,'Dismissing the review must not move Add out from under a click');
+  assert.equal(await first.inputValue(),message);
+  await drafts.last().fill(message);
   assert.equal(await root.locator('.check-delivery').count(),0,'An independent draft is not a retry');
   await drafts.last().fill('另一个问题');await drafts.last().press('Enter');
   await eventually(async()=>await drafts.count()===1,'A different question should not require confirmation');

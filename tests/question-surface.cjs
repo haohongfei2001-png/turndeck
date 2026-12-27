@@ -39,24 +39,21 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
   console.log('PASS · repeated originals, stable selection, RTL line endings and sticky disclosure hit testing');
 
-  const fold=root.locator('.fold-drafts'),preview=root.locator('.draft-preview');
   await drafts.first().fill('海面的反光');await root.locator('[data-td-add]').click();
   await drafts.last().fill('远处的云团');
   for(const index of [0,1]){
     const keep=drafts.nth(index);
     await keep.evaluate(n=>{n.focus();n.setSelectionRange(1,4,'backward')});
-    await fold.click();
+    await drafts.nth(1-index).hover();
     assert.deepEqual(await keep.evaluate(el=>[el.getRootNode().activeElement===el,el.selectionStart,el.selectionEnd,el.selectionDirection]),
       [true,1,4,'backward']);
-    assert.equal(await preview.locator('span').textContent(),await drafts.nth(1-index).inputValue());
-    assert.equal(await root.locator('textarea:visible').count(),1);
-    await preview.click();
+    assert.equal(await root.locator('textarea:visible').count(),2);
   }
   const area=await root.locator('.draft').first().boundingBox();
   await page.mouse.click(area.x+6,area.y+area.height/2);
   assert.ok(await drafts.first().evaluate(el=>el.getRootNode().activeElement===el));
-  await fold.click();await root.locator('[data-td-add]').click();
+  await root.locator('[data-td-add]').click();
   assert.deepEqual(await drafts.evaluateAll(nodes=>nodes.map(n=>n.value)),['海面的反光','远处的云团','']);
   assert.deepEqual(await page.evaluate(()=>window.fixture.sent),[]);
-  console.log('PASS · folding follows the edited draft, preserves selection and keeps creation order');
+  console.log('PASS · hovering a neighbour preserves selection, clicking blank space within an editor focuses only that draft, adding preserves creation order');
 };

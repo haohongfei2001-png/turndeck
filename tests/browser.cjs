@@ -203,14 +203,13 @@ async function run(page) {
   await turns.nth(1).waitFor();
   await checkPosition(196);
   assert.equal(await drafts.first().inputValue(), first);
-  console.log('PASS · filtering and folding preserve the selected answer, draft and reading position');
+  console.log('PASS · filtering and reopening the question rail preserve the selected answer, draft and reading position');
 
-  await root.locator('.draft [data-td-add]').first().click();
+  await root.locator('[data-td-add]').click();
   await drafts.nth(1).fill(second);
-  await root.locator('.fold-drafts:visible').first().click();
-  assert.equal(await root.locator('textarea:visible').count(), 1);
-  await root.locator('.draft-preview:visible').first().click();
-  await drafts.nth(1).waitFor();
+  await drafts.first().click();
+  assert.equal(await root.locator('textarea:visible').count(), 2);
+  await drafts.nth(1).click();
   assert.deepEqual(await drafts.evaluateAll(ns => ns.map(n => n.value)), [first, second]);
   await checkPosition(196);
   await root.locator('.remove').nth(1).click();
@@ -219,7 +218,7 @@ async function run(page) {
   await root.locator('[data-td-add]').click();
   await drafts.nth(2).fill('临时草稿');
   await root.locator('.remove').nth(1).click();
-  await root.locator('.fold-drafts:visible').click();
+  await drafts.last().click();
   await root.locator('.undo').click();
   await drafts.nth(1).waitFor();
   assert.equal(await drafts.nth(1).inputValue(), second);

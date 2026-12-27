@@ -64,19 +64,26 @@
   style.textContent = `
     @media print { :host { display:none!important } }
     :host { all:initial; color-scheme:light;
-      --bg:#fff; --ink:#232529; --body:#4a4c50; --muted:#65686f; --sub:#6e7178;
-      --rule:#ebebed; --edge:#dedfe2; --surface:#fff; --shade:#f6f6f7; --hover:#2325290b; --focus:#8c939e;
-      --sel:#f0f1f3; --accent:#4d607c; --dot:#5c6879; --on:#fff; --danger:#ad352b;
-      --shadow:0 1px 2px #191c2406;
-      --float:0 1px 4px #17223b0b,0 10px 36px #17223b1c;
+      --bg:var(--td-bg,var(--app-color-background-surface,#fff)); --ink:var(--app-color-text-foreground,#0d0d0d);
+      --muted:#606060; --sub:#707070; --rule:#ececec; --edge:#dedede;
+      --surface:var(--color-background-control-opaque,#fff); --shade:#f5f5f5; --hover:#0000000d; --focus:#b4b4b4;
+      --sel:#ebebeb; --accent:var(--ink); --dot:#393939; --on:#fff; --danger:#b42318;
+      --bubble:var(--color-background-user-message,rgba(233,233,233,.5));
+      --bubble-text:var(--color-text-user-message,#0d0d0d);
+      --send:var(--color-background-composer-primary,#000); --send-ink:var(--color-text-composer-primary,#fff);
+      --shadow:0 2px 8px #0000000b,0 1px 3px #00000005;
+      --float:0 2px 6px #0000000a,0 8px 32px #00000014;
       --pad:clamp(12px,1vw,18px); --inset:16px;
-      font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif;
+      font:14px/1.5 var(--font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif);
       color:var(--ink); -webkit-font-smoothing:antialiased; text-align:start; }
     :host([data-dark]) { color-scheme:dark;
-      --bg:#202020; --ink:#f2f3f5; --body:#d3d4d6; --muted:#b0b2b8; --sub:#a7aab2;
-      --rule:#343538; --edge:#414348; --surface:#28292c; --shade:#2d2f33; --hover:#f3f4f70d; --focus:#7d838d;
-      --sel:#303237; --accent:#bdcbe0; --dot:#b5bfce; --on:#232529; --danger:#ffaba4;
-      --shadow:0 1px 2px #0002; --float:0 1px 4px #0002,0 8px 32px #0005 }
+      --bg:var(--td-bg,var(--app-color-background-surface,#212121)); --ink:var(--app-color-text-foreground,#fafafa);
+      --muted:#b9b9b9; --sub:#aaa; --rule:#383838; --edge:#484848;
+      --surface:var(--color-background-control-opaque,#303030); --shade:#3c3c3c; --hover:#ffffff14; --focus:#737373;
+      --sel:#414141; --dot:#dedede; --on:#171717; --danger:#ffafa8;
+      --bubble:var(--color-background-user-message,rgba(50,50,50,.85)); --bubble-text:var(--color-text-user-message,#fff);
+      --send:var(--color-background-composer-primary,#fff); --send-ink:var(--color-text-composer-primary,#000);
+      --shadow:inset 0 0 1px #ffffff26,0 1px 3px #0001; --float:0 1px 4px #0002,0 8px 32px #0005 }
     * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:transparent transparent }
     *:hover { scrollbar-color:color-mix(in srgb,var(--muted) 26%,transparent) transparent }
     [hidden] { display:none!important }
@@ -109,11 +116,11 @@
     .resize-handle:hover:after,.resize-handle:active:after { background:color-mix(in srgb,var(--dot) 60%,transparent) }
     .tools,.dock,.search,.mobile-bar { display:flex; align-items:center; gap:4px }
     nav,.write,.search {
-      --pad:clamp(10px,3.75cqi,16px);
-      --inset:clamp(12px,4cqi,14px)
+      --pad:clamp(12px,4.5cqi,18px);
+      --inset:clamp(14px,5cqi,16px)
     }
     .search { background:var(--surface); margin:var(--pad) var(--pad) 0; padding:0 4px 0 var(--inset); height:40px;
-      border-radius:12px; flex:none; color:var(--sub); box-shadow:0 0 0 1px var(--edge) }
+      border-radius:22px; flex:none; color:var(--sub); box-shadow:0 0 0 1px var(--edge) }
     .search:focus-within { box-shadow:0 0 0 1px var(--dot),0 0 0 4px color-mix(in srgb,var(--dot) 8%,transparent) }
     .search:focus-within>svg { color:var(--accent) }
     .search input { outline:none; flex:1; margin-left:4px; color:var(--ink) }
@@ -121,24 +128,26 @@
     .empty { padding:20px 12px; color:var(--muted); text-align:center }
     nav,.drafts { overflow:auto; overscroll-behavior:contain; scroll-padding-block:6px }
     nav { padding:var(--pad); flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
-    /* Resting cards share the reading surface. Keep the same hit area in every state. */
-    .card { position:relative; --card:var(--bg); background:var(--card); --vertical:10px;
-      border-radius:9px; margin:0 0 6px; transition:background-color .12s }
-    .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 52px; overflow:clip }
+    /* Follow the site's message colors, including its user-selected accent.
+       Short questions hug the text. Long ones can use the full reading width. */
+    .card { position:relative; --card:var(--bubble); background-color:var(--card); --vertical:9px;
+      width:fit-content; min-width:44px; max-width:100%; margin:0 0 12px auto;
+      border-radius:21px; transition:background-color .14s }
+    .card:is(.deferred,.clipped,.full),.card:has(.material) { width:100% }
+    .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 54px; overflow:clip }
     .card:has(+ .empty) { margin-bottom:0 }
+    .card.selected { --card:color-mix(in srgb,var(--bubble) 93%,var(--bubble-text)) }
     @media (hover:hover) {
-      .card:hover { --card:var(--shade) }
-      .card.selected:hover { --card:color-mix(in srgb,var(--dot) 6%,var(--sel)) }
+      .card:hover { --card:color-mix(in srgb,var(--bubble) 96%,var(--bubble-text)) }
+      .card.selected:hover { --card:color-mix(in srgb,var(--bubble) 90%,var(--bubble-text)) }
     }
-    .card.selected { --card:var(--sel) }
-    .card:has(.turn:active) { --card:color-mix(in srgb,var(--muted) 13%,var(--bg)); transition:none }
-    .card.selected:before { content:""; position:absolute; left:0; top:0; bottom:0; margin:auto;
-      width:2px; height:40%; max-height:26px; border-radius:4px; background:var(--dot); pointer-events:none }
+    .card:has(.turn:active) { --card:color-mix(in srgb,var(--bubble) 87%,var(--bubble-text)); transition:none }
+    .card.selected:before { content:""; position:absolute; right:-8px; top:0; bottom:0; margin:auto;
+      width:3px; height:22px; border-radius:4px; background:var(--dot); pointer-events:none }
     .card.selected.full:before { top:var(--vertical); bottom:auto }
     .turn,.turn:enabled:is(:hover,:active) { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
-      color:var(--body); background:none; font-size:15px; line-height:24px; overflow-wrap:anywhere;
+      color:var(--bubble-text); background:none; font-size:16px; line-height:24px; overflow-wrap:anywhere;
       border-radius:inherit; line-break:strict; text-wrap:pretty }
-    .card:is(:hover,.selected) .turn { color:var(--ink) }
     .turn span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
       white-space:pre-wrap; overflow:hidden }
     /* Only the last line yields space to the independent disclosure. */
@@ -147,7 +156,7 @@
     .card.full span { display:block }
     .card.full:not(.tall) span:after { content:""; display:inline-block; width:60px; height:1px }
     .expand { position:absolute; right:calc(var(--inset) - 6px); bottom:calc(var(--vertical) - 4px);
-      font-size:13px; height:32px; display:flex; align-items:center; gap:2px; color:var(--muted); padding:0 5px }
+      font-size:13px; height:32px; display:flex; align-items:center; gap:2px; color:var(--bubble-text); padding:0 5px; opacity:.8 }
     :host([data-dark]) mark { background:#665123; color:var(--ink) }
     mark { background:color-mix(in srgb,#efb928 40%,transparent); color:inherit; border-radius:3px }
     .card:is(.full,:has(.material)) { display:grid; grid-template-columns:minmax(0,1fr) }
@@ -160,13 +169,16 @@
       justify-content:center; margin-top:32px; isolation:isolate }
     /* The fade can cover the column. Only the visible control may collapse it. */
     .card.full.tall .expand:before { content:""; position:absolute; inset:-9px -24px -16px -100vw;
-      background:linear-gradient(transparent,var(--card) 10px); pointer-events:none; z-index:-1 }
+      background:linear-gradient(transparent,var(--card) 10px),linear-gradient(transparent,var(--bg) 10px); pointer-events:none; z-index:-1 }
     .card.full.tall { overflow:clip }
-    .selected .expand,.expand:enabled:hover { color:var(--accent) }
+    .card.full.tall.selected:before { right:6px; top:13px }
+    .card.full.tall .turn:is(.new,.busy):before { left:4px }
+    .card.full.tall .turn.needs:after { left:2px }
+    .selected .expand,.expand:enabled:hover { color:var(--bubble-text); opacity:1 }
     .expand:enabled:hover { text-decoration:underline; text-underline-offset:3px }
     .expand svg { width:14px; height:14px; transition:transform .15s }
     .full .expand svg { transform:rotate(180deg) }
-    .turn.new:before,.turn.busy:before { content:""; position:absolute; right:4px; top:calc(var(--vertical) + 8px);
+    .turn.new:before,.turn.busy:before { content:""; position:absolute; left:-11px; top:calc(var(--vertical) + 8px);
       box-sizing:border-box; width:8px; height:8px; background:var(--dot); border-radius:50% }
     .awaiting { position:fixed; z-index:28; top:calc(var(--td-top) + 58px); right:30px;
       color:var(--muted); text-align:center }
@@ -180,18 +192,19 @@
     .write:before { content:""; position:absolute; bottom:100%; left:1px; right:0; height:12px;
       pointer-events:none; background:linear-gradient(transparent,var(--bg)) }
     /* A draft always has a full-width writing area above a stable action row. */
-    .write { --rim:calc(var(--inset) - 1px); --action:32px; --indent:0px }
-    .drafts { min-height:0; scrollbar-width:none; padding:4px; margin:0 -4px -4px;
-      display:flex; flex-direction:column; gap:8px; overflow-anchor:none }
-    .draft { display:flex; flex-wrap:wrap; align-items:center; gap:10px 0;
-      padding:13px var(--rim) 10px; background:var(--surface); border:1px solid var(--edge);
-      border-radius:14px; flex:none; box-shadow:var(--shadow);
+    .write { --rim:calc(var(--inset) - 1px); --action:36px }
+    .drafts { min-height:0; scrollbar-width:none; padding:6px; margin:0 -6px -6px;
+      display:flex; flex-direction:column; gap:12px; overflow-anchor:none }
+    .drafts.scrolled { mask-image:linear-gradient(transparent,#000 12px) }
+    .draft { display:flex; flex-wrap:wrap; align-items:center; gap:9px 0;
+      padding:13px var(--rim) 7px; background:var(--surface);
+      border:1px solid color-mix(in srgb,var(--ink) 10%,transparent);
+      border-radius:26px; flex:none; box-shadow:var(--shadow);
       transition:border-color .14s,box-shadow .14s }
-    .draft:hover { border-color:color-mix(in srgb,var(--focus) 50%,var(--edge)) }
-    .draft:focus-within { border-color:var(--focus);
-      box-shadow:0 1px 4px #191c2408 }
+    .draft:hover { border-color:color-mix(in srgb,var(--ink) 18%,transparent) }
+    .draft:focus-within { border-color:var(--focus); box-shadow:var(--shadow) }
     .draft.dragging { border-color:var(--dot); background:color-mix(in srgb,var(--shade) 60%,var(--surface)); box-shadow:0 0 0 2px var(--rule) }
-    .drafts:focus-visible { outline:2px solid var(--dot); outline-offset:-2px; border-radius:14px }
+    .drafts:focus-visible { outline:2px solid var(--dot); outline-offset:-2px; border-radius:26px }
     .draft,.tools { cursor:text }
     textarea { outline:none; resize:none; display:block; width:100%; flex:0 0 100%;
       font-size:16px; line-height:26px; padding:0; min-height:26px; max-height:18vh;
@@ -208,7 +221,7 @@
     .draft-file { flex:0 0 100%; min-width:0; display:grid;
       grid-template-columns:32px minmax(0,1fr) 26px; grid-template-rows:auto auto;
       align-items:center; column-gap:9px; padding:8px; background:var(--shade);
-      border:1px solid var(--rule); border-radius:9px; color:var(--ink); cursor:default }
+      border:1px solid var(--rule); border-radius:14px; color:var(--ink); cursor:default }
     .draft-file > :is(svg,img) { grid-column:1; grid-row:1 / 3; justify-self:center; flex:none }
     .draft-file > svg { width:24px; height:24px; color:var(--muted); stroke-width:1.5 }
     .draft-file img { width:32px; height:32px; object-fit:cover; border-radius:5px }
@@ -226,42 +239,39 @@
     .cancel-upload { padding:4px 6px; color:var(--accent) }
     .draft-state { flex:0 0 100%; font-size:12px; line-height:18px; color:var(--muted) }
     .draft-state.failed,.draft-file.missing { color:var(--danger) }
-    .tools { flex:0 0 calc(100% + 6px); width:calc(100% + 6px); margin-left:-6px;
-      min-height:32px; gap:2px; justify-content:flex-start }
-    .tools .icon { width:30px; height:30px; color:var(--muted) }
-    .tools .icon svg { width:17px; height:17px; stroke-width:1.65 }
+    .tools { --outset:calc(var(--rim) - 7px); flex:0 0 calc(100% + 2 * var(--outset));
+      margin-inline:calc(-1 * var(--outset)); min-height:var(--action); gap:2px; justify-content:flex-start }
+    .tools .icon { width:34px; height:34px; color:var(--muted); border-radius:50% }
+    .tools .icon svg { width:18px; height:18px; stroke-width:1.7 }
+    .tools .attach { color:var(--ink); width:var(--action); height:var(--action) }
+    .tools .attach svg { width:22px; height:22px; stroke-width:1.9 }
     .tools .remove:enabled:hover { color:var(--danger) }
-    .tools .send { margin-left:auto; background:var(--shade); color:var(--ink);
-      border:1px solid var(--edge); border-radius:50%; width:var(--action); height:var(--action) }
-    .tools .send svg { width:18px; height:18px; stroke-width:1.85 }
-    .draft:focus-within .send:enabled,.tools .send:enabled:hover {
-      background:var(--ink); border-color:var(--ink); color:var(--surface) }
-    .tools .send:disabled { background:var(--shade); color:var(--sub); border-color:transparent; opacity:.5 }
+    .tools .send { margin-left:auto; background:var(--send); color:var(--send-ink);
+      width:var(--action); height:var(--action); transition:background-color .14s,opacity .14s }
+    .tools .send svg { width:20px; height:20px; stroke-width:2.1 }
+    .tools .send:enabled:hover { color:var(--send-ink); background:color-mix(in srgb,var(--send) 84%,var(--send-ink)) }
+    .tools .send:enabled:active { background:color-mix(in srgb,var(--send) 72%,var(--send-ink)) }
+    .tools .send:disabled { opacity:.25 }
+    .tools .send:focus-visible { outline-color:var(--send-ink); outline-offset:-4px }
     @media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)) {
       .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:0 }
       .draft:is(:hover,:focus-within) :is(.remove,.enlarge) { transition:none }
     }
-    .draft-preview { display:flex; align-items:center; gap:7px; flex:1; min-width:0; width:0;
-      text-align:start; padding:0; color:var(--body); border-radius:6px; min-height:30px; font-size:12px }
-    .draft-preview small { font-size:12px; color:var(--muted); flex:none }
-    .draft-preview span { min-width:0 }
-    .draft-preview:after { content:""; width:6px; height:6px; flex:none; margin:0 5px 3px 0;
-      border-right:1.5px solid var(--muted); border-bottom:1.5px solid var(--muted); transform:rotate(45deg) }
-    .draft-preview span,.pick span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+    .pick span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
     .status { color:var(--muted); margin:0 4px 6px; font-size:13px; overflow-wrap:anywhere }
     .status:empty { display:none }
     .dock { color:var(--muted); font-size:12px; flex:none; flex-wrap:wrap;
       margin-bottom:4px; gap:5px 6px }
-    .draft-actions { display:flex; flex:1 0 max-content; min-width:0; align-items:center; min-height:30px;
-      padding:0 calc(var(--rim) + 1px); order:1 }
-    .draft-actions:has(.draft-preview:not([hidden])) { flex-basis:160px }
-    .draft-heading { font-size:12px; font-weight:500; color:var(--muted) }
-    .draft-actions [data-td-add] { margin-left:auto; color:var(--muted); width:var(--action); height:30px }
-    .draft-actions [data-td-add] svg { width:18px; height:18px }
-    .draft-actions .fold-drafts { display:flex; width:auto; gap:4px; padding:0;
-      margin-left:-5px; padding-inline:5px; height:30px; font-size:12px; font-weight:500;
-      font-variant-numeric:tabular-nums; color:var(--muted) }
-    .fold-drafts svg { width:14px }
+    .draft-actions { display:flex; flex:1 0 max-content; justify-content:flex-end; min-height:32px; order:1 }
+    .draft-actions [data-td-add] { display:flex; gap:6px; width:auto; height:32px; padding:0 10px;
+      font-size:14px; font-weight:500; color:var(--muted); border-radius:18px }
+    .draft-actions [data-td-add]:enabled:hover { color:var(--ink) }
+    .draft-actions [data-td-add] svg { width:17px; height:17px }
+    @container (max-width:345px) {
+      .dock:has(.configuration .settings:nth-child(3)) [data-td-add] { width:32px; padding:0; justify-content:center }
+      .dock:has(.configuration .settings:nth-child(3)) [data-td-add] span { display:none }
+      .dock:has(.configuration .settings:nth-child(3)) [data-td-add] svg { width:19px; height:19px }
+    }
     .settings,.need,.material,.older { display:flex; align-items:center; color:var(--accent);
       font-size:13px; max-width:100%; min-height:30px; padding:4px 8px; gap:6px; overflow-wrap:anywhere }
     .configuration { display:flex; flex-wrap:wrap; align-items:center; min-width:0; max-width:100%;
@@ -276,6 +286,7 @@
     .turn.needs:after,.has-action:after { content:'!'; position:absolute; top:4px; right:3px;
       font-size:13px; line-height:18px; width:12px; text-align:center; border-radius:4px;
       color:var(--accent); background:var(--sel); font-weight:700; box-shadow:none }
+    .turn.needs:after { left:-12px; right:auto; top:calc(var(--vertical) + 3px) }
     .turn.needs:before { display:none }
     .outside:not(:empty) { font-size:13px; color:var(--accent); margin:8px var(--inset) 0; flex:none }
     .older { margin:4px var(--pad) 0; align-self:flex-start }
@@ -288,7 +299,10 @@
       font-size:13px; line-height:1.5; color:var(--muted); gap:4px }
     .original-note button { color:var(--accent); white-space:nowrap; padding:4px 0 }
     .draft:has(.original-note) :is(.attach,.send) { display:none }
-    .check-delivery { margin-inline-start:auto; font-size:13px }
+    .tools:has(.check-delivery) .send { display:none }
+    .tools .check-delivery { margin-inline-start:auto; font-size:13px; height:var(--action);
+      border-radius:20px; padding-inline:10px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
+      background:var(--shade) }
     .undo,.check-delivery { font-weight:550; padding:5px 6px; color:var(--accent) }
     .newest { color:var(--accent); text-align:center; font-size:13px; padding:4px; flex:none }
     .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:6px; z-index:32 }
@@ -341,26 +355,27 @@
       max-height:min(45vh,var(--limit)); min-height:min(32vh,var(--limit)) }
     .write:has(.large:not([hidden])) { max-height:min(80%, max(135px, calc(var(--room) - 111px))) }
     @media(max-height:660px) {
-      .card { --vertical:9px }
+      .card { --vertical:8px; margin-bottom:10px }
       .write { padding-top:3px; padding-bottom:10px }
     }
-    @media (max-height:600px) { .draft { padding-block:10px 8px; row-gap:7px } }
+    @media (max-height:600px) { .draft { padding-block:10px 7px; row-gap:6px } }
     /* Short windows keep the full action row while the text area scrolls. */
     @media (max-height:520px) {
       .write { max-height:min(72%,calc(var(--room) - 62px)); overflow:auto }
-      .draft { padding-block:10px 8px; row-gap:7px }
+      .write { --action:32px }
+      .draft { border-radius:24px; padding-block:10px 7px; row-gap:6px }
       textarea { min-height:26px; max-height:15vh }
-      .draft-preview { padding-block:0; margin-bottom:0 }
       .drafts:not(.multiple) .draft:not(.large):not(:has(> div:not(.tools,[hidden]))) {
         flex:0 1 auto; min-height:85px; flex-flow:column nowrap;
         & > textarea { flex:0 1 auto; width:100% }
-        & > .tools { flex:none; width:calc(100% + 6px); align-self:flex-start }
+        & > .tools { flex:none; width:calc(100% + 2 * var(--outset)); align-self:flex-start }
       }
       aside.composing .write { max-height:min(52dvh,calc(var(--room) - 136px)) }
-      .write .drafts { min-height:93px }
+      .write .drafts { min-height:98px }
     }
     @media (forced-colors:active) {
       .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:1 }
+      .card { outline:1px solid CanvasText; outline-offset:-1px }
       .card.selected:before { forced-color-adjust:none; background:Highlight }
       .turn.new:before,.has-unread:after { forced-color-adjust:none; background:CanvasText; border-color:Canvas }
       .turn.busy:before,.has-progress:before { forced-color-adjust:none; background:Canvas; border-color:CanvasText;
@@ -401,35 +416,19 @@
   let editing:Draft|undefined;
   const currentDraft=()=>editing&&drafts.includes(editing)&&editing!==pending?editing:
     drafts.slice().reverse().find(d=>d!==pending)??drafts.at(-1);
-  const fold=button(['收起其他草稿','Fold other drafts'],'M6 15l6-6 6 6',()=>{
-    dismissReview();editing=currentDraft();folded=true;updateControls();if(editing)focusDraft(editing);
-  });
-  fold.classList.add('fold-drafts');
   const actions=create('div','draft-actions');
-  const draftHeading=create('span','draft-heading',t('草稿','Drafts'));
-  const count=create('span');
-  fold.prepend(count);
-  actions.append(draftHeading,fold);
-  const preview=create('button','draft-preview');
-  const previewText=create('span');
-  const previewCount=create('small');
-  preview.append(previewCount,previewText);
-  let expandedOffset=0;
-  preview.onclick=()=>{
-    dismissReview();folded=false;updateControls();
-    group.scrollTop=expandedOffset;
-    parkDraftFocus();
-  };
-  const add = button(['再写一个问题','Add a draft'],'M5 12h14 M12 5v14',()=>{
+  const addText=create('span', '', t('新草稿','New draft'));
+  const add = button(['再写一个问题','Add a draft'],penPath,()=>{
     if(!active||key!==route()||identity(key)!==account)return;
     const last=drafts.at(-1);
-    folded=false;
     if(last&&last!==pending&&!last.input.value.trim()&&last.quote===undefined&&!hasFiles(last)){
       updateControls();focusDraft(last);
     }else makeDraft('',true);
   });
   add.dataset.tdAdd = '';
-  actions.prepend(preview);
+  add.append(addText);
+  actions.append(add);
+  dock.append(actions);
   write.append(status,dock,group);
 
   const search=create('div','search');
@@ -750,7 +749,6 @@
   const pencil=button(['写草稿','Write draft'],penPath,()=>{
     if(compactWriting){setWriter(false);return}
     const d=currentDraft();
-    if(d&&drafts.length>1){editing=d;folded=true;updateControls()}
     setWriter(true);
     if(d&&d!==pending)focusDraft(d);
     else add.focus({preventScroll:true});
@@ -758,7 +756,7 @@
   pencil.classList.add('pencil');
   bar.append(pick,pencil);
   aside.append(search,outside,nav,newest,write,handle,dismiss);
-  entry.hidden=aside.hidden=shade.hidden=bar.hidden=search.hidden=empty.hidden=utility.hidden=restore.hidden=preview.hidden=true;
+  entry.hidden=aside.hidden=shade.hidden=bar.hidden=search.hidden=empty.hidden=utility.hidden=restore.hidden=true;
   shadow.append(style,entry,aside,utility,restore,bar,shade);
   document.body.append(host);
 
@@ -1038,7 +1036,7 @@
   let main:El|null=null, scroller:El|null=null, composer:El|null=null;
   let beforeScroll=0, beforeLeft=0, originalDocY=0, savedX=0, useDoc=false;
   let pending:Draft|null=null, waitingForAnswer=false, waitingId='', readEpoch=0;
-  let folded=false, narrow=false, panelOpen=true, widePanelOpen=true, customWidth=0;
+  let narrow=false, panelOpen=true, widePanelOpen=true, customWidth=0;
   let busy=false, nativeInsert=false;
   let resizeTimer=0, answerTimer=0, refreshFrame=0, noticeTimer=0;
   // Keep a text position as well as a pixel offset. Line wrapping can change
@@ -1417,7 +1415,7 @@
   async function loadDrafts(merge=false,stored?:StoredDrafts) {
     dismissReview();
     const epoch=++readEpoch;
-    if(!merge){clearQuoteChoice();group.replaceChildren();drafts=[];editing=undefined;folded=false}
+    if(!merge){clearQuoteChoice();group.replaceChildren();drafts=[];editing=undefined}
     const cached=known.get(key), dates=deadlines.get(key)??[], markers=quotedRows.get(key)??[];
     // A same-document chat switch can restore the page cache without a
     // worker read. Apply expiry on restoration, never to a live editor.
@@ -1512,7 +1510,6 @@
     }
     const start=merge?drafts.length:recovering?(local?.length||0):0;
     if(merge) {
-      folded=false;
       for(const text of list??[])makeDraft(text,false,true);
     }else {
       const texts=recovering?[...(local??[]),...(list??[])]:list;
@@ -1563,13 +1560,21 @@
   }
   function parkDraftFocus(){
     group.focus({preventScroll:true});
+    clearEditorCaret();
+  }
+  function clearEditorCaret(){
     // Chromium can still deliver insertion to a blurred textarea via the
     // document selection. Clear its collapsed proxy, retaining selectionStart
     // and selectionEnd on the actual field and any real answer selection.
     const selection=window.getSelection();
     if(selection?.isCollapsed)selection.removeAllRanges();
   }
+  group.addEventListener('focus',clearEditorCaret);
+  group.addEventListener('click',event=>{
+    if(event.target===group)parkDraftFocus();
+  });
   function guardDraftViewport(){
+    group.classList.toggle('scrolled',group.scrollTop>1);
     const owner=deliveryReview?.owner;
     if(owner&&!draftInView(owner))dismissReview();
     const field=shadow.activeElement;
@@ -1613,7 +1618,6 @@
     const item=removed.pop();
     if(!item)return;
     const {draft}=item,{input}=draft;
-    folded=false;
     // Undo replaces only the untouched editor created by this deletion.
     const blank=item.placeholder;
     if(blank&&drafts.length===1&&drafts[0]===blank&&!blank.input.value&&blank.quote===undefined&&!hasFiles(blank)){
@@ -1819,7 +1823,7 @@
 
     $('.quote-choice',draft.row)?.remove();
     if(receipt?.draft===draft)receipt=null;
-    if(editing===draft){editing=undefined;folded=false}
+    if(editing===draft){editing=undefined}
     draft.row.remove();
     drafts=drafts.filter(d=>d!==draft);
     dismissReview();
@@ -2000,37 +2004,12 @@
     const echoed=receipt?.echo&&pending===receipt.draft?pending:null;
     const available=drafts.filter(d=>d!==echoed);
     const transfer=echoed?.row.contains(shadow.activeElement);
-    if(available.length<2)folded=false;
-    const kept=currentDraft();
-    if(folded&&preview.hidden)expandedOffset=group.scrollTop;
-    preview.hidden=!folded;
-    if(folded){
-      const hidden=available.length-1;
-      const texts=available.filter(d=>d!==kept).map(d=>{
-        const material=d.filesMissing?t('待补附件','Missing file'):d.files?.[0]?.name;
-        const quote=d.quote===undefined?'':(d.quote?t('引文','Quote'):t('待修复','Repair'))+' '+(d.source?.text||'');
-        const text=d.input.value.trim();
-        return [d.originalOnly?t('已送达原文','Delivered original'):'',quote,material,text,needsReview(d)?t('未确认','Unconfirmed'):''].filter(Boolean).join(' · ');
-      }).filter(Boolean);
-      previewCount.textContent=available.some(d=>d!==kept&&d.originalOnly)
-        ?t('另 '+hidden+' 项',hidden+' other '+(hidden===1?'item':'items'))
-        :t('另 '+hidden+' 份',hidden+' other '+(hidden===1?'draft':'drafts'));
-      // Keep the folded row compact while leaving room for more than one preview.
-      const summary=texts.map(text=>{
-        if(texts.length===1)return text;
-        const start=Array.from(text.slice(0,24));
-        return start.length>6?start.slice(0,6).join('')+'…':text;
-      }).join(' · ')||t('空白草稿','Empty draft');
-      preview.title=texts.join('\n');
-      if(previewText.textContent!==summary)previewText.textContent=summary;
-    }else {previewText.textContent='';preview.removeAttribute('title')}
     drafts.forEach(({input,row,send},i)=>{
-      const last=drafts[i]===(folded?kept:available.at(-1));
-      const singleBlank=(available.length===1||folded)&&!input.value&&drafts[i].quote===undefined&&!hasFiles(drafts[i]);
+      const singleBlank=available.length===1&&!input.value&&drafts[i].quote===undefined&&!hasFiles(drafts[i]);
       for(const b of row.querySelectorAll<HTMLButtonElement>('.quote button,.quote-choice button,.attach,.draft-file button'))
         b.disabled=pending?.input===input||row.hasAttribute('data-original');
       const wasHidden=row.hidden;
-      row.hidden=drafts[i]===echoed||(folded&&!last);
+      row.hidden=drafts[i]===echoed;
       row.classList.toggle('multiline',input.value.includes('\n'));
       input.setAttribute('aria-label',drafts[i].originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+(i+1));
       input.readOnly=pending?.input===input||row.hasAttribute('data-original');
@@ -2047,15 +2026,7 @@
       }
       if(wasHidden&&!row.hidden)size(input);
     });
-    const multiple=available.length>1&&!folded;
-    group.classList.toggle('multiple',multiple);
-    if(actions.parentElement!==dock)dock.append(actions);
-    draftHeading.hidden=multiple||folded;
-    draftHeading.textContent=t('草稿','Drafts');
-    fold.hidden=!multiple;
-    const total=available.length+(available.some(d=>d.originalOnly)?t(' 项',' items'):t(' 份草稿',' drafts'));
-    if(count.textContent!==total)count.textContent=total;
-    if(add.parentElement!==actions)actions.append(add);
+    group.classList.toggle('multiple',available.length>1);
     add.hidden=!!available.length&&!available.some(d=>d.input.value.trim()||d.quote!==undefined||hasFiles(d));
     if(transfer)settleFocus();
     if(locked && !note.isConnected) dock.append(note);
@@ -2214,7 +2185,6 @@
       notify(['请选择回答中的文字和可编辑的草稿。','Select a passage with an editable draft available.']);return;
     }
     window.getSelection()?.removeAllRanges();
-    folded=false;
     if(!validQuote(quote))return;
     updateControls();
     showWriter();
@@ -2335,7 +2305,7 @@
   }
   // File objects are page-local. An unavailable file is still part of its
   // draft until the user replaces it or explicitly removes the warning.
-  const clipPath='M21 11.5 12 20.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8L15 6.3';
+  const attachPath='M5 12h14M12 5v14';
   function hasFiles(d:Draft){return d.files!==undefined||!!d.filesMissing}
   const fileLabels=new WeakMap<El,Copy>();
   function showFiles(d:Draft,files?:File[]|null,missing=files===null){
@@ -2415,7 +2385,7 @@
       event.preventDefault();event.stopPropagation();
       accept(data.files,[...data.items].filter(i=>i.kind==='file').length);
     });
-    const attach=button(['添加附件','Attach files'],clipPath,event=>{
+    const attach=button(['添加附件','Attach files'],attachPath,event=>{
       if(event.isTrusted&&editable(d)&&!d.row.hidden){editing=d;picker.click()}
     });
     attach.classList.add('attach');
@@ -2699,7 +2669,7 @@
     deliveryReview=token;
     button.onclick=event=>{
       if(!event.isTrusted||deliveryReview!==token)return;
-      const valid=button.parentElement===d.row&&visible(button)&&draftInView(d)&&
+      const valid=button.parentElement===d.send.parentElement&&d.row.contains(button)&&visible(button)&&draftInView(d)&&
         d.row.contains(shadow.activeElement)&&key===from&&route()===from&&account===user&&identity(from)===user&&
         d.input.value===text&&d.quote===quote&&d.files===files&&!d.filesMissing&&configState()===token.configuration&&
         revision===readEpoch&&loading===unreadable.has(from)&&attempt===sendAttempt&&receipt===previous&&
@@ -2708,7 +2678,9 @@
       if(!valid)return;
       closeReader(false);
     };
-    d.row.append(button);
+    // Reuse the send slot. Removing an extra row on pointerdown could move
+    // Add out from under the pointer before its click reaches the button.
+    d.send.after(button);
     button.scrollIntoView({block:'nearest',inline:'nearest'});
   }
   // A Web Lock is shared by same-origin tabs and dies with the document.
@@ -3275,7 +3247,7 @@
     const compact=innerWidth<720||available<724;
     const max=Math.min(480,available-470);
     // Give ordinary questions and two-line drafts room, while leaving at least 470px for the reply.
-    const preferred=customWidth||Math.max(286,Math.min(372,innerWidth*.28,available*.34));
+    const preferred=customWidth||Math.max(306,Math.min(380,innerWidth*.305,available*.35));
     const width=compact?Math.min(356,available-44):Math.round(Math.min(max,preferred));
     const chrome=currentElement('[data-ds-top-chrome],header[data-app-shell-titlebar]') || $('header',root);
     const top=chrome?Math.min(84,Math.max(0,Math.round(chrome.getBoundingClientRect().bottom))):0;
@@ -3335,7 +3307,11 @@
     scroller!.style.setProperty('--td-space',(overlay+(narrow?0:panelOpen?width:46))+'px');
     html.style.setProperty('--td-gutter',narrow?'0px':'42px');
     html.style.setProperty('--td-left',left+'px');
-    html.style.setProperty('--td-bg',getComputedStyle(document.body).backgroundColor);
+    // The page may draw the conversation on a different surface from its shell.
+    const clear='rgba(0, 0, 0, 0)';
+    const paper=useDoc?clear:getComputedStyle(main!).backgroundColor;
+    const background=paper===clear?getComputedStyle(document.body).backgroundColor:paper;
+    html.style.setProperty('--td-bg',background===clear?'':background);
     awaiting.style.left=(left+(!narrow&&panelOpen?width:0)+30)+'px';
     aside.style.width=composing?'auto':width+'px';
     aside.hidden=!panelOpen&&!composing;
@@ -3411,7 +3387,8 @@
     const card=rows.get(selected)?.card,rect=card?.getBoundingClientRect();
     if(card&&rect&&rect.top>=box.top&&rect.top<box.bottom-22)return {card,y:rect.top-box.top};
     for(const dy of [8,24]){
-      const hit=shadow.elementFromPoint(box.left+box.width/2,box.top+dy)?.closest<El>('.card');
+      // Short right-aligned bubbles can end before the midpoint of the rail.
+      const hit=shadow.elementFromPoint(box.right-34,box.top+dy)?.closest<El>('.card');
       if(hit)return {card:hit,y:hit.getBoundingClientRect().top-box.top};
     }
   }
@@ -3701,7 +3678,7 @@
   // selections, IME composition, scroll positions and pending undo actions.
   function refreshLanguage(){
     zh=chinese();group.setAttribute('aria-label',t('草稿','Drafts'));
-    for(const b of new Set([entry,fold,add,stop,prevPassage,nextPassage,...shadow.querySelectorAll('button')])){
+    for(const b of new Set([entry,add,stop,prevPassage,nextPassage,...shadow.querySelectorAll('button')])){
       const words=titles.get(b);
       if(!words)continue;
       const name=t(...words);
@@ -3713,6 +3690,7 @@
     nav.setAttribute('aria-label',t('本次对话的问题','Questions in this conversation'));
     handle.title=t('拖动调整宽度，双击复原','Drag to resize, double click to reset');
     handle.setAttribute('aria-label',handle.title);
+    addText.textContent=t('新草稿','New draft');
     query.placeholder=t('查找问题和回答','Find questions and answers');
     query.setAttribute('aria-label',query.placeholder);
     empty.textContent=t('已加载内容中未找到','Not found in loaded messages');
@@ -3784,9 +3762,9 @@
         forgetRemoval();editing=undefined;followOriginal=false;
         key=path;readEpoch++;selected='';waitingId='';waitingForAnswer=false;stoppedId='';
         turns=[];drafts=[];rows.clear();unseen.clear();positions.clear();
-        folded=false;preview.hidden=newest.hidden=empty.hidden=true;
-        previewText.textContent=pickText.textContent=query.value='';
-        group.replaceChildren();dock.replaceChildren();nav.replaceChildren(empty);
+        newest.hidden=empty.hidden=true;
+        pickText.textContent=query.value='';
+        group.replaceChildren();dock.replaceChildren(actions);nav.replaceChildren(empty);
       }
       const e=editor();
       const m=conversation();

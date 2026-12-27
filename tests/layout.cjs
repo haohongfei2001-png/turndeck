@@ -31,13 +31,13 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
       button.click();
       for(let frame=0;frame<12;frame++){
         const rect=card.getBoundingClientRect(),next=card.nextElementSibling.getBoundingClientRect();
-        samples.push({gap:next.top-rect.bottom,expected:parseFloat(getComputedStyle(card).marginBottom),inside:button.getBoundingClientRect().bottom<=rect.bottom+1});
+        samples.push({gap:next.top-rect.bottom,inside:button.getBoundingClientRect().bottom<=rect.bottom+1});
         await new Promise(requestAnimationFrame);
       }
     }
     return samples;
   });
-  assert.ok(transitions.every(({gap,expected,inside})=>expected>0&&Math.abs(gap-expected)<1&&inside),
+  assert.ok(transitions.every(({gap,inside})=>gap>0&&Math.abs(gap-transitions[0].gap)<1&&inside),
     'Card disclosure must remain in bounds and never overlap or move the next question twice');
   await page.emulateMedia({reducedMotion:'reduce'});
   await more.press('ArrowDown');
@@ -118,8 +118,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await page.emulateMedia({reducedMotion:'no-preference'});
   console.log('PASS · drawer keyboard boundaries, visible dismissal and compact editor');
 
-  const drafts=panel.locator('textarea'),preview=panel.locator('.draft-preview');
-  const add=panel.locator('[data-td-add]'),fold=panel.locator('.fold-drafts');
+  const drafts=panel.locator('textarea'),add=panel.locator('[data-td-add]');
   await drafts.last().fill('已清空');
   await add.click();
   await drafts.last().fill('海水');
@@ -127,12 +126,9 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await drafts.last().fill('气温');
   await add.click();
   await drafts.first().fill('');
-  await fold.click();
-  await preview.waitFor();
-  assert.match(await preview.locator('small').textContent(),/3/);
-  assert.match(await preview.locator('span').textContent(),/海水.*气温/);
-  await preview.click();
-  assert.ok(await hasFocus(panel.locator('.drafts')),'Unfolding must not select an editor');
+  assert.equal(await panel.locator('textarea:visible').count(),4);
+  await drafts.last().click();await drafts.first().click();
+  assert.ok(await hasFocus(drafts.first()),'Two empty editors must remain independently selectable');
   assert.deepEqual(await drafts.evaluateAll(rows=>rows.map(r=>r.value)),['','海水','气温','']);
-  console.log('PASS · disclosure frames, light placeholders and folded draft previews');
+  console.log('PASS · disclosure frames, light placeholders and four independently selectable drafts');
 };

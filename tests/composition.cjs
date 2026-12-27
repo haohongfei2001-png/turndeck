@@ -41,7 +41,9 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     const positions=await root.locator('.draft').evaluateAll(rows=>rows.map(row=>{
       const text=row.querySelector('textarea').getBoundingClientRect();
       const tools=row.querySelector('.tools').getBoundingClientRect();
-      return [row.offsetHeight,tools.top>=text.bottom,text.width>=row.clientWidth-32];
+      const style=getComputedStyle(row);
+      const room=row.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+      return [row.offsetHeight,tools.top>=text.bottom,text.width>=room-1&&text.width<=room+1];
     }));
     assert.ok(positions.every(([h,separate,full])=>h===blank[1]&&separate&&full),'Every draft needs a full-width writing area and a separate action row');
     if(width===700)continue;

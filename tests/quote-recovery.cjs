@@ -1,7 +1,7 @@
 // A native selection fixture records the actual quote, not just the chip text.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const root=p.locator('#turndeck-root'),drafts=root.locator('textarea'),turns=root.locator('.turn');
-  const add=root.locator('[data-td-add]'),chip=root.locator('.quote span'),fold=root.locator('.fold-drafts');
+  const add=root.locator('[data-td-add]'),chip=root.locator('.quote span');
   const install=()=>p.evaluate(()=>{
     const b=document.createElement('button'),f=document.querySelector('form'),submit=f.onsubmit;
     b.dataset.testid='ask-chatgpt-button';b.textContent='引用';fixture.received=[];
@@ -26,21 +26,22 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   };
   await p.goto(url);await install();await require('./enter.cjs')(root.locator('.entry'));
   await quote(2);await add.click();await quote(1);
-  await drafts.first().focus();await fold.click();
-  assert.match(await root.locator('.draft-preview span').innerText(),/光穿过大气的距离/);
+  await drafts.first().focus();
+  assert.deepEqual(await chip.allTextContents(),['月球上的白昼','光穿过大气的距离']);
+  assert.equal(await root.locator('.draft:has(.quote)').count(),2,'Keep each excerpt in its own draft');
   await p.reload();await chip.last().waitFor();await install();
   assert.deepEqual(await chip.allTextContents(),['待修复 · 月球上的白昼','待修复 · 光穿过大气的距离']);
   assert.notEqual(await chip.first().getAttribute('title'),await chip.last().getAttribute('title'));
   assert.equal(await root.locator('.repair').count(),2);
   await drafts.first().fill('甲');await drafts.last().fill('丢不得的乙');
-  await drafts.last().selectText();await drafts.first().focus();await fold.click();
+  await drafts.last().selectText();await drafts.first().focus();
   await quote(2);
   await root.locator('.quote-choice .replace').click();
   await p.keyboard.type('abc');await p.keyboard.press('Enter');
   assert.deepEqual(await drafts.evaluateAll(xs=>xs.map(x=>x.value)),['甲','丢不得的乙']);
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
   await root.locator('.quote button[aria-label=移除引用]').last().click();
-  await drafts.last().selectText();await drafts.first().focus();await fold.click();
+  await drafts.last().selectText();await drafts.first().focus();
   await quote(2);await p.keyboard.type('abc');await p.keyboard.press('Enter');
   assert.deepEqual(await drafts.evaluateAll(xs=>xs.map(x=>x.value)),['甲','丢不得的乙']);
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);

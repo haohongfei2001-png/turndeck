@@ -48,7 +48,7 @@ async function verify(page,guest){
     data.items.add(new File(['fixture'],'ATTACHPRIVATE.txt',{type:'text/plain'}));
     el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,clipboardData:data}));
   });
-  assert.equal(await root.locator('.draft-file span').innerText(),'ATTACHPRIVATE.txt');
+  assert.equal(await root.locator('.draft-file .file-name').textContent(),'ATTACHPRIVATE.txt');
   await add.click();
   await drafts.last().fill('SECONDPRIVATE');await add.click();
   await drafts.last().fill('UNDOPRIVATE');await root.locator('.remove').last().click();
@@ -66,17 +66,15 @@ async function verify(page,guest){
     console.log(mode,name,'rows',text.match(/LINE\d{3}/g)?.length,'private',text.match(/\w{0,8}PRIVATE/g),'tail',text.includes('ANSWEREND'));
     return text;
   };
-  for(const folded of [false,true]){
-    if(folded){
-      await root.locator('.fold-drafts').click();
-      await page.evaluate(()=>document.documentElement.classList.add('dark'));
-    }
+  for(const dark of [false,true]){
+    if(dark)await page.evaluate(()=>document.documentElement.classList.add('dark'));
+    assert.equal(await root.locator('textarea:visible').count(),2);
     await root.locator('textarea:visible').last().focus();
     await root.locator('textarea:visible').last().evaluate(n=>n.setSelectionRange(2,5));
     const before=await state();
     await page.evaluate(()=>{window.dispatchEvent(new Event('beforeprint'));window.dispatchEvent(new Event('afterprint'))});
     assert.deepEqual(await state(),before,'Cancelled print changed the editor or reading state');
-    const text=await print(folded?'folded':'expanded',folded ? .85 : 1);
+    const text=await print(dark?'dark':'light',dark ? .85 : 1);
     assert.doesNotMatch(text,/PRIVATE|NEIGHBOR|AFTERQUESTION|AFTERANSWER|HIDDEN|Undo|ChatGPT/);
     assert.match(text,/QUESTIONSTART.*QUESTIONEND.*COQUESTION.*ANSWERSTART.*ANSWEREND/);
     for(const marker of ['QUESTIONSTART','COQUESTION','ANSWERSTART','ANSWEREND'])
@@ -130,6 +128,6 @@ async function verify(page,guest){
     const page=context.pages()[0]||await context.newPage();
     page.setDefaultTimeout(8000);
     for(const guest of [false,true])await verify(page,guest);
-    console.log('PASS · I76, '+(injected?'page scripts':'MV3')+' · expanded, folded, cancelled and native printing');
+    console.log('PASS · I76, '+(injected?'page scripts':'MV3')+' · light, dark, cancelled and native printing');
   }finally{await context.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

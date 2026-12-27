@@ -55,8 +55,8 @@ async function daily(p,rounds=24,minutes=0){
       await cards.first().click();
       await wait(async()=>Math.abs(await scroll.evaluate(n=>n.scrollTop)-384)<3,'A selected answer lost its place');
     }
-    await field.last().click();await root.locator('.fold-drafts').click();
-    await root.locator('.draft-preview').click();
+    await field.nth(1).click();await field.last().click();
+    assert.deepEqual(await root.locator('textarea:visible').evaluateAll(ns=>ns.map(n=>n.value)),[other,'草稿乙',q]);
     await verify();
     await wait(()=>root.locator('.send').last().isEnabled(),'Previous generation never ended');
     if(i%8===4)await p.evaluate(()=>{
@@ -99,7 +99,7 @@ async function daily(p,rounds=24,minutes=0){
   await p.reload();await require('./enter.cjs')(root.locator('.entry'));await field.nth(1).waitFor();
   assert.deepEqual(await field.evaluateAll(ns=>ns.map(n=>n.value)),saved);
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
-  console.log('PASS ·',rounds,'manual submissions with two parallel edits, reading, quotation, folding and reload, seconds',Math.round((Date.now()-start)/1000));
+  console.log('PASS ·',rounds,'manual submissions with two parallel edits, reading, quotation, draft switching and reload, seconds',Math.round((Date.now()-start)/1000));
 }
 async function main(){
   const extension=path.resolve(process.env.TD_EXTENSION||path.join(__dirname,'../extension'));
