@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "lib": ["ES2022","DOM","DOM.Iterable"],
+    "strict": true, "module": "none", "outFile": "extension/content.js",
+    "noEmitOnError": true, "skipLibCheck": true
+  },
+  "files": ["src/content.ts"]
+}

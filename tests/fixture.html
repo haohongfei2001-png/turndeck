@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>Turndeck · 离线对话</title>
+<style>
+  * { box-sizing: border-box }
+  body { display: flex; margin: 0; font: 16px/1.75 system-ui, sans-serif; color: #262626 }
+  #ds-sidebar { width: 148px; flex: none; padding: 12px; background: #f6f6f6 }
+  #ds-sidebar.compact { width: 56px }
+  #nav-toggle { width: 32px; padding: 4px }
+  #main { flex: 1; min-width: 0; height: 100dvh; display: flex; flex-direction: column }
+  html.dark body { background: #202020; color: #f6f6f6 }
+  header { padding: 12px 24px; font-weight: 600 }
+  #scroll { flex: 1; overflow-y: auto }
+  section, form { max-width: 760px; margin: 0 auto; padding: 10px 24px; width: 100% }
+  [data-turn="user"] { text-align: right }
+  .whitespace-pre-wrap { display: inline-block; background: #f3f3f3; white-space: pre-wrap; padding: 8px 16px; border-radius: 18px }
+  h2 { font-size: 22px; margin: 0 0 14px }
+  form { display: flex; gap: 4px; margin: 12px auto }
+  #prompt-textarea { flex: 1; border-radius: 14px; padding: 10px; border: 1px solid #ddd; white-space: pre-wrap }
+  #prompt-textarea p { margin: 0 }
+  button { border: 1px solid #ddd; background: white; border-radius: 12px; padding: 6px 12px }
+</style>
+<aside id="ds-sidebar">
+  <button id="nav-toggle" aria-controls="ds-sidebar" aria-expanded="true" aria-label="切换侧栏">☰</button>
+</aside>
+<main id="main">
+  <header>ChatGPT</header>
+  <div id="scroll"><div id="thread"><div id="thread-list"></div></div></div>
+  <div id="thread-bottom-container">
+    <form data-type="unified-composer">
+      <div id="prompt-textarea" class="ProseMirror" contenteditable="true" role="textbox"><p><br></p></div>
+      <button type="submit" data-testid="send-button" aria-label="发送提示" disabled>发送</button>
+    </form>
+  </div>
+</main>
+<script>
+  // Synthetic turns only. Buttons run in the page world so a static clone cannot pass.
+  const list = document.getElementById('thread-list');
+  const editor = document.getElementById('prompt-textarea');
+  const send = document.querySelector('form button');
+  const fixture = window.fixture = { sent: [], actions: 0, pending: false };
+  document.getElementById('nav-toggle').onclick = function () {
+    const compact = this.parentElement.classList.toggle('compact');
+    this.setAttribute('aria-expanded', String(!compact));
+  };
+  function append(role, text) {
+    const number = list.children.length + 1;
+    const section = document.createElement('section');
+    section.dataset.testid = 'conversation-turn-' + number;
+    section.dataset.turn = role;
+    section.setAttribute('data-turn-id', 'turn-' + number);
+    const message = document.createElement('div');
+    message.dataset.messageAuthorRole = role;
+    message.dataset.messageId = 'message-' + number;
+    const body = document.createElement('div');
+    body.className = role === 'user' ? 'whitespace-pre-wrap' : 'markdown';
+    body.textContent = text;
+    message.append(body);
+    section.append(message);
+    list.append(section);
+    return body;
+  }
+  const examples = [
+    ['为什么白天的天空是蓝色的？', '光在空气中的散射', '太阳光由不同波长的光组成。光穿过大气时，较短波长的可见光更容易被空气分子散射，来自天空各处的光便带上了蓝色。'],
+    ['那日落时为什么会变成橙色？我发现晴朗的傍晚，靠近地平线的天空常常是橙红色，但头顶却还是蓝色。这两种颜色可以用同一个原理解释吗？能否从太阳光在大气里经过的距离讲起，再说说云层和尘埃会怎样改变我们看到的颜色？', '光穿过大气的距离', '日落时，直射光在到达观察者之前穿过的大气更厚。较短波长的光沿途被更多地散射出去，留下的直射光偏向橙红色。'],
+    ['从月球表面看，白天的天空也会亮吗？', '月球上的白昼', '月球几乎没有大气。即便太阳照亮了地面，远离太阳的天空依然显得漆黑。']
+  ];
+  examples.forEach(([question, title, paragraph], i) => {
+    append('user', question);
+    const body = append('assistant', '');
+    body.append(Object.assign(document.createElement('h2'), { textContent: title }));
+    if (i === 0) {
+      const action = document.createElement('button');
+      action.id = 'original-action';
+      action.textContent = '查看引用';
+      action.onclick = () => fixture.actions++;
+      body.append(action);
+    }
+    for (let k = 0; k < (i < 2 ? 24 : 1); k++)
+      body.append(Object.assign(document.createElement('p'), { textContent: paragraph }));
+  });
+  fixture.finish = () => {
+    if (!fixture.pending) return;
+    fixture.pending = false;
+    fixture.reply.textContent = '回答已完成。';
+    fixture.reply.classList.remove('result-streaming');
+    send.dataset.testid = 'send-button';
+    send.setAttribute('aria-label', '发送提示');
+    send.textContent = '发送';
+    send.disabled = !editor.innerText.trim();
+  };
+  editor.oninput = () => { send.disabled = !fixture.pending && !editor.innerText.trim() };
+  document.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    if (fixture.pending) return fixture.finish();
+    const text = editor.innerText.trim();
+    if (!text) return;
+    fixture.sent.push(text);
+    editor.replaceChildren();
+    append('user', text);
+    fixture.reply = append('assistant', '正在回答…');
+    fixture.reply.classList.add('result-streaming');
+    fixture.pending = true;
+    send.dataset.testid = 'stop-button';
+    send.setAttribute('aria-label', '停止生成');
+    send.textContent = '停止';
+    send.disabled = false;
+  };
+</script>
+</html>

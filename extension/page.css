@@ -1,0 +1,60 @@
+/* Only affect elements tagged by a running reader. Never move or replace a message. */
+html[data-td-active] [data-td-hidden] { display: none !important; }
+html[data-td-active] [data-td-answer] {
+  min-height: 0 !important;
+  scroll-margin-top: 0 !important;
+  animation: none !important;
+}
+html[data-td-active] [data-td-scroll] {
+  scroll-behavior: auto !important;
+  overflow-anchor: none !important;
+  overscroll-behavior-y: contain;
+}
+html[data-td-active] [data-td-classic] {
+  box-sizing: border-box !important;
+  min-width: 0 !important;
+  width: auto !important;
+  flex: 1 1 0% !important;
+}
+html[data-td-active] [data-td-classic] [data-td-scroll] {
+  box-sizing: border-box !important;
+  margin-left: var(--td-space) !important;
+  width: calc(100% - var(--td-space)) !important;
+  margin-bottom: var(--td-bottom) !important;
+  padding-right: var(--td-gutter) !important;
+}
+html[data-td-active="document"], html[data-td-active="document"] body {
+  overflow: hidden !important;
+}
+html[data-td-active] [data-td-document] {
+  position: fixed !important;
+  inset: var(--td-top) 0 var(--td-bottom) calc(var(--td-left) + var(--td-space)) !important;
+  z-index: 1;
+  box-sizing: border-box !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: auto !important;
+  min-height: 0 !important;
+  overflow-y: auto !important;
+  padding: 0 calc(24px + var(--td-gutter)) 40px 24px !important;
+  background: var(--td-bg);
+}
+html[data-td-active] [data-td-document] > * { max-width: 100% !important; }
+html[data-td-active] [data-td-document] [data-mobile-thread],
+html[data-td-active] [data-td-document] [data-mobile-thread-content],
+html[data-td-active] [data-td-document] [data-web-mobile-conversation],
+html[data-td-active] [data-td-document] [data-conversation-transcript] {
+  min-width: 0 !important; width: 100% !important; max-width: 760px !important;
+  margin-inline: auto !important; min-height: 0 !important;
+}
+html[data-td-active] [data-td-document] [data-td-answer] { margin-block-start: 20px !important; }
+html[data-td-active] [data-td-form] {
+  /* Leave the native editor mounted and user-accessible via the original-mode button. */
+  position: fixed !important;
+  left: -200vw !important;
+  inset-inline-start: -200vw !important;
+  width: min(680px,80vw) !important;
+  pointer-events: none !important;
+  opacity: 0 !important;
+}
