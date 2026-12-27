@@ -103,7 +103,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
     await send.click();
     await eventually(async () => await count() === 3, 'One native click before navigation');
     await tab.evaluate(path => {
-      history.pushState({}, '', path);
+      history.pushState({}, '', path);window.fixture.loadThread();
       document.querySelector('main').append(document.createElement('div'));
     }, otherUrl);
     await entry.click();
@@ -120,6 +120,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
     await tab.waitForTimeout(200);
     assert.equal(await draft.inputValue(), '新对话未发送');
     await tab.goBack();
+    await tab.evaluate(()=>window.fixture.loadThread());
     await entry.click();
     await eventually(async () => await draft.inputValue() === '切换前的待确认问题', 'Retain the original draft');
     assert.equal(await count(), 3, 'No automatic retry on history navigation');

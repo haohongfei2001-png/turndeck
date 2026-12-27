@@ -347,7 +347,7 @@ async function run(page) {
   await query.fill('日落');
   await eventually(async () => await matches.count() === 1, 'Expected an active search');
   await page.evaluate(path=>{
-    history.pushState({},'', path);
+    history.pushState({}, '', path);window.fixture.loadThread();
     document.querySelector('main').append(document.createElement('div'));
   }, otherUrl);
   await panel.waitFor({state:'hidden'});
@@ -358,6 +358,7 @@ async function run(page) {
   assert.equal(await drafts.first().inputValue(), '');
   await drafts.first().fill('另一段对话的草稿');
   await page.goBack();
+  await page.evaluate(()=>window.fixture.loadThread());
   await panel.waitFor({state:'hidden'});
   await native.waitFor();
   await enable();
@@ -497,7 +498,7 @@ async function run(page) {
     const recovery=await context.newPage();
     try { await require('./recovery.cjs')(recovery,url,worker,assert,eventually); }
     finally { await recovery.close(); }
-    for(const name of ['boundaries','lifetime','history','waiting','sending','ack','pairing','layout']){
+    for(const name of ['boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','continuity']){
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
       try { await require('./'+name+'.cjs')(page, url, otherUrl, assert, eventually); }

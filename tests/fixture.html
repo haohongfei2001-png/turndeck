@@ -53,6 +53,14 @@
   }
   const readText = () => (documentView ? editor.value : editor.innerText).trim();
   const fixture = window.fixture = { sent: [], actions: 0, pending: false };
+  // A completed SPA switch must replace the native transcript, not just the URL.
+  fixture.loadThread=()=>{
+    const id=location.pathname.split('/').pop();
+    list.querySelector('[data-message-id]').dataset.messageId='first-'+id;
+    list.querySelector('.whitespace-pre-wrap').textContent='当前问题 '+id;
+    list.querySelector('h2').textContent='当前回答 '+id;
+    document.querySelector('form').dataset.conversationId=id;
+  };
   document.getElementById('nav-toggle').onclick = function () {
     const compact = this.parentElement.classList.toggle('compact');
     this.setAttribute('aria-expanded', String(!compact));

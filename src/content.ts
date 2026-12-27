@@ -14,15 +14,17 @@
     }
   }
   type El = HTMLElement;
-  type Turn = {id: string; question: string; user: El; answers: El[]; promptId?: string; replyId?: string};
-  type Draft = {row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
+  type Turn = {id: string; question: string; user: El; answers: El[]; promptId?: string; replyId?: string;
+    assistant?: El; response?: 'waiting'|'ready'|'failed'};
+  type Draft = {order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
   type Session = {id?:string; sendMessage(message: unknown): Promise<unknown>};
   const runtime = (globalThis as typeof globalThis & {chrome?: {runtime?: Session}}).chrome?.runtime;
   const extensionId=runtime?.id;
   const $ = <E extends El = El>(s: string, within: ParentNode = document) => within.querySelector<E>(s);
   const all = (s: string, within: ParentNode = document) => [...within.querySelectorAll<El>(s)];
   const html = document.documentElement;
-  const zh = /^zh/i.test(html.lang || navigator.language);
+  const chinese=()=>/^zh/i.test(html.lang || navigator.language);
+  let zh=chinese();
   const t = (cn: string, en: string) => zh ? cn : en;
   const create = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
     const el = document.createElement(tag);
@@ -43,10 +45,12 @@
     button.title = name;
     button.setAttribute('aria-label',name);
   }
-  function button(name: string, d: string, fn: (event:MouseEvent) => void) {
+  type Copy=readonly [string,string];
+  const titles=new WeakMap<HTMLButtonElement,Copy>();
+  function button(name: Copy, d: string, fn: (event:MouseEvent) => void) {
     const b = create('button','icon');
     b.type = 'button';
-    label(b, name);
+    titles.set(b,name);label(b,t(...name));
     b.append(glyph(d));
     b.addEventListener('click',fn);
     return b;
@@ -214,12 +218,19 @@
       .turn,.turn:hover { font-size:14px; line-height:22px }
       .expand { height:32px }
     }
+    @media (forced-colors:active) {
+      .card.selected:before { forced-color-adjust:none; background:Highlight }
+      .turn.new:before,.has-unread:after { forced-color-adjust:none; background:CanvasText; border-color:Canvas }
+      .turn.busy:before,.has-progress:before { forced-color-adjust:none; background:Canvas; border-color:CanvasText;
+        box-shadow:none; animation:none }
+      button:focus-visible { outline:2px dashed Highlight }
+    }
     @media (prefers-reduced-motion:reduce) { * {transition:none!important} .turn.busy:before,.has-progress:before { animation:none } }
   `;
   const openPath='M4 5h16v14H4z M11 5v14 M7 9h1 M7 12h1';
   const penPath='M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7 M10 14l1-4 8-8 3 3-8 8z';
   const searchPath='M21 21l-5.5-5.5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0';
-  const entry = button(t('按问题阅读 · Turndeck','Read by question · Turndeck'),openPath,open);
+  const entry = button(['按问题阅读 · Turndeck','Read by question · Turndeck'],openPath,open);
   entry.classList.add('entry');
   entry.dataset.tdToggle = '';
   const aside = create('aside');
@@ -232,13 +243,17 @@
   const dock = create('div','dock');
   const group = create('div','drafts');
   status.setAttribute('role','status');
-  const newest=create('button','newest',t('新回答 ↓','New reply ↓'));
+  const newest=create('button','newest');
+  let unreadTarget='';
   newest.hidden=true;
   newest.onclick=()=>{
-    const latest=turns.slice().reverse().find(turn=>unseen.has(turn.id));
-    if(latest) { resetSearch();choose(latest.id);revealSelected();if(narrow)setPanel(false) }
+    const id=unreadTarget;
+    if(!unseen.has(id)||!rows.has(id))return;
+    resetSearch();choose(id);revealSelected();
+    if(narrow)setPanel(false);
+    else rows.get(id)?.row.focus({preventScroll:true});
   };
-  const fold=button(t('收起其他草稿','Fold other drafts'),'M6 9l6 6 6-6',()=>{
+  const fold=button(['收起其他草稿','Fold other drafts'],'M6 9l6 6 6-6',()=>{
     folded=true;updateControls();focusDraft(drafts[drafts.length-1]);
   });
   fold.classList.add('fold-drafts');
@@ -250,7 +265,7 @@
     const target=drafts.slice(0,-1).find(d=>d.input.value.trim())||drafts[0];
     folded=false;updateControls();focusDraft(target);
   };
-  const add = button(t('再写一个问题','Add a draft'),'M5 12h14 M12 5v14',()=>{
+  const add = button(['再写一个问题','Add a draft'],'M5 12h14 M12 5v14',()=>{
     if(!active||key!==route())return;
     folded=false;makeDraft('',true);
   });
@@ -264,7 +279,7 @@
   query.setAttribute('aria-label',query.placeholder);
   query.autocomplete='off';
   let beforeSearch:{id:string;top:number}|undefined;
-  const clearSearch=button(t('关闭查找','Close search'),'M6 6l12 12M6 18L18 6',()=>{
+  const clearSearch=button(['关闭查找','Close search'],'M6 6l12 12M6 18L18 6',()=>{
     const origin=beforeSearch;
     resetSearch();
     if(origin?.id===selected){
@@ -300,21 +315,33 @@
     const prefix=excerpt?'…'+Array.from(context).slice(-12).join(''):question.slice(0,start);
     heading.replaceChildren(prefix,create('mark','',question.slice(start,end)),question.slice(end));
   }
+  // Match the original string directly. Lowercasing can add code units (e.g. İ).
   function filterQuestions(){
-    const term=query.value.trim().toLocaleLowerCase();
+    const term=query.value.trim();
+    const literal=term?new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'iu'):null;
     let count=0;
     for(const item of rows.values()){
       const {card,question}=item;
-      const at=term?question.toLocaleLowerCase().indexOf(term):-1;
-      card.hidden=!!term&&at<0;
+      const hit=literal?.exec(question);
+      card.hidden=!!term&&!hit;
       if(!card.hidden)count++;
-      if(item.hit||at>=0){
-        item.hit=at<0?null:[at,at+term.length];
+      if(item.hit||hit){
+        item.hit=hit?[hit.index,hit.index+hit[0].length]:null;
         paintMatch(item);
       }
     }
     empty.hidden=count>0||!term;
     updateUnread();
+  }
+  function revealHit(container:El){
+    const mark=$('mark',container);
+    if(!mark?.closest('.card.full.tall'))return;
+    const line=mark.getClientRects()[0],box=nav.getBoundingClientRect();
+    if(!line)return;
+    // The sticky disclosure occupies the bottom of a tall question.
+    const bottom=box.bottom-56;
+    if(line.top<box.top+4||line.bottom>bottom)
+      nav.scrollTop+=(line.top+line.bottom-box.top-bottom)/2;
   }
   function resetSearch(){
     search.hidden=true;beforeSearch=undefined;
@@ -322,7 +349,7 @@
   }
   query.oninput=()=>{
     filterQuestions();measureCards();
-    if(query.value.trim())nav.scrollTop=0;
+    if(query.value.trim()){nav.scrollTop=0;revealHit(nav)}
     else if(beforeSearch?.id===selected)nav.scrollTop=beforeSearch.top;
     else revealSelected();
   };
@@ -338,7 +365,7 @@
 
   const utility=create('div','utilities');
   const choices=create('div','choices');
-  const more=button(t('更多选项','More options'),'M5 12h.1 M12 12h.1 M19 12h.1',()=>menu(choices.hidden));
+  const more=button(['更多选项','More options'],'M5 12h.1 M12 12h.1 M19 12h.1',()=>menu(choices.hidden));
   more.classList.add('more');
   more.querySelector('svg')!.style.strokeWidth='3';
   function menu(visible:boolean){
@@ -355,26 +382,26 @@
     else if(event.key==='End'||i<0)items.at(-1)?.focus();
     else items[(i+step+items.length)%items.length]?.focus();
   });
-  function action(cls:string,name:string,path:string,fn:()=>void) {
+  function action(cls:string,name:Copy,path:string,fn:()=>void) {
     const item=button(name,path,()=>{menu(false);fn()});
-    item.classList.add(cls);item.append(name);choices.append(item);return item;
+    item.classList.add(cls);item.append(t(...name));choices.append(item);return item;
   }
-  action('search-action',query.placeholder,searchPath,()=>{
+  action('search-action',['查找问题','Find a question'],searchPath,()=>{
     if(!panelOpen)setPanel(true);
     if(!active)return;
     if(search.hidden)beforeSearch={id:selected,top:nav.scrollTop};
     search.hidden=false;query.focus();query.select();
   });
-  const collapse=action('collapse-action',t('收起问题栏','Hide questions'),openPath,()=>setPanel(false));
-  action('native-action',t('使用原输入框','Use original composer'),penPath,()=>{
+  const collapse=action('collapse-action',['收起问题栏','Hide questions'],openPath,()=>setPanel(false));
+  action('native-action',['使用原输入框','Use original composer'],penPath,()=>{
     closeReader(false);editor()?.focus();
   });
-  const close=action('return-action',t('返回原对话','Restore conversation'),
+  const close=action('return-action',['返回原对话','Restore conversation'],
     'M10 5l-7 7 7 7M3 12h13a5 5 0 0 1 5 5v2',()=>closeReader(true));
   close.dataset.tdToggle='';
   utility.append(more,choices);
   menu(false);
-  const restore=button(t('显示问题栏','Show questions'),openPath,()=>setPanel(true));
+  const restore=button(['显示问题栏','Show questions'],openPath,()=>setPanel(true));
   restore.classList.add('restore');
   const handle=create('div','resize-handle');
   handle.setAttribute('role','separator');handle.tabIndex=0;
@@ -402,7 +429,7 @@
     for(const d of drafts)size(d.input);
   }
   const shade=create('div','shade');
-  const dismiss=button(t('关闭问题栏','Close questions'),'M6 6l12 12M6 18L18 6',()=>setPanel(false));
+  const dismiss=button(['关闭问题栏','Close questions'],'M6 6l12 12M6 18L18 6',()=>setPanel(false));
   dismiss.classList.add('dismiss');
   shade.onclick=()=>setPanel(false);
   aside.addEventListener('keydown',event=>{
@@ -414,11 +441,11 @@
     (event.shiftKey?dismiss:first).focus();
   });
   const bar=create('div','mobile-bar');
-  const pick=button(t('选择问题','Choose a question'),'M8 6h13M8 12h13M8 18h13M3 6h.3M3 12h.3M3 18h.3',()=>setPanel(true));
+  const pick=button(['选择问题','Choose a question'],'M8 6h13M8 12h13M8 18h13M3 6h.3M3 12h.3M3 18h.3',()=>setPanel(true));
   pick.className='pick';
   const pickText=create('span');
   pick.append(pickText);
-  const pencil=button(t('写草稿','Write draft'),penPath,()=>{
+  const pencil=button(['写草稿','Write draft'],penPath,()=>{
     setPanel(true);if(drafts.length)focusDraft(drafts[drafts.length-1]);
   });
   pencil.classList.add('pencil');
@@ -432,10 +459,14 @@
   const content = (e:El) => (e instanceof HTMLTextAreaElement ? e.value : e.innerText).replace(/\r\n/g,'\n').trim();
   const form = (e:El) => e.closest('form') || e.closest('#thread-bottom-container') || e.parentElement!;
   const visible = (el: El | null) => !!el && !!el.getClientRects().length && !el.hidden;
+  // An old submit ID can survive a control changing to recording or voice mode.
+  const otherAction=(b:HTMLButtonElement)=>/voice|dictat|microphone|record|audio|stop|语音|語音|听写|聽寫|麦克风|麥克風|录音|錄音|停止|中止/i
+    .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
   function nativeSubmit(e:El) {
     const b=$<HTMLButtonElement>('button[data-testid="send-button"], button[data-composer-submit]',form(e));
     // The site reuses the same submit control for voice, send and stop.
     if(b && visible(b)) {
+      if(otherAction(b))return null;
       const label=b.ariaLabel?.trim() || '';
       const sendLabel=b.getAttribute('data-send-label');
       if(sendLabel)return label===sendLabel?b:null;
@@ -443,7 +474,7 @@
       return null;
     }
     const fallback=$<HTMLButtonElement>('button#composer-submit-button',form(e));
-    return fallback && /^(send\b|发送|傳送)/i.test(fallback.ariaLabel || '') ? fallback : null;
+    return fallback && !otherAction(fallback) && /^(send\b|发送|傳送)/i.test(fallback.ariaLabel || '') ? fallback : null;
   }
   const isStop = (b:El) => b.dataset.testid === 'stop-button' || b.hasAttribute('data-stop-generating')
     || /^(stop|停止|中止)/i.test(b.ariaLabel || '') || (b.hasAttribute('data-stop-label') && b.ariaLabel===b.getAttribute('data-stop-label'));
@@ -451,7 +482,13 @@
     const e = editor();
     return e && all('button[data-composer-submit],button[data-testid="stop-button"],button#composer-submit-button,button[data-stop-generating]',form(e)).find(b=>visible(b)&&isStop(b));
   };
-  const streaming = () => !!stopButton() || !!$('main .result-streaming,main [data-is-streaming="true"],main [data-message-role="assistant"][data-streaming]:not([data-streaming="false"])');
+  const streamMarker='.result-streaming,[data-is-streaming="true"],[data-message-role="assistant"][data-streaming]:not([data-streaming="false"])';
+  // Only native branch visibility matters. The reader itself hides the active
+  // reply when someone is reading an earlier answer.
+  function streaming(tail=turns.at(-1)){
+    return !!stopButton() || !!tail?.answers.some(el=>el.isConnected && !el.closest(inactive)
+      && (el.matches(streamMarker)||all(streamMarker,el).some(marker=>!marker.closest(inactive))));
+  }
   const route = () => location.pathname.match(/\/(?:c|uc)\/[\w-]{6,100}\/?$/)?.[0].replace(/\/$/,'') || '';
   // innerText omits layout breaks once the site message is hidden by the reader.
   function promptText(el:El):string {
@@ -478,6 +515,25 @@
   // Native branch selectors can keep inactive alternatives mounted. Never use
   // offsetHeight here: our own CSS also hides every unselected turn.
   const inactive = '[hidden], [aria-hidden="true"], .hidden, [style*="display: none"], [style*="display:none"]';
+  const failure='[role="alert"],[data-message-status="error"],[data-message-status="failed"],[data-message-status="cancelled"],[data-message-status="canceled"],[data-message-status="stopped"]';
+  function hasResult(el:Element):boolean {
+    if(el.matches(inactive+',button,[role="button"],[role="status"],.sr-only,script,style,svg'))return false;
+    if(el.matches('img[src],img[srcset],video[src],audio[src],canvas,math,iframe[src],a[download]'))return true;
+    for(const child of el.childNodes){
+      if(child instanceof Element ? hasResult(child) :
+        child instanceof Text && /[^\s\u200b]/.test(child.data))return true;
+    }
+    return false;
+  }
+  // Keep the process nodes for display but only a real response acknowledges
+  // a draft. Only the tail needs inspection, even in a long conversation.
+  function responseOf(turn:Turn){
+    if(turn.answers.some(el=>el.matches(failure)||all(failure,el).some(node=>!node.closest(inactive))))return 'failed';
+    if(!turn.assistant)return 'waiting';
+    const bodies=all('.markdown',turn.assistant);
+    const ready=bodies.length?bodies.some(el=>!el.closest(inactive)&&hasResult(el)):hasResult(turn.assistant);
+    return ready?'ready':'waiting';
+  }
   function collect(main:El):Turn[] {
     const turns:Turn[] = [];
     let current:Turn|undefined;
@@ -504,16 +560,57 @@
       } else if(current && (role==='assistant'||role==='tool'||role==='reasoning'||role==='analysis')){
         if(msg?.dataset.messageAuthorRole==='user')return [];
         current.answers.push(el);
-        if(role==='assistant')current.replyId=msg?.dataset.messageId || el.dataset.messageId || el.dataset.turnId;
+        if(role==='assistant'){
+          current.replyId=msg?.dataset.messageId || el.dataset.messageId || el.dataset.turnId;
+          current.assistant=msg||el;
+        }
       } else return []; // Unknown or incomplete transcript: leave the original usable.
     }
+    if(current)current.response=responseOf(current);
     return turns;
   }
+  // SPA navigation can update the URL, transcript and composer in different
+  // frames. Keep the last coherent binding until the page catches up. Elapsed
+  // time, a rerender or an unrelated mutation are not evidence of a new chat.
+  type Binding={path:string; prompt:string; text:string; owner:string};
+  let binding:Binding|undefined;
+  function surface(root:El,e:El,path:string,commit=false){
+    if(!path||path!==route()||!root.isConnected||!e.isConnected)return false;
+    const target=path.split('/').at(-1)!;
+    const owner=form(e);
+    const declared=owner.closest('[data-conversation-id]')?.getAttribute('data-conversation-id');
+    if(declared&&declared!==target)return false;
+    const ownerKey=declared||owner.dataset.conversation||'';
+    const first=$(selector,root);
+    if(!first)return false;
+    const msg=$('[data-message-author-role="user"]',first)||first;
+    const prompt=msg.dataset.messageId||first.dataset.messageId||first.dataset.turnId||first.id;
+    const text=textOf(msg);
+    if(binding){
+      const changed=binding.path!==path;
+      const otherForm=binding.owner!==ownerKey;
+      if(changed){
+        if(binding.prompt===prompt&&binding.text===text)return false;
+        if(binding.owner&&(!ownerKey||!otherForm))return false;
+      }else if(binding.owner&&otherForm)return false;
+    }
+    if(commit)binding={path,prompt,text,owner:ownerKey};
+    return true;
+  }
+  function boundComposer(e:El){
+    return !!main&&!!composer?.contains(e)&&editor()===e&&surface(main,e,key);
+  }
+  let answerNodes=new WeakSet<El>();
   // A branch can replace the message inside a stable turn element. Reuse
   // positions only when the underlying question and answer still match.
   function replaceTurns(next:Turn[]){
     // An old branch can remain mounted and later be reused by the site.
-    const current=new Set(next.flatMap(turn=>[turn.user,...turn.answers]));
+    const current=new Set<El>();
+    answerNodes=new WeakSet<El>();
+    for(const turn of next){
+      current.add(turn.user);
+      for(const el of turn.answers){current.add(el);answerNodes.add(el)}
+    }
     for(const el of tagged)if(el!==main && el!==scroller && el!==composer && !current.has(el)){
       tag(el,'answer',false);tag(el,'hidden',false);tagged.delete(el);
     }
@@ -523,7 +620,7 @@
       const prior=previous.get(turn.id);
       if(!prior)continue;
       const edited=turn.question!==prior.question || (turn.promptId && prior.promptId && turn.promptId!==prior.promptId);
-      if(edited || (turn.replyId && prior.replyId && turn.replyId!==prior.replyId && turn.answers.length===prior.answers.length)){
+      if(edited || (turn.replyId && prior.replyId && turn.replyId!==prior.replyId)){
         positions.delete(turn.id);
         const card=rows.get(turn.id);
         if(edited && card)setExpanded(card,false);
@@ -537,14 +634,14 @@
   let key='', active=false, disposed=false;
   let turns:Turn[]=[], selected='', drafts:Draft[]=[];
   let main:El|null=null, scroller:El|null=null, composer:El|null=null;
-  let beforeScroll=0, originalDocY=0, savedX=0, useDoc=false;
+  let beforeScroll=0, beforeLeft=0, originalDocY=0, savedX=0, useDoc=false;
   let pending:Draft|null=null, waitingForAnswer=false, waitingId='', readEpoch=0;
-  let folded=false, narrow=false, panelOpen=true, customWidth=0;
+  let folded=false, narrow=false, panelOpen=true, widePanelOpen=true, customWidth=0;
   let busy=false, nativeInsert=false;
   let resizeTimer=0, answerTimer=0, refreshFrame=0, noticeTimer=0;
   // Keep a text position as well as a pixel offset. Line wrapping can change
   // while another answer is selected or while the panel is being resized.
-  type Place = {y:number; anchor?:{node:Text; index:number; dy:number}};
+  type Place = {y:number; left:number; anchor?:{node:Text; index:number; dy:number}};
   const positions = new Map<string,Place>();
   let appliedScroll=-1;
   // A shrinking image can clamp the old scroll offset to the new bottom.
@@ -553,20 +650,24 @@
     const limit=el.scrollHeight-el.clientHeight;
     return appliedScroll>limit&&Math.abs(el.scrollTop-limit)<1;
   }
+  // Use the same visible text before entering the reader and after a reflow.
+  // The initial native view does not yet have any extension attributes.
+  function textAnchor(box:DOMRect,owns:(node:Text)=>boolean):Place['anchor']{
+    const range=document.caretRangeFromPoint?.(box.left+box.width*.46,box.top+Math.min(box.height/6,72));
+    if(!range||!(range.startContainer instanceof Text)||!owns(range.startContainer))return;
+    const dy=range.getBoundingClientRect().top-box.top;
+    if(dy>=0&&dy<=box.height)return {node:range.startContainer,index:range.startOffset,dy};
+  }
   function rememberPosition(){
-    if(!scroller||!selected||!active||scroller.scrollTop===appliedScroll)return;
+    if(!scroller||!selected||!active)return;
+    const saved=positions.get(selected);
+    if(scroller.scrollTop===appliedScroll&&(saved?.left??0)===scroller.scrollLeft)return;
     if(clampedByLayout(scroller)&&positions.get(selected)?.anchor?.node.isConnected){
       restorePosition();return;
     }
     const y=scroller.scrollTop, box=scroller.getBoundingClientRect();
-    const place:Place={y};
-    if(y>0){
-      const range=document.caretRangeFromPoint?.(box.left+box.width*.46,box.top+Math.min(box.height/6,72));
-      if(range&&range.startContainer instanceof Text&&range.startContainer.parentElement?.closest('[data-td-answer]')){
-        const dy=range.getBoundingClientRect().top-box.top;
-        if(dy>=0&&dy<=box.height)place.anchor={node:range.startContainer,index:range.startOffset,dy};
-      }
-    }
+    const place:Place={y,left:scroller.scrollLeft};
+    if(y>0)place.anchor=textAnchor(box,node=>!!node.parentElement?.closest('[data-td-answer]'));
     positions.set(selected,place);
     appliedScroll=y;
   }
@@ -591,6 +692,7 @@
         place.y=y;
       }
     }
+    scroller.scrollLeft=place?.left??0;
     scroller.scrollTop=y;
     appliedScroll=scroller.scrollTop;
   }
@@ -617,9 +719,11 @@
     }
     else if(el.hasAttribute('data-td-'+name))el.removeAttribute('data-td-'+name);
   };
-  const notify = (message:string) => {
+  let statusCopy:Copy, noticeCopy:Copy;
+  const notify = (message:Copy) => {
+    statusCopy=message;
     clearTimeout(noticeTimer);
-    status.textContent=message;
+    status.textContent=t(...message);
     noticeTimer=window.setTimeout(()=>{status.textContent=''},4800);
   };
   // A failed storage read isn't an empty collection. Keep new text in this
@@ -635,7 +739,7 @@
     // An empty list is authoritative while the asynchronous storage removal is in flight.
     known.set(key,items);
     if(!runtime?.sendMessage)return;
-    const fail=()=>{if(key===savedKey && known.get(key)===items) notify(t('草稿仅保留在本页，请勿刷新','Drafts only available until reload'))};
+    const fail=()=>{if(key===savedKey && known.get(key)===items) notify(['草稿仅保留在本页，请勿刷新','Drafts only available until reload'])};
     try {
       runtime.sendMessage({op:unreadable.has(key)?'stage':'save',key,items,pending:items.flatMap((text,i)=>
         uncertain.get(key)?.has(normalized(text))?[i]:[])}).then(ok=>{if(!ok)fail()},fail);
@@ -661,7 +765,7 @@
     if(failed){
       unreadable.add(key);dock.prepend(retryRead);
       if(!merge)for(const text of local?.length?local:[''])makeDraft(text);
-      notify(t('没有取回此前的草稿，已暂停覆盖。','Previous drafts unavailable. Saving paused.'));
+      notify(['没有取回此前的草稿，已暂停覆盖。','Previous drafts unavailable. Saving paused.']);
       return;
     }
     retryRead.remove();
@@ -676,8 +780,8 @@
     }
     if(recovering)save();
     updateControls();
-    if(uncertain.has(key))notify(unconfirmed);
-    else if(recovering)notify(t('已恢复草稿','Drafts restored'));
+    if(drafts.some(d=>uncertain.get(key)?.has(normalized(d.input.value))))notify(unconfirmed);
+    else if(recovering)notify(['已恢复草稿','Drafts restored']);
   }
   function size(input:HTMLTextAreaElement){
     if(!input.getClientRects().length)return;
@@ -690,7 +794,11 @@
     if(rect.top<area.top)group.scrollTop+=rect.top-area.top-3;
     else if(rect.bottom>area.bottom)group.scrollTop+=rect.bottom-area.bottom+3;
   }
-  const removed:{text:string;index:number;pending:boolean}[]=[];
+  // Keep the same textarea and its editing state until the undo window ends.
+  // Creation order survives deletions, sends and new drafts during that window.
+  let draftOrder=0;
+  const removed:{draft:Draft;pending:boolean;top:number;left:number;
+    start:number;end:number;direction:HTMLTextAreaElement['selectionDirection']}[]=[];
   const undo=create('button','undo',t('撤销删除','Undo removal'));
   let undoTimer=0;
   function forgetRemoval(){
@@ -700,35 +808,44 @@
     if(!undo.isConnected||route()!==key)return;
     const item=removed.pop();
     if(!item)return;
+    const {draft}=item,{input}=draft;
     if(item.pending){
       const pendingText=uncertain.get(key)??new Set<string>();
-      pendingText.add(normalized(item.text));uncertain.set(key,pendingText);
+      pendingText.add(normalized(input.value));uncertain.set(key,pendingText);
     }
-    folded=false;makeDraft(item.text,true,Math.min(item.index,drafts.length));
+    folded=false;
+    const next=drafts.findIndex(d=>d.order>draft.order);
+    group.insertBefore(draft.row,drafts[next]?.row??null);
+    drafts.splice(next<0?drafts.length:next,0,draft);
     if(!removed.length)forgetRemoval();
+    updateControls();size(input);focusDraft(draft);
+    input.setSelectionRange(item.start,item.end,item.direction);
+    input.scrollTop=item.top;input.scrollLeft=item.left;
+    save();
   };
-  function makeDraft(value='',focus=false,index=drafts.length) {
+  function makeDraft(value='',focus=false) {
     const row=create('div','draft');
     const input=create('textarea');
     input.dir='auto';
     input.rows=1;
     input.placeholder=t('继续提问…','Ask a follow-up…');
     input.value=value;
-    const send=button(t('发送到当前对话','Send to the current conversation'),'M12 20V4 M5 11l7-7 7 7',event=>{if(event.isTrusted)void submit(draft)});
+    const send=button(['发送到当前对话','Send to the current conversation'],'M12 20V4 M5 11l7-7 7 7',event=>{if(event.isTrusted)void submit(draft)});
     send.dataset.tdSend=''; send.classList.add('send');
-    const draft:Draft={row,input,send};
+    const draft:Draft={row,input,send,order:draftOrder++};
     const tools=create('div','tools');
-    const remove=button(t('移除草稿','Remove draft'),'M6 6l12 12M6 18L18 6',()=>{
+    const remove=button(['移除草稿','Remove draft'],'M6 6l12 12M6 18L18 6',()=>{
       if(pending===draft||!drafts.includes(draft)||route()!==key) return;
       if(input.value) {
-        removed.push({text:input.value,index:drafts.indexOf(draft),pending:!!uncertain.get(key)?.has(normalized(input.value))});
+        removed.push({draft,pending:!!uncertain.get(key)?.has(normalized(input.value)),
+          top:input.scrollTop,left:input.scrollLeft,start:input.selectionStart,end:input.selectionEnd,direction:input.selectionDirection});
         dock.prepend(undo);
         clearTimeout(undoTimer);undoTimer=window.setTimeout(forgetRemoval,8000);
       }
       drop(draft);
     });
     remove.classList.add('remove');
-    const enlarge=button(t('放大编辑','Expand editor'),'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',()=>{
+    const enlarge=button(['放大编辑','Expand editor'],'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',()=>{
       const large=row.classList.toggle('large');
       label(enlarge,large?t('收起编辑','Shrink editor'):t('放大编辑','Expand editor'));
       enlarge.setAttribute('aria-pressed',String(large));
@@ -737,12 +854,13 @@
     enlarge.classList.add('enlarge');
     tools.append(enlarge,remove,send);
     row.append(input,tools);
-    group.insertBefore(row,drafts[index]?.row??null);
-    drafts.splice(index,0,draft);
+    group.append(row);
+    drafts.push(draft);
     input.addEventListener('input',()=>{
       if(!drafts.includes(draft)||disposed||key!==route())return;
       if(receipt?.draft===draft)receipt=null;
-      forgetEditedSend();
+      // An edit may be undone or pasted back. Only hide the old retry action.
+      if($('.retry',status))status.textContent='';
       updateControls();size(input);save();
       if(shadow.activeElement===input && row.getBoundingClientRect().bottom>group.getBoundingClientRect().bottom)
         group.scrollTop+=row.getBoundingClientRect().bottom-group.getBoundingClientRect().bottom;
@@ -761,19 +879,19 @@
     if(receipt?.draft===draft)receipt=null;
     draft.row.remove();
     drafts=drafts.filter(d=>d!==draft);
-    forgetEditedSend();
+    forgetRemovedSend(normalized(draft.input.value));
     if(!drafts.length)makeDraft();
     updateControls();save();
   }
   const awaiting=create('div','awaiting');
   awaiting.setAttribute('role','status');
   awaiting.hidden=true;shadow.append(awaiting);
-  const waitingLabel=t('等待回答…','Waiting for a reply…');
+  const waitingLabel=()=>t('等待回答…','Waiting for a reply…');
   // A reader can open between a submitted question and its first answer.
   // Derive the lock from the transcript, including native sends and re-entry.
   function syncWaiting(){
     const tail=turns.at(-1);
-    const id=tail&&!tail.answers.length?tail.id:'';
+    const id=tail?.response==='waiting'&&tail.id!==stoppedId?tail.id:'';
     if(!id||busy||id!==waitingId){
       clearTimeout(answerTimer);
       waitingId=id;
@@ -782,16 +900,21 @@
         if(!active||key!==route()||waitingId!==id||streaming())return;
         waitingForAnswer=false;
         updateReadingState();renderTurns();updateControls();
-        notify(t('暂未收到回答，请检查原对话。','No reply yet. Check the original chat.'));
+        notify(['暂未收到回答，请检查原对话。','No reply yet. Check the original chat.']);
       },15000);
     }
   }
   const note=create('span','',t('正在回答，可继续写','Generating · Keep writing'));
-  const stop=button(t('停止生成','Stop generating'),'M7 7h10v10H7z',e=>{if(e.isTrusted)stopButton()?.click()});
+  let stoppedId='';
+  const stop=button(['停止生成','Stop generating'],'M7 7h10v10H7z',e=>{
+    if(!e.isTrusted)return;
+    const target=stopButton();
+    if(target){stoppedId=turns.at(-1)?.id||'';target.click()}
+  });
   function updateControls() {
     const locked=busy||!!pending||waitingForAnswer;
     const message=busy ? t('正在回答，可继续写','Generating · Keep writing')
-      : waitingForAnswer ? waitingLabel : t('正在确认发送…','Confirming send…');
+      : waitingForAnswer ? waitingLabel() : t('正在确认发送…','Confirming send…');
     if(locked&&note.textContent!==message)note.textContent=message;
     if(drafts.length<2)folded=false;
     preview.hidden=!folded;
@@ -836,14 +959,19 @@
     if(!locked)note.remove();
   }
 
-  const hasAttachments=(e:El)=>!!$('[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment]',form(e))
-    || all('input[type="file"]',form(e)).some(file=>(file as HTMLInputElement).files?.length);
+  function hasAttachments(e:El){
+    const owner=form(e);
+    if($('[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment]',owner))return true;
+    // The form attribute also associates controls outside the form subtree.
+    const fields=owner instanceof HTMLFormElement?owner.elements:all('input[type="file"]',owner);
+    return [...fields].some(field=>field instanceof HTMLInputElement&&field.type==='file'&&field.files?.length);
+  }
   const normalized=(text:string)=>text.trim().replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ');
   const unavailable=(e:El)=>e.matches(':disabled,[readonly],[aria-disabled="true"]')
     || !!e.closest('[inert],[aria-busy="true"],[aria-readonly="true"]')
     || (!(e instanceof HTMLTextAreaElement)&&!e.isContentEditable)
     || !!$('[data-recording="true"],[data-testid="stop-recording-button"]',form(e));
-  const occupied=(e:El)=>!!content(e)||hasAttachments(e)||unavailable(e);
+  const occupied=(e:El)=>!!(e instanceof HTMLTextAreaElement?e.value:e.textContent)||hasAttachments(e)||unavailable(e);
   const sendNotice=create('div','send-notice');
   sendNotice.setAttribute('role','status');
   shadow.append(sendNotice);
@@ -851,17 +979,18 @@
   // An exit can race the native click. Do not infer success from the editor
   // emptying, retry automatically, or delete drafts in a later conversation.
   const uncertain=new Map<string,Set<string>>();
-  const unconfirmed=t('发送未确认，草稿已保留。请先查看原对话。','Send not confirmed. Draft kept. Check the chat before retrying.');
-  function forgetEditedSend() {
+  const unconfirmed:Copy=['发送未确认，草稿已保留。请先查看原对话。','Send not confirmed. Draft kept. Check the chat before retrying.'];
+  function forgetRemovedSend(value:string) {
     if($('.retry',status))status.textContent='';
     const items=uncertain.get(key);
     if(!items)return;
-    for(const value of items)if(!drafts.some(d=>normalized(d.input.value)===value))items.delete(value);
-    if(!items.size)uncertain.delete(key);
+    if(!drafts.some(d=>normalized(d.input.value)===value))items.delete(value);
+    if(!drafts.length||!items.size)uncertain.delete(key);
   }
-  function reportSend(message:string) {
+  function reportSend(message:Copy) {
+    noticeCopy=message;
     clearTimeout(sendNoticeTimer);
-    sendNotice.textContent=message;
+    sendNotice.textContent=t(...message);
     sendNoticeTimer=window.setTimeout(()=>sendNotice.textContent='',8000);
   }
   const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
@@ -871,7 +1000,7 @@
     try {
       e.focus({preventScroll:true});
       // Focusing can restore the site's own unsent text or change the composer.
-      if(document.activeElement!==e || route()!==key || editor()!==e || occupied(e))return false;
+      if(document.activeElement!==e || !boundComposer(e) || occupied(e))return false;
       if(e instanceof HTMLTextAreaElement) {
         const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!;
         set.call(e,text);
@@ -915,7 +1044,7 @@
     receipt.echo=stamp(last);
     // Normal sends use the live completion path. For a late result require
     // both fresh native message identities and an actual assistant reply.
-    if(pending||!last.promptId||!last.replyId||occupied(native)
+    if(pending||last.response!=='ready'||!last.promptId||!last.replyId||occupied(native)
       ||before.some(t=>t.promptId===last.promptId||t.replyId===last.replyId)
       ||!uncertain.get(from)?.has(normalized(text)))return;
     receipt=null;
@@ -923,7 +1052,7 @@
     items.delete(normalized(text));
     if(!items.size)uncertain.delete(from);
     drop(draft);
-    notify(t('已在原对话中确认发送。','Send confirmed in the original chat.'));
+    notify(['已在原对话中确认发送。','Send confirmed in the original chat.']);
   }
   // A manual native submission while the reader is closed is ambiguous.
   function nativeAction(event:Event){
@@ -937,7 +1066,7 @@
     const text=d.input.value, e=editor(), from=key;
     if(!validReader() || !active || !drafts.includes(d) || !text.trim() || pending || streaming() || waitingForAnswer || busy || from!==route())return;
     if(!navigator.onLine) {
-      notify(t('网络已断开，草稿已保留。恢复连接后请手动发送。','Offline. Draft kept. Send manually when back online.'));
+      notify(['网络已断开，草稿已保留。恢复连接后请手动发送。','Offline. Draft kept. Send manually when back online.']);
       return;
     }
     const value=normalized(text);
@@ -955,8 +1084,8 @@
     if($('.retry',status))status.textContent='';
     const attempt=++sendAttempt;
     const current=()=>attempt===sendAttempt && !disposed && active && key===from && route()===from && pending===d;
-    if(!e||occupied(e)) {
-      notify(t('请查看原输入框。草稿已保留。','Check the original composer. Your draft is safe.'));
+    if(!e||!boundComposer(e)||occupied(e)) {
+      notify(['请查看原输入框。草稿已保留。','Check the original composer. Your draft is safe.']);
       return;
     }
     pending=d;updateControls();
@@ -974,7 +1103,7 @@
         await delay(45);
         if(!current())return;
         const send=nativeSubmit(e);
-        if(!e.isConnected||streaming()||editor()!==e||hasAttachments(e)||unavailable(e)
+        if(!boundComposer(e)||streaming()||hasAttachments(e)||unavailable(e)
           ||normalized(content(e))!==value||d.input.value!==text||!navigator.onLine||turns.at(-1)?.id!==lastId)break;
         if(!send||isStop(send)||!visible(send)||send.disabled||send.getAttribute('aria-disabled')==='true')continue;
         const unresolved=uncertain.get(from)??new Set<string>();
@@ -984,18 +1113,23 @@
         receipt={draft:d,text,from,before:turns.map(stamp),native:e};
         send.click(); // exactly once, only following a manual draft submission
         if(!current())return;
-        for(let j=0;j<100;j++) {
+        for(let j=0;j<100;) {
           await delay(75);
           if(!current())return;
           // A prepended historical question, whitespace-altered code or a
           // local echo without a reply is not confirmation of this send.
           const delivered=turns.at(-1);
+          if(receipt?.echo&&(delivered?.response==='failed'||
+            (delivered?.id===stoppedId&&!busy&&delivered.response!=='ready')))break;
+          // Thinking is not a receipt. Don't time out a live, matched request.
+          if(!busy||!receipt?.echo||delivered?.response!=='waiting')j++;
           if(receipt?.draft===d&&delivered&&turns.at(-2)?.id===lastId&&!previous.has(delivered.id)
             &&normalized(delivered.question)===value&&d.input.value===text
-            &&(delivered.answers.length||streaming())) {
+            &&delivered.response==='ready') {
             unresolved.delete(value);
             if(!unresolved.size)uncertain.delete(from);
-            const shouldFocus=document.activeElement===e||document.activeElement===document.body||d.row.contains(shadow.activeElement);
+            const shouldFocus=window.getSelection()?.isCollapsed!==false &&
+              (document.activeElement===e||document.activeElement===document.body||d.row.contains(shadow.activeElement));
             const index=drafts.indexOf(d);
             pending=null;drop(d);
             if(shouldFocus)focusDraft(drafts[Math.min(index,drafts.length-1)]);
@@ -1036,6 +1170,9 @@
     expand.setAttribute('aria-controls',heading.id);
     expand.setAttribute('aria-expanded','false');
     const item:Card={row,heading,card,expand,question:'',hit:null,measured:0};
+    expand.onmousedown=event=>{
+      if(event.button===0&&item.hit&&shadow.activeElement===query)event.preventDefault();
+    };
     expand.onclick=()=>{
       const full=!card.classList.contains('full');
       const box=nav.getBoundingClientRect();
@@ -1048,6 +1185,7 @@
       if(after.top<box.top)nav.scrollTop+=after.top-box.top-8;
       else if(full&&after.bottom>box.bottom)
         nav.scrollTop+=Math.min(Math.max(0,after.top-box.top-8),after.bottom-box.bottom+8);
+      if(full&&item.hit)revealHit(card);
       updateUnread();
     };
     card.append(row,expand);
@@ -1088,11 +1226,11 @@
     const tall=cards.map(card=>$('.turn span',card)!.offsetHeight+24>limit);
     cards.forEach((card,i)=>card.classList.toggle('tall',tall[i]));
   }
-  function updateUnread() {
+  function updateUnread(force=false) {
     if(!active)return;
     const hasUnread=unseen.size>0;
     const progress=busy||waitingForAnswer;
-    if(pick.classList.contains('has-unread')!==hasUnread||pick.classList.contains('has-progress')!==progress
+    if(force||pick.classList.contains('has-unread')!==hasUnread||pick.classList.contains('has-progress')!==progress
       ||pick.classList.contains('generating')!==busy){
       const suffix=(hasUnread?t('，有新回答',', new reply'):'')+
         (busy?t('，正在回答',', generating'):waitingForAnswer?t('，等待回答',', waiting for a reply'):'');
@@ -1103,15 +1241,24 @@
         label(b,(b===pick?t('选择问题','Choose a question'):t('显示问题栏','Show questions'))+suffix);
       }
     }
-    const latest=unseen.size?[...unseen].pop():undefined;
-    const card=latest&&rows.get(latest)?.card;
-    if(!card||aside.hidden){newest.hidden=true;return}
+    unreadTarget='';
+    if(!hasUnread||aside.hidden){newest.hidden=true;return}
     const box=nav.getBoundingClientRect();
-    const rect=!card.hidden?card.getBoundingClientRect():null;
-    newest.hidden=!!(rect&&rect.top<box.bottom-22&&rect.bottom>box.top+22);
-    if(!newest.hidden)newest.textContent=t('新回答','New reply')+(rect&&rect.bottom<=box.top+22?' ↑':' ↓');
+    let direction='';
+    // A visible latest reply does not account for earlier offscreen replies.
+    for(const id of [...unseen].reverse()){
+      const card=rows.get(id)?.card;
+      if(!card)continue;
+      if(card.hidden){unreadTarget ||= id;continue}
+      const rect=card.getBoundingClientRect();
+      if(rect.top<box.bottom-22&&rect.bottom>box.top+22)continue;
+      unreadTarget=id;direction=rect.bottom<=box.top+22?' ↑':' ↓';break;
+    }
+    newest.hidden=!unreadTarget;
+    const text=t('新回答','New reply')+direction;
+    if(unreadTarget&&newest.textContent!==text){newest.textContent=text;label(newest,text)}
   }
-  nav.addEventListener('scroll',updateUnread,{passive:true});
+  nav.addEventListener('scroll',()=>updateUnread(),{passive:true});
   function renderTurns(focus=false) {
     const ids=new Set(turns.map(turn=>turn.id));
     // Older messages may be loaded above the viewport. Anchor to the list the
@@ -1144,7 +1291,7 @@
       const unread=unseen.has(id),generating=(busy||waitingForAnswer)&&i===turns.length-1;
       row.classList.toggle('new',unread);
       row.classList.toggle('busy',generating);
-      const description=generating?(busy?t('正在回答','Generating'):waitingLabel):unread?t('未读回答','Unread reply'):null;
+      const description=generating?(busy?t('正在回答','Generating'):waitingLabel()):unread?t('未读回答','Unread reply'):null;
       if(row.getAttribute('aria-description')!==description){
         if(description)row.setAttribute('aria-description',description);
         else row.removeAttribute('aria-description');
@@ -1171,9 +1318,9 @@
   function updateReadingState(){
     watchPosition();
     const view=turns.find(x=>x.id===selected);
-    awaiting.hidden=!view||!!view.answers.length;
+    awaiting.hidden=!view||(view===turns.at(-1)?view.response!=='waiting':!!view.answers.length);
     if(!awaiting.hidden)awaiting.textContent=view===turns.at(-1)&&waitingForAnswer
-      ? waitingLabel : t('暂未收到回答，请检查原对话。','No reply yet. Check the original chat.');
+      ? waitingLabel() : t('暂未收到回答，请检查原对话。','No reply yet. Check the original chat.');
   }
   function choose(id:string) {
     if(!active||!scroller)return;
@@ -1212,10 +1359,12 @@
     }
     return null;
   }
+  const systemTheme=matchMedia('(prefers-color-scheme: dark)');
+  systemTheme.addEventListener('change',schedule,listen);
   function dark() {
     const light=html.classList.contains('light') || html.dataset.theme==='light';
     return !light && (html.classList.contains('dark') || html.dataset.theme==='dark'
-      || getComputedStyle(html).colorScheme==='dark' || matchMedia('(prefers-color-scheme: dark)').matches);
+      || getComputedStyle(html).colorScheme==='dark' || (getComputedStyle(html).colorScheme!=='light'&&systemTheme.matches));
   }
   function layout(root:El) {
     // Use the native column's unmodified edge. Only the scroller inside it is inset.
@@ -1243,10 +1392,10 @@
     const area=main&&layout(main);
     if(!area)return false;
     const {left,width,top,compact,max}=area;
-    if(!active)panelOpen=!compact;
+    if(!active){widePanelOpen=true;panelOpen=!compact}
     else if(narrow!==compact){
       const editing=shadow.activeElement instanceof HTMLTextAreaElement||shadow.activeElement===query;
-      panelOpen=!compact||editing;
+      panelOpen=editing||(!compact&&widePanelOpen);
     }
     narrow=compact;
     host.toggleAttribute('data-narrow',compact);
@@ -1287,6 +1436,7 @@
   function setPanel(show:boolean){
     if(!active)return;
     rememberPosition();
+    if(!narrow)widePanelOpen=show;
     panelOpen=show;
     if(!geometry()){closeReader(false);return}
     if(show) {
@@ -1312,7 +1462,7 @@
     if(active||disposed)return;
     const e=editor();
     main=$('main[data-slot="conversation"],main#main,main');
-    if(!main||!e||!key||key!==route())return;
+    if(!main||!e||!surface(main,e,key,true)){entry.hidden=true;return}
     const next=collect(main);
     if(!next.length||!next.some(x=>x.answers.length)) {
       entry.hidden=true;
@@ -1328,14 +1478,22 @@
     savedX=Math.max(0,Math.round(main.getBoundingClientRect().left));
     originalDocY=window.scrollY;
     beforeScroll=scroller.scrollTop;
+    beforeLeft=scroller.scrollLeft;
     const selectedBefore=turns.find(turn=>turn.id===selected);
-    const initial=selectedBefore || turns.find(turn=>turn.answers.some(el=>{
-      const b=el.getBoundingClientRect();return b.bottom>100 && b.top<innerHeight*.5;
+    const viewport=oldScroll?.getBoundingClientRect()??
+      new DOMRect(savedX,layout(main)?.top??0,innerWidth-savedX,innerHeight);
+    const visibleStart=Math.max(0,viewport.top);
+    const initial=selectedBefore || turns.find(turn=>[turn.user,...turn.answers].some(el=>{
+      const b=el.getBoundingClientRect();
+      return b.bottom>visibleStart+12&&b.top<Math.min(viewport.bottom,innerHeight);
     })) || turns.at(-1)!;
     if(!selectedBefore) {
       const first=initial.answers[0];
-      if(first) positions.set(initial.id,{
-        y:Math.max(0,(oldScroll?.getBoundingClientRect().top||60)-first.getBoundingClientRect().top)});
+      if(first){
+        const y=Math.max(0,visibleStart-first.getBoundingClientRect().top);
+        const anchor=y>0?textAnchor(viewport,node=>initial.answers.some(answer=>answer.contains(node))):undefined;
+        positions.set(initial.id,{y,left:beforeLeft,anchor});
+      }
     }
     active=true;
     trackSidebar();
@@ -1356,7 +1514,7 @@
     if(scroller.scrollTop>0){appliedScroll=-1;rememberPosition()}
     revealSelected();
     updateControls();
-    if(content(e))notify(t('原输入框已有内容，返回原界面可继续编辑','Your native draft is preserved in the original view.'));
+    if(content(e))notify(['原输入框已有内容，返回原界面可继续编辑','Your native draft is preserved in the original view.']);
   }
   function closeReader(focus:boolean) {
     if(!active)return;
@@ -1378,6 +1536,7 @@
     aside.hidden=utility.hidden=bar.hidden=shade.hidden=restore.hidden=true;
     menu(false);resetSearch();entry.hidden=false;
     if(scroller?.isConnected && route()===key) {
+      scroller.scrollLeft=beforeLeft;
       scroller.scrollTop=beforeScroll;
       if(useDoc)window.scrollTo({top:originalDocY,behavior:'instant'});
       // Explicitly returning should reveal the passage being read. A safety
@@ -1397,9 +1556,48 @@
     if(focus) entry.focus({preventScroll:true});
     main=scroller=composer=null;
     if(pending&&route()===key)reportSend(uncertain.get(key)?.has(normalized(pending.input.value))?unconfirmed:
-      t('尚未发送，草稿已保留。请查看原输入框。','Not sent. Draft kept. Check the original composer.'));
+      ['尚未发送，草稿已保留。请查看原输入框。','Not sent. Draft kept. Check the original composer.']);
     clearTimeout(noticeTimer);status.textContent='';
     pending=null;
+  }
+  // Refresh only our own copy. Recreating the controls would discard text
+  // selections, IME composition, scroll positions and pending undo actions.
+  function refreshLanguage(){
+    zh=chinese();
+    for(const b of new Set([entry,fold,add,stop,...shadow.querySelectorAll('button')])){
+      const words=titles.get(b);
+      if(!words)continue;
+      const name=t(...words);
+      label(b,name);
+      if(choices.contains(b))b.lastChild!.nodeValue=name;
+    }
+    aside.setAttribute('aria-label',t('本次对话','Current conversation'));
+    nav.setAttribute('aria-label',t('本次对话的问题','Questions in this conversation'));
+    handle.title=t('拖动调整宽度，双击复原','Drag to resize, double click to reset');
+    handle.setAttribute('aria-label',handle.title);
+    query.placeholder=t('查找问题','Find a question');
+    query.setAttribute('aria-label',query.placeholder);
+    empty.textContent=t('没有匹配的问题','No matching questions');
+    undo.textContent=t('撤销删除','Undo removal');
+    retryRead.textContent=t('重新读取此前草稿','Retry loading drafts');
+    if(sendNotice.textContent)sendNotice.textContent=t(...noticeCopy);
+    if(status.firstChild&&statusCopy){
+      status.firstChild.nodeValue=t(...statusCopy);
+      const retry=$('.retry',status);
+      if(retry)retry.textContent=t('仍要发送','Send anyway');
+    }
+    for(const {input,row} of [...drafts,...removed.map(item=>item.draft)]){
+      if(!row.isConnected)for(const b of row.querySelectorAll('button')){
+        const words=titles.get(b);
+        if(words)label(b,t(...words));
+      }
+      input.placeholder=t('继续提问…','Ask a follow-up…');
+      if(row.classList.contains('large'))label($<HTMLButtonElement>('.enlarge',row)!,t('收起编辑','Shrink editor'));
+    }
+    for(const {card,expand} of rows.values()){
+      expand.firstChild!.nodeValue=card.classList.contains('full')?t('收起','Less'):t('展开','More');
+    }
+    if(active){updateReadingState();renderTurns();updateControls();updateUnread(true);measureCards()}
   }
   function refresh() {
     refreshFrame=0;
@@ -1409,7 +1607,7 @@
       if(key!==path) {
         receipt=null;closeReader(false);sendNotice.textContent='';
         forgetRemoval();
-        key=path;readEpoch++;selected='';waitingId='';waitingForAnswer=false;
+        key=path;readEpoch++;selected='';waitingId='';waitingForAnswer=false;stoppedId='';
         turns=[];drafts=[];rows.clear();unseen.clear();positions.clear();
         folded=false;preview.hidden=newest.hidden=empty.hidden=true;
         previewText.textContent=pickText.textContent=query.value='';
@@ -1417,12 +1615,13 @@
       }
       const e=editor();
       const m=$('main[data-slot="conversation"],main#main,main');
+      if(zh!==chinese())refreshLanguage();
       const night=dark();
       if(host.hasAttribute('data-dark')!==night) {
         host.toggleAttribute('data-dark',night);
         if(active)geometry();
       }
-      if(!key||!m||!e||!$(selector,m)||innerWidth<310||innerHeight<340) {
+      if(!key||!m||!e||!surface(m,e,key,true)||innerWidth<310||innerHeight<340) {
         closeReader(false); entry.hidden=true;return;
       }
       if(!active) {
@@ -1435,11 +1634,12 @@
       if(!next.length || !next.some(x=>x.id===selected)) {closeReader(false);return}
       const changes=next.length!==turns.length || next.some((x,i)=>{
         const y=turns[i];
-        return x.user!==y.user||x.id!==y.id||x.question!==y.question||x.promptId!==y.promptId||x.replyId!==y.replyId||x.answers.length!==y.answers.length||x.answers.some((a,j)=>a!==y.answers[j]);
+        return x.response!==y.response||x.assistant!==y.assistant||x.user!==y.user||x.id!==y.id||x.question!==y.question||x.promptId!==y.promptId||x.replyId!==y.replyId||x.answers.length!==y.answers.length||x.answers.some((a,j)=>a!==y.answers[j]);
       });
-      const generation=streaming();
+      const generation=streaming(next.at(-1));
       const stateChanged=busy!==generation;
       if(stateChanged&&!generation)waitingId='';
+      if((stateChanged&&generation)||next.at(-1)?.id!==stoppedId)stoppedId='';
       busy=generation;
       if(changes) {
         reconcile(next);
@@ -1447,15 +1647,15 @@
         // when it arrives at the tail, possibly later than its question.
         const last=next.at(-1)!,prior=turns.at(-1);
         const appended=next.at(-2)?.id===prior?.id&&!rows.has(last.id);
-        const arrived=last.id===prior?.id&&!prior.answers.length;
-        if(!last.answers.length)unseen.delete(last.id);
+        const arrived=last.id===prior?.id&&prior.response!=='ready';
+        if(last.response!=='ready')unseen.delete(last.id);
         else if(last.id!==selected&&(appended||arrived))unseen.add(last.id);
         const reset=replaceTurns(next);
         syncWaiting();watchReply();show();
         if(reset)restorePosition();
       }else if(stateChanged){
         syncWaiting();
-        if(waitingForAnswer)updateReadingState();
+        updateReadingState();
       }
       if(changes||stateChanged) {
         const nearEnd=nav.scrollHeight-nav.clientHeight-nav.scrollTop<32;
@@ -1470,13 +1670,14 @@
   function schedule(){if(!refreshFrame&&!disposed)refreshFrame=requestAnimationFrame(refresh)}
   // Streaming text changes within a known answer do not affect the question list.
   const streamObserver=new MutationObserver(records=>{
-    if(records.some(r=>r.oldValue?.split(' ').includes('result-streaming')
-      || (r.target as Element).classList.contains('result-streaming')))schedule();
+    if(records.some(r=>r.attributeName!=='class'?turns.at(-1)?.response!=='ready':
+      /(?:^|\s)result-streaming(?:\s|$)/.test(r.oldValue||'') !==
+      (r.target as Element).classList.contains('result-streaming')))schedule();
   });
   function watchReply(){
     streamObserver.disconnect();
     if(active)for(const el of turns.at(-1)?.answers??[])
-      streamObserver.observe(el,{subtree:true,attributeFilter:['class'],attributeOldValue:true});
+      streamObserver.observe(el,{subtree:true,attributeFilter:['class','src','srcset'],attributeOldValue:true});
   }
   // Some regenerations reuse both the message id and its outer elements.
   // Inspect wholesale body replacements only, never an appended token or image.
@@ -1494,6 +1695,7 @@
     positions.delete(turn.id);
     if(turn.id===selected)restorePosition();
   }
+  const structural='.result-streaming,[data-message-author-role],[data-is-streaming],'+failure;
   const observer = new MutationObserver(records=>{
     if(disposed||!validReader())return;
     if(key!==route()){schedule();return}
@@ -1506,31 +1708,40 @@
         requestAnimationFrame(resizeReader);
         clearTimeout(resizeTimer);resizeTimer=window.setTimeout(resizeReader,350);
       }
+      const tail=active?turns.at(-1):undefined;
+      // The website can fill an existing empty text node in place. Observe
+      // only the transition to actual content, not every subsequent token.
+      const waiting=tail?.response==='waiting'&&tail.assistant?.contains(node);
       if(record.type==='characterData'){
+        if(waiting)schedule();
         if(active && node.closest('[data-turn="user"],[data-message-author-role="user"],[data-message-role="user"]'))schedule();
         continue;
       }
       if(attr==='hidden'||attr==='aria-hidden'||attr==='class'||attr==='style'){
         // Ignore styling churn within Markdown, the composer and native menus.
-        if(!active||!(node.matches(selector)||node.matches('[data-message-author-role]')||
-          (main?.contains(node)&&!node.closest(selector)&&node.querySelector(selector))))continue;
-        if(attr==='class' && node.classList.contains('hidden')===record.oldValue?.split(/\s+/).includes('hidden'))continue;
+        if(!active)continue;
+        if(attr==='class' && node.classList.contains('hidden')===(record.oldValue||'').split(/\s+/).includes('hidden'))continue;
         if(attr==='style' && (node as HTMLElement).style.display!=='none' && !/display:\s*none/.test(record.oldValue||''))continue;
+        if(!(node.matches(selector)||node.matches('[data-message-author-role]')||
+          waiting||node.matches(streamMarker)||node.querySelector(streamMarker)||
+          (main?.contains(node)&&!node.closest(selector)&&node.querySelector(selector))))continue;
       }
       if(active&&main?.isConnected&&host.isConnected&&node.closest('#ds-sidebar'))continue;
-      if(record.type==='childList' && node.closest('[data-td-answer],[data-message-role="assistant"],[data-turn="assistant"]')){
+      // Hidden answers may have only a test id, or contain tool or reasoning
+      // results. Use the same message membership as the visible reader.
+      const turn=active && record.type==='childList' && node.closest<El>(selector);
+      if(turn && answerNodes.has(turn)){
         checkReplacement(node,record);
-        if(![...record.addedNodes,...record.removedNodes].some(child=>child instanceof Element &&
-          (child.matches('.result-streaming,[data-message-author-role],[data-is-streaming]') ||
-           child.querySelector('.result-streaming,[data-message-author-role],[data-is-streaming]'))))continue;
+        if(!waiting&&![...record.addedNodes,...record.removedNodes].some(child=>child instanceof Element &&
+          (child.matches(structural) || child.querySelector(structural))))continue;
       }
       schedule();
     }
   });
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
     attributeFilter:['aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
-      'aria-label','data-streaming','data-stop-generating','data-turn-id','data-message-id','data-message-author-role',
-      'hidden','aria-hidden','style','class']});
+      'aria-label','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role',
+      'hidden','aria-hidden','style','class','data-conversation-id','data-conversation']});
   observer.observe(html,{childList:true,attributes:true,attributeFilter:['class','data-theme','lang']});
   // SPA history changes can arrive before (or without) a DOM mutation.
   function onNavigation(){
@@ -1588,6 +1799,7 @@
   }
   document.addEventListener('pointerdown',dismissMenu,listen);
   document.addEventListener('focusin',dismissMenu,listen);
+  shadow.addEventListener('focusin',dismissMenu,listen);
   document.addEventListener('keydown',event=>{
     if(!active||event.key!=='Escape'||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
     if(!choices.hidden){menu(false);more.focus()}

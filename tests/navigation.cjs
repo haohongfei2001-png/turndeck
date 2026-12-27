@@ -1,0 +1,71 @@
+// The old URL, messages and receiving form can each be the last to change.
+module.exports = async (p,url,otherUrl,assert,eventually) => {
+  const root=p.locator('#turndeck-root'),entry=root.locator('.entry'),edit=root.locator('textarea').first();
+  const settle=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  const load=async (path,label)=>{
+    await p.goto(path);
+    await p.evaluate(label=>{
+      window.fixture.render=(v,part='all')=>{
+        if(part!=='form'){
+          document.querySelector('section .whitespace-pre-wrap').textContent=v+' 问题';
+          document.querySelector('section h2').textContent=v+' 回答';
+        }
+        if(part!=='text')document.querySelector('form').dataset.conversation=v;
+      };
+      window.fixture.render(label);
+      const f=document.querySelector('form'),normal=f.onsubmit;
+      window.fixture.receipts=[];
+      f.onsubmit=e=>{window.fixture.receipts.push(f.dataset.conversation);normal(e)};
+    },label);
+    await entry.click();await edit.fill(label+' only');
+    await p.waitForTimeout(110);
+  };
+  await load(otherUrl,'B');await load(url,'A');
+  await p.evaluate(path=>history.pushState({},'',path),otherUrl);
+  await p.waitForTimeout(350);
+  const blocked=async()=>{
+    await settle();
+    assert.equal(await entry.isVisible(),false);
+    assert.equal(await edit.isVisible(),false);
+    assert.equal(await p.locator('#prompt-textarea').textContent(),'');
+    assert.deepEqual(await p.evaluate(()=>fixture.receipts),[]);
+  };
+  await blocked();
+  await p.evaluate(()=>fixture.render('B','text'));
+  await blocked(); // The page is new but the old form is still connected.
+  await p.evaluate(()=>fixture.render('B','form'));
+  await entry.click();
+  await eventually(async()=>await edit.inputValue()==='B only','Original B draft was not restored');
+  assert.equal(await root.locator('.turn').first().innerText(),'B 问题');
+  // The page changes first. A submit in the same task must also be safe.
+  await p.evaluate(()=>fixture.render('A'));
+  await blocked();
+  await p.goBack();await entry.click();
+  await eventually(async()=>await edit.inputValue()==='A only','Missing A after back navigation');
+  await p.goForward();await blocked();
+  await p.goBack();await entry.click();
+  assert.equal(await edit.inputValue(),'A only');
+  await p.evaluate(path=>{history.pushState({},'',path);fixture.render('B')},otherUrl);
+  await entry.click();
+  await eventually(async()=>await edit.inputValue()==='B only','Missing B after coherent switch');
+  await edit.press('Enter');
+  await eventually(async()=>await p.evaluate(()=>fixture.receipts.length===1),'Normal B send blocked');
+  await eventually(async()=>await edit.inputValue()==='', 'Confirmed B send should clear its draft');
+  assert.deepEqual(await p.evaluate(()=>[fixture.receipts,fixture.sent]),[['B'],['B only']]);
+  console.log('PASS · URL-first, delayed composer, page-first, rapid back and correct receiving form');
+
+  // A reused, unlabelled composer must wait for new transcript evidence.
+  await p.goto(url);
+  await entry.click();await edit.fill('原会话');
+  await p.evaluate(path=>history.pushState({},'',path),otherUrl);
+  await settle();
+  await p.evaluate(()=>document.querySelector('main').append(document.createElement('span')));
+  await settle();assert.equal(await entry.isVisible(),false);
+  await p.evaluate(()=>{
+    document.querySelector('section [data-message-id]').dataset.messageId='msg-b';
+    document.querySelector('section .whitespace-pre-wrap').textContent='另一个对话';
+  });
+  await entry.click();await eventually(async()=>await edit.inputValue()==='','Unexpected draft on B');
+  assert.equal(await root.locator('.turn').first().innerText(),'另一个对话');
+  console.log('PASS · an unrelated mutation cannot release a stale unlabelled composer');
+};

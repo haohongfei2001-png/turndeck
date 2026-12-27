@@ -1,0 +1,135 @@
+// Synthetic transcripts. A native progress indicator, a receipt and an
+// unread answer have separate lifetimes, including while reading old turns.
+module.exports = async (p,url,otherUrl,assert,eventually) => {
+  await p.goto(url);
+  const root=p.locator('#turndeck-root'), entry=root.locator('.entry');
+  const cards=root.locator('.turn'),drafts=root.locator('textarea'),send=root.locator('[data-td-send]');
+  const values=()=>drafts.evaluateAll(els=>els.map(e=>e.value));
+  const sent=()=>p.evaluate(()=>window.fixture.sent);
+  const settle=()=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))));
+  await entry.click();
+  await cards.first().click();
+  await drafts.first().fill('第一条');
+  await root.locator('[data-td-add]').click();
+  await drafts.last().fill('下一条');
+  await p.evaluate(()=>{
+    const list=document.querySelector('#thread-list');
+    const original=list.lastElementChild;
+    const stale=original.cloneNode(true);
+    stale.hidden=true;
+    stale.dataset.turnId='inactive';
+    stale.querySelector('[data-message-id]').dataset.messageId='inactive-message';
+    stale.querySelector('.markdown').classList.add('result-streaming');
+    list.append(stale);
+    document.querySelector('main header').insertAdjacentHTML('beforeend','<span data-is-streaming="true">其他区域</span>');
+    original.querySelector('.markdown').insertAdjacentHTML('beforeend','<div hidden><span data-is-streaming="true"></span></div>');
+    window.fixture.mark=on=>original.querySelector('.markdown').classList.toggle('result-streaming',on);
+    window.fixture.part=(role,text='')=> {
+      const copy=list.querySelector('[data-turn="user"]').cloneNode(true);
+      const id='part-'+list.children.length;
+      copy.dataset.testid='conversation-turn-'+id;
+      copy.dataset.turn=role;
+      copy.dataset.turnId=id;
+      const msg=copy.querySelector('[data-message-id]');
+      msg.dataset.messageId='message-'+id;
+      msg.dataset.messageAuthorRole=role;
+      const body=msg.firstElementChild;
+      if(role!=='user')body.className='markdown';
+      body.textContent=text;
+      list.append(copy);
+      return body;
+    };
+    document.querySelector('form').onsubmit=e=>{
+      e.preventDefault();
+      const editor=document.querySelector('#prompt-textarea'),text=editor.innerText;
+      editor.replaceChildren();
+      window.fixture.sent.push(text);
+      window.fixture.part('user',text);
+      window.fixture.part('reasoning','思考中');
+      window.fixture.part('tool','查询结果');
+    };
+  });
+  await settle();
+  assert.ok(await send.first().isEnabled(),'Inactive or unrelated markers must not lock the composer');
+  await p.evaluate(()=>window.fixture.mark(true));
+  await eventually(async()=>await send.first().isDisabled(),'A real background reply must lock the composer');
+  await p.evaluate(()=>window.fixture.mark(false));
+  await eventually(async()=>await send.first().isEnabled(),'Background generation ended');
+  await send.first().click();
+  await cards.nth(3).waitFor();
+  await p.waitForTimeout(180);
+  assert.deepEqual(await values(),['第一条','下一条']);
+  assert.equal(await root.locator('.new').count(),0);
+  await drafts.last().press('Enter');
+  assert.deepEqual(await sent(),['第一条']);
+  await p.evaluate(()=>{
+    const body=window.fixture.part('assistant');
+    body.parentElement.parentElement.removeAttribute('data-turn');
+    body.innerHTML='<button>复制</button><span hidden>隐藏</span><p> </p>';
+    window.fixture.body=body;
+  });
+  await cards.last().click();
+  await root.locator('.awaiting').waitFor();
+  await cards.first().click();
+  await p.waitForTimeout(160);
+  assert.deepEqual(await values(),['第一条','下一条']);
+  assert.equal(await root.locator('.new').count(),0);
+  assert.ok(await send.last().isDisabled());
+  await p.evaluate(()=>window.fixture.body.querySelector('p').firstChild.data='真实回答');
+  await eventually(async()=>(await values()).join()==='下一条','In-place text should confirm only the matching draft');
+  await root.locator('.turn.new').waitFor();
+  await cards.last().click();
+  await cards.first().click();
+  assert.ok(await send.first().isEnabled());
+  await send.first().click();
+  await cards.nth(4).waitFor();
+  await p.evaluate(()=>{window.fixture.body=window.fixture.part('assistant')});
+  await drafts.first().press('Escape');
+  await entry.click();
+  await settle();
+  assert.deepEqual(await values(),['下一条'],'An empty late reply cannot clear a draft');
+  await p.evaluate(()=>window.fixture.body.innerHTML='<img>');
+  await settle();
+  assert.deepEqual(await values(),['下一条']);
+  await p.evaluate(()=>window.fixture.body.firstChild.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E');
+  await eventually(async()=>(await values()).join()==='','Media-only response should count even after re-entry');
+  await cards.last().click();
+  await cards.first().click();
+  await drafts.first().fill('最后一条');
+  await send.first().click();
+  await cards.nth(5).waitFor();
+  await p.evaluate(()=>window.fixture.part('assistant').innerHTML='<div role="alert">网页出错</div>');
+  await entry.waitFor();
+  await entry.click();
+  assert.deepEqual(await values(),['最后一条']);
+  assert.equal(await root.locator('.new').count(),0);
+  assert.deepEqual(await sent(),['第一条','下一条','最后一条']);
+  console.log('PASS · active-only progress, tool and empty replies, in-place text, media-only late receipt and failure recovery');
+
+  // Stop before the first actual token. Even an active progress marker must
+  // leave the original text recoverable if the user interrupts generation.
+  await drafts.first().fill('未收回答时停止');
+  await send.first().click();
+  await cards.nth(6).waitFor();
+  await p.evaluate(()=>{
+    const button=document.querySelector('form button');
+    button.dataset.testid='stop-button';
+    button.ariaLabel='停止生成';button.disabled=false;
+    button.onclick=e=>{
+      e.preventDefault();
+      button.dataset.testid='send-button';
+      button.ariaLabel='发送提示';button.disabled=true;
+    };
+  });
+  const stop=root.locator('.dock button[aria-label="停止生成"]');
+  await stop.waitFor();
+  await p.waitForTimeout(180);
+  assert.deepEqual(await values(),['未收回答时停止']);
+  assert.equal(await root.locator('.new').count(),0);
+  await stop.click();
+  await entry.waitFor();await entry.click();
+  assert.deepEqual(await values(),['未收回答时停止']);
+  assert.ok(await send.first().isEnabled());
+  assert.deepEqual(await sent(),['第一条','下一条','最后一条','未收回答时停止']);
+  console.log('PASS · stop before content keeps the unconfirmed draft and permits another manual request');
+};

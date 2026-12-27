@@ -25,9 +25,13 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
     add.click();
   },otherUrl);
   await panel.waitFor({state:'hidden'});
+  await page.waitForTimeout(350);
+  assert.equal(await entry.isVisible(),false,'A stale transcript must not reopen after a URL-only switch');
+  await page.evaluate(()=>window.fixture.loadThread());
   await entry.click();
   assert.equal(await draft.first().inputValue(),'');
   await page.goBack();
+  await page.evaluate(()=>window.fixture.loadThread());
   await entry.click();
   await eventually(async()=>(await texts()).join() === 'A edited,B,C','Keep the last keystroke with its own conversation');
   await page.reload();
