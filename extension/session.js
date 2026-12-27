@@ -68,7 +68,9 @@ function project(record,keep,staged){
   const result={...(record.from?{from:record.from}:{}),items:keep.map(i=>record.items[i]),expires:keep.map(i=>expires[i]),
     ids:keep.map(i=>ids[i]),sources:keep.map(i=>record.quotes?.includes(i)?record.sources?.[i]??null:null),
     until,...(staged?{staged}:{})};
-  for(const key of flags)result[key]=keep.flatMap((old,i)=>record[key]?.includes(old)?[i]:[]);
+  // Reindex every marker, including multiple attachments in a single row.
+  const indexes=new Map(keep.map((old,i)=>[old,i]));
+  for(const key of flags)result[key]=(record[key]||[]).filter(i=>indexes.has(i)).map(i=>indexes.get(i));
   return result;
 }
 // If even a shrinking write fails, quarantine only the obsolete identities.
@@ -264,7 +266,7 @@ async function recoverSpace(slot,record,staged,originalIds){
   current.ids.forEach((id,i)=>{
     const j=oldIds.indexOf(id);
     const same=j>=0&&previous.items[j]===current.items[i]&&previous.expires[j]===current.expires[i]&&
-      flags.every(k=>!!previous[k]?.includes(j)===current[k].includes(i))&&
+      flags.every(k=>(previous[k]||[]).filter(n=>n===j).length===current[k].filter(n=>n===i).length)&&
       JSON.stringify(previous.sources?.[j]??null)===JSON.stringify(current.sources[i]);
     (same?keep:attempt).push(i);
   });

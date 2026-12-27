@@ -21,9 +21,19 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     return Number(getComputedStyle(button).opacity)>0&&
       button.contains(button.getRootNode().elementFromPoint(b.x+b.width/2,b.y+b.height/2));
   });
+  const clearTarget=()=>source.evaluate(el=>{
+    const card=el.closest('.card'),button=el.getBoundingClientRect(),style=getComputedStyle(el);
+    const text=card.querySelector('.turn span').getBoundingClientRect();
+    const glyph=el.querySelector('svg').getBoundingClientRect();
+    return button.width>=24&&button.height>=24&&button.left>=card.closest('nav').getBoundingClientRect().left-0.5&&
+      (button.right<=text.left+0.5||card.classList.contains('tall')&&
+        button.right<=card.querySelector('.expand').getBoundingClientRect().left)&&
+      (style.backgroundColor!=='rgba(0, 0, 0, 0)'||glyph.right<=card.getBoundingClientRect().left);
+  });
   await drafts.first().click();
   assert.equal(await actionable(),false);
   await turns.first().focus();assert.ok(await actionable(),'Keyboard focus must reveal the original question action');
+  assert.ok(await clearTarget(),'The original action must clear the text and remain legible over the focus ring');
   await drafts.first().click();await turns.first().hover();
   assert.ok(await actionable(),'Hover must reveal the original question action');
   assert.deepEqual(await geometry(),initial,'Revealing the action must not shift any question');
@@ -47,6 +57,9 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await page.mouse.click(card.x+40,box.y-4);
   assert.equal(await toggle.getAttribute('aria-expanded'),'true','The fade intercepted a click on the question');
   assert.equal(await turns.nth(1).getAttribute('aria-current'),'true');
+  await nav.evaluate(el=>el.scrollTop+=180);
+  await turns.nth(1).evaluate(el=>el.focus({preventScroll:true}));
+  assert.ok(await actionable()&&await clearTarget(),'Keep both controls reachable when a long original is scrolled');
   await toggle.click();
   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
   console.log('PASS · repeated originals, stable selection, RTL line endings and sticky disclosure hit testing');

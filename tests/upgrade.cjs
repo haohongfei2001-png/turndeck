@@ -81,14 +81,24 @@ async function check(context, live, staged) {
   const worker = await installed(context);
   const old = await identity(worker);
   assert.equal(old.version,manifest(previous).version);
+  const scroll=page.locator('#scroll');
+  await scroll.evaluate(n=>n.scrollTop=315);
+  await page.waitForFunction(()=>document.querySelector('#scroll').scrollTop===315);
   // Test the actual predecessor, including a same-number unpacked rebuild.
   await draft.fill('升级前写的第一份');
   await root.locator('[data-td-add]').click();
   await panel.locator('textarea').last().fill('另一份未发稿');
+  const picker=page.waitForEvent('filechooser');
+  await root.locator('.attach').last().click();
+  await (await picker).setFiles({name:'fixture-private.txt',mimeType:'text/plain',buffer:Buffer.from('test file')});
+  await root.locator('.draft-file').waitFor();
   const saved=()=>worker.evaluate(async()=>Object.entries(await chrome.storage.local.get(null))
-    .some(([key,v])=>key.startsWith('draft.')&&v.items?.[1]==='另一份未发稿'));
+    .some(([key,v])=>key.startsWith('draft.')&&v.items?.[1]==='另一份未发稿'&&v.files?.includes(1)&&
+       !JSON.stringify(v).includes('fixture-private.txt')));
   for(let i=0;i<80&&!await saved();i++)await page.waitForTimeout(40);
   assert.ok(await saved(),'The old build must persist both drafts before upgrade');
+  await page.waitForFunction(()=>document.querySelector('#scroll').scrollTop===315);
+  await page.waitForTimeout(300);
   console.log('Loaded previous reader',old.version);
 
   // A stable unpacked path keeps the extension identity. Replace only our temporary copy.
@@ -126,6 +136,11 @@ async function check(context, live, staged) {
   await panel.locator('textarea').nth(1).waitFor();
   assert.deepEqual(await panel.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),
     ['升级前写的第一份','另一份未发稿']);
+  await root.locator('.draft').last().locator('.draft-file.missing').waitFor();
+  assert.ok(await root.locator('.send').last().isDisabled());
+  assert.equal(await panel.locator('.turn').first().getAttribute('aria-current'),'true');
+  await page.waitForFunction(()=>Math.abs(document.querySelector('#scroll').scrollTop-315)<4);
+  console.log('PASS · selected answer, original reading position and attachment ownership survive upgrade');
   console.log('PASS · split preference and both unsent drafts restored from',old.version_name);
   await draft.fill('升级后继续编辑');
   const next = await identity(await installed(context));

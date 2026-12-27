@@ -16,7 +16,7 @@
   type El = HTMLElement;
   type Turn = {id: string; question: string; user: El; answers: El[]; promptId?: string; replyId?: string;
     assistant?: El; segments?: El[]; shared?: Turn[]; ambiguous?: boolean; response?: 'waiting'|'ready'|'failed'};
-  type Draft = {originalOnly?:boolean;storageId:string;pageOnly?:boolean;awaitingDelivery?:string;expires:number; quote?:Quote|null; source?:QuoteSource; files?:File[]|null; filesMissing?:boolean; order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
+  type Draft = {originalOnly?:boolean;storageId:string;pageOnly?:boolean;awaitingDelivery?:string;expires:number; quote?:Quote|null; source?:QuoteSource; files?:File[]|null; filesMissing?:number; order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
   type Policy={epoch:string;prior?:string;enabled:boolean};
   type PolicyListener=(message:Policy&{op:string},sender:{id?:string;tab?:unknown})=>void;
   type Session = {id?:string; onMessage?:{addListener(fn:PolicyListener):void;removeListener(fn:PolicyListener):void}; sendMessage(message: unknown): Promise<unknown>};
@@ -275,13 +275,20 @@
     .composer-note { text-align:start; padding:4px 6px; overflow-wrap:anywhere }
     .composer-note:enabled { color:var(--accent) }
     .composer-note:disabled { opacity:1 }
-    .source-action { position:absolute; left:calc(1px - var(--pad)); top:50%; transform:translateY(-50%);
-      width:calc(var(--pad) + var(--inset) - 2px); height:30px; color:var(--muted);
-      opacity:0; pointer-events:none; border-radius:7px }
-    .source-action svg { width:15px; height:15px }
+    /* Keep the glyph legible across the bubble edge and keyboard outline.
+       The target fits inside the rail padding and never covers the first glyph. */
+    .source-action { --radius:clamp(12px,var(--pad) - 2px,14px);
+      position:absolute; left:calc(0px - var(--radius)); top:50%; transform:translateY(-50%);
+      width:calc(2 * var(--radius)); height:calc(2 * var(--radius));
+      border-radius:50%; background:var(--surface); color:var(--muted);
+      border:1px solid var(--edge); box-shadow:var(--shadow); opacity:0; pointer-events:none }
+    .source-action svg { width:16px; height:16px }
+    .source-action:enabled:hover,.source-action:enabled:active { background:var(--shade); color:var(--ink) }
     .card.selected:is(:hover,:focus-within) .source-action { opacity:1; pointer-events:auto }
-    .card.selected:is(:hover,:focus-within):has(.source-action) .turn:is(.new,.busy):before { opacity:0 }
-    .card.tall .source-action { left:0; top:22px; width:var(--inset) }
+    .card.selected:not(.tall):is(:hover,:focus-within):has(.source-action) .turn:is(.new,.busy):before { opacity:0 }
+    /* Expanded questions already have a sticky footer. Share its clear space. */
+    .card.full.tall .source-action { position:sticky; grid-area:1 / 1; justify-self:start; align-self:end;
+      left:auto; top:auto; bottom:8px; transform:none; margin:0 0 8px calc(var(--inset) - 5px); z-index:1 }
     .card:not(.selected) .source-action { display:none }
     .settings,.need,.material,.older { display:flex; align-items:center; color:var(--accent);
       font-size:13px; max-width:100%; min-height:30px; padding:4px 8px; gap:6px; overflow-wrap:anywhere }
@@ -1374,8 +1381,9 @@
     const items=retained.map(d=>d.input.value);
     const expires=retained.map(d=>d.expires);deadlines.set(key,expires);
     const quotes=retained.flatMap((d,i)=>d.quote!==undefined?[i]:[]);
-    // Preserve missing-file warnings across reloads without storing filenames or bytes.
-    const files=retained.flatMap((d,i)=>hasFiles(d)?[i]:[]);
+    // One index per file. Keep counts across repeated reloads without saving
+    // filenames, types, upload identifiers or file contents. v3 wrote one index per row.
+    const files=retained.flatMap((d,i)=>Array<number>((d.files?.length??0)+(d.filesMissing??0)).fill(i));
     fileRows.set(key,files);
     const pendingItems=retained.flatMap((d,i)=>needsReview(d)?[i]:[]);
     pendingRows.set(key,pendingItems);
@@ -1448,7 +1456,7 @@
     let copies=unreadable.has(key)?[]:localCopies;
     const flagged=pendingRows.get(key)??[];
     const localFlags=keep?keep.flatMap((old,i)=>flagged.includes(old)?[i]:[]):flagged;
-    const localFiles=keep?keep.flatMap((old,i)=>fileMarkers.includes(old)?[i]:[]):fileMarkers;
+    const localFiles=keep?keep.flatMap((old,i)=>fileMarkers.filter(j=>j===old).map(()=>i)):fileMarkers;
     let files=localFiles;
     let list=unreadable.has(key)?undefined:local;
     let expires=localDates, quotes=localQuotes, waiting:number[]=list?localFlags:[], failed=false;
@@ -1458,7 +1466,7 @@
       if(!merge){
         if(local?.length)for(const text of local)makeDraft(text,false,true);else makeDraft();
         for(const [i,id] of localIds.entries())if(drafts[i])restoreWarning(drafts[i],id);
-        for(const i of files)if(drafts[i])showFiles(drafts[i],null);
+        restoreFiles(files);
         for(const i of quotes)if(drafts[i])restoreQuote(drafts[i],localSources[i]);
         for(const [i,until] of expires.entries())if(drafts[i])drafts[i].expires=until;
         for(const i of localCopies)if(drafts[i])keepOriginal(drafts[i]);
@@ -1527,14 +1535,14 @@
       for(const [i,id] of localIds.entries())if(i<start)restoreWarning(drafts[i],id);
       for(const i of localCopies)if(i<start)keepOriginal(drafts[i]);
       for(const i of localFlags)if(i<start)drafts[i].awaitingDelivery=normalized(drafts[i].input.value);
-      for(const i of localFiles)if(drafts[i])showFiles(drafts[i],null);
+      restoreFiles(localFiles);
       for(const i of localQuotes)if(drafts[i])restoreQuote(drafts[i],localSources[i]);
       for(const [i,until] of localDates.entries())if(i<start)drafts[i].expires=until;
     }
     for(const [i,id] of ids.entries())if(drafts[start+i])restoreWarning(drafts[start+i],id);
     for(const i of copies)if(drafts[start+i])keepOriginal(drafts[start+i]);
     for(const i of waiting)if(drafts[start+i])drafts[start+i].awaitingDelivery=normalized(drafts[start+i].input.value);
-    for(const i of files)if(drafts[start+i])showFiles(drafts[start+i],null);
+    restoreFiles(files,start);
     for(const i of quotes)if(drafts[start+i])restoreQuote(drafts[start+i],sources[i]);
     for(const [i,until] of expires.entries())if(drafts[start+i])drafts[start+i].expires=until;
     if(!merge&&!stored)resumePrivateEditors();
@@ -1814,6 +1822,7 @@
   }
   function drop(draft:Draft) {
     if(repairing===draft)repairing=undefined;
+    if(stagedUpload?.draft===draft)stagedUpload=undefined;
 
     $('.quote-choice',draft.row)?.remove();
     if(receipt?.draft===draft)receipt=null;
@@ -2065,6 +2074,7 @@
   let repairing:Draft|undefined;
   function materialChanged(d:Draft){
     dismissReview();
+    if(stagedUpload?.draft===d)stagedUpload=undefined;
     if(receipt?.draft===d)receipt=null;
     markEdit(d);
     updateControls();save();
@@ -2300,7 +2310,16 @@
   const attachPath='M5 12h14M12 5v14';
   function hasFiles(d:Draft){return d.files!==undefined||!!d.filesMissing}
   const fileLabels=new WeakMap<El,Copy>();
-  function showFiles(d:Draft,files?:File[]|null,missing=files===null){
+  function restoreFiles(markers:number[],offset=0){
+    const counts=new Map<number,number>();
+    for(const i of markers)counts.set(i,(counts.get(i)??0)+1);
+    for(const [i,count] of counts)if(drafts[i+offset])showFiles(drafts[i+offset],null,count);
+  }
+  function missingFiles(count:number){
+    return count>1?t('还需补附 '+count+' 个文件','Reattach '+count+' more files'):
+      t('请重新添加附件','Reattach missing files');
+  }
+  function showFiles(d:Draft,files?:File[]|null,missing=0){
     d.files=files;d.filesMissing=missing;
     for(const item of all('.draft-file',d.row))item.remove();
     const name:Copy=hasFiles(d)?['发送此稿和附件','Send this draft with attachments']:
@@ -2308,15 +2327,15 @@
     titles.set(d.send,name);label(d.send,t(...name));
     const row=(file?:File,index=-1)=>{
       const chip=create('div',file?'draft-file':'draft-file missing');
-      const title=file?.name||t('请重新添加附件','Reattach missing files');
+      const title=file?.name||missingFiles(missing);
       const text=create('span','file-name');text.dir='auto';text.title=title;
       const suffix=file?.name.match(/(\.[^.\s]{1,16})$/)?.[1]||'';
       text.append(create('span','file-stem',suffix?title.slice(0,-suffix.length):title));
       if(suffix)text.append(create('span','file-extension',suffix));
-      const remove=button(['移除附件','Remove attachment'],'M6 6l12 12M6 18L18 6',()=>{
-        if(!chip.isConnected||!editable(d)||d.row.hidden||d.files!==files)return;
+      const remove=button(file?['移除附件','Remove attachment']:['移除待补附件','Discard missing attachments'],'M6 6l12 12M6 18L18 6',()=>{
+        if(!chip.isConnected||!editable(d)||!draftInView(d)||d.files!==files)return;
         const next=files?.filter((_,i)=>i!==index);
-        const lost=!!file&&missing;
+        const lost=file?missing:0;
         showFiles(d,next?.length?next:lost?null:undefined,lost);
         materialChanged(d);
       });
@@ -2358,7 +2377,8 @@
       if(!editable(d)||!draftInView(d))return;
       editing=d;
       const files=list?[...list]:[];
-      const incomplete=!files.length||(expected!==undefined&&files.length!==expected);
+      const incomplete=Math.max(0,(d.filesMissing??0)-files.length,
+        (expected??files.length)-files.length,files.length?0:1);
       const next=[...(d.files??[]),...files];
       const e=editor();
       if(e&&guestPhotosOnly(e)&&!photoSet(next)){
@@ -2418,13 +2438,16 @@
   function uploadStatus(node:El){
     if(hasState(node,failedFile))return 'failed';
     let waiting=hasState(node,uploadingFile);
-    for(const el of [node,...all('[data-upload-status]',node)]){
-      const value=el.dataset.uploadStatus;
-      if(value===undefined||/^(ready|done|complete|completed|uploaded|success|succeeded)$/i.test(value))continue;
+    let ready=node.dataset.uploaded==='true'||!!(node.matches('[data-composer-image-attachment]')&&
+      $('img[data-composer-image-attachment-preview]',node));
+    for(const value of [node.dataset.uploadStatus??node.dataset.status,
+      ...all('[data-upload-status]',node).map(el=>el.dataset.uploadStatus)]){
+      if(value===undefined)continue;
+      if(/^(ready|done|complete|completed|uploaded|success|succeeded)$/i.test(value)){ready=true;continue}
       if(!/^(uploading|pending|processing|queued|scanning|loading)$/i.test(value))return 'failed';
       waiting=true;
     }
-    return waiting?'waiting':'ready';
+    return waiting?'waiting':ready?'ready':'unknown';
   }
   const hasState=(node:El,selector:string)=>node.matches(selector)||!!$(selector,node);
   const fileNameMatches=(pill:El,file:File)=>{
@@ -2435,7 +2458,8 @@
   };
   // The browser file picker is per draft. Only an intentional send presents
   // its files to the site. Never retry a failed import via a second route.
-  function upload(e:El,files:File[]){
+  type FileCheck=()=> 'waiting'|'ready'|'failed';
+  function upload(e:El,files:File[]):FileCheck|undefined{
     const owner=form(e),data=new DataTransfer();
     for(const file of files)data.items.add(file);
     const fields=fileFields(owner);
@@ -2457,7 +2481,10 @@
     }else{
       e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
     }
-    let captured:El[]|undefined,seen=0;
+    // Bind each position as soon as its chip appears, not when the last file
+    // finishes. Two different files can have the very same display name.
+    const captured:{node:El;fileId?:string;uploadId?:string}[]=[];
+    const repeated=new Set(files.map(f=>f.name)).size!==files.length;
     const started=performance.now();
     return ()=>{
       if(form(e)!==owner)return 'failed';
@@ -2465,21 +2492,33 @@
       const selected=fileFields(owner).flatMap(f=>[...(f.files||[])]);
       if(selected.length&&(selected.length!==files.length||selected.some((f,i)=>f!==files[i])))return 'failed';
       const states=chips.map(uploadStatus);
-      // ChatGPT can upload a photo before creating its first preview.
-      // While the picker owns this transaction, keep the cancellable upload
-      // deadline. A missing, changed or replaced preview never counts as ready.
-      const awaitingPhoto=!seen&&!chips.length&&field?.dataset.octaneNativeImagePickerSource==='photos'&&
+      if(chips.length<captured.length||chips.length>files.length||states.includes('failed'))return 'failed';
+      for(const [i,node] of chips.entries()){
+        const pinned=captured[i]??(captured[i]={node});
+        const {fileId,uploadId}=node.dataset;
+        if(pinned.node!==node||pinned.fileId&&pinned.fileId!==fileId||pinned.uploadId&&pinned.uploadId!==uploadId)return 'failed';
+        if(fileId)pinned.fileId=fileId;
+        if(uploadId)pinned.uploadId=uploadId;
+      }
+      // The native photo picker can take longer than four seconds to
+      // produce its first preview. Retain the cancellable upload deadline.
+      const awaitingPhoto=!chips.length&&field?.dataset.octaneNativeImagePickerSource==='photos'&&
         field.isConnected&&fileFields(owner).includes(field);
-      if(chips.length<seen||chips.length>files.length||states.includes('failed')||
-        chips.length!==files.length&&!awaitingPhoto&&performance.now()-started>4000||
-        captured?.some((p,i)=>p!==chips[i]))return 'failed';
-      seen=chips.length;
-      if(chips.length!==files.length||states.includes('waiting'))return 'waiting';
+      const unresolved=performance.now()-started>4000?'failed':'waiting';
+      if(chips.length!==files.length)return awaitingPhoto?'waiting':unresolved;
+      if(states.includes('waiting'))return 'waiting';
+      // A filename alone is insufficient. The guest photo picker uses a
+      // dedicated preview instead of an upload status.
+      if(!states.every(state=>state==='ready'))return unresolved;
       if(!chips.every((p,i)=>fileNameMatches(p,files[i])))return 'failed';
-      captured=chips;
+      if(repeated&&selected.length!==files.length)return 'failed';
       return 'ready';
     };
   }
+  // Only a cancelled, never-submitted transfer can be resumed. Nothing is
+  // persisted or scheduled, and the site must still hold this exact import.
+  let stagedUpload:{draft:Draft;editor:El;check:FileCheck;configuration:string;version:string;
+    from:string;account:string;audience:string;files:File[];quote?:Quote|null}|undefined;
   let abortUpload:(()=>void)|undefined;
   const cancelUpload=create('button','cancel-upload',t('取消发送','Cancel send'));
   cancelUpload.type='button';
@@ -2510,6 +2549,15 @@
     sendNoticeTimer=window.setTimeout(()=>sendNotice.textContent='',8000);
   }
   const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
+  // Give the website's input handlers and observers a rendering turn. A
+  // throttled tab retains the original timeout. Both paths recheck the full
+  // destination, text and material state before considering a native click.
+  function afterNativeInput(){
+    return new Promise<void>(resolve=>{
+      const frame=requestAnimationFrame(()=>{clearTimeout(timer);resolve()});
+      const timer=window.setTimeout(()=>{cancelAnimationFrame(frame);resolve()},45);
+    });
+  }
   function composerText(e:El){
     const copy=withoutSuggestion(e);
     const value=copy?promptText(copy):e instanceof HTMLTextAreaElement?e.value:e.innerText;
@@ -2553,6 +2601,8 @@
     const e=editor();
     if(!e||!composer||!pending&&(occupied(e)||nativeQuote(e))){
       const message=!e||!composer?t('输入暂不可用，可继续写','Composer unavailable. Keep writing.'):
+        stagedUpload?.editor===e&&hasAttachments(e)&&!populated(e)&&stagedUpload.check()!=='failed'?
+          t('发送已取消，可从原稿继续','Cancelled. Resume from the same draft.'):
         nativeQuote(e)?t('原输入框已有引用','Original composer contains a quote'):
         hasAttachments(e)?t('原输入框已有附件','Original composer contains attachments'):
         t('原输入框有未处理的内容','Original composer already in use');
@@ -2702,7 +2752,7 @@
     return last?JSON.stringify([last.promptId||last.id,last.question,last.replyId,
       last.answers.map(a=>[a.dataset.transcriptKey,a.dataset.messageId,$('[data-message-id]',a)?.dataset.messageId])]):'';
   }
-  function offerReview(d:Draft,from:string,text:string){
+  function offerReview(d:Draft,from:string,text:string,reveal=true){
     const button=create('button','check-delivery',t('核对原对话','Check original chat'));
     button.type='button';
     const quote=d.quote, files=d.files, user=account, attempt=sendAttempt, previous=receipt;
@@ -2723,7 +2773,7 @@
     // Reuse the send slot. Removing an extra row on pointerdown could move
     // Add out from under the pointer before its click reaches the button.
     d.send.after(button);
-    button.scrollIntoView({block:'nearest',inline:'nearest'});
+    if(reveal)button.scrollIntoView({block:'nearest',inline:'nearest'});
   }
   // A Web Lock is shared by same-origin tabs and dies with the document.
   // Never queue a send. The successful click can be acknowledged before
@@ -2771,7 +2821,13 @@
     if(configPending()){
       notify(['请先完成原页操作','Complete the action on the original page first']);return;
     }
-    if(!e||!boundComposer(e)||occupied(e)||nativeQuote(e)) {
+    const resume=stagedUpload;
+    const reuse=!!e&&!!resume&&resume.editor===e&&resume.draft===d&&resume.files===files&&resume.quote===quote&&
+      resume.account===user&&resume.from===from&&resume.audience===destination&&resume.version===version&&
+      resume.configuration===configState()&&hasAttachments(e)&&resume.check()!=='failed';
+    const blocked=(el:El)=>reuse?unavailable(el)||populated(el)||!quoteMatches(el,d)||resume.check()==='failed':
+      occupied(el)||!!nativeQuote(el);
+    if(!e||!boundComposer(e)||blocked(e)) {
       notify(['请查看原输入框。草稿已保留。','Check the original composer. Your draft is safe.']);
       return;
     }
@@ -2807,19 +2863,20 @@
         return;
       }
       if(!boundComposer(e)||configState()!==configuration||
-          occupied(e)||nativeQuote(e)||configPending()||streaming()||!navigator.onLine)return;
+          blocked(e)||configPending()||streaming()||!navigator.onLine)return;
       if(!validDestination())return;
       const unchanged=()=>current()&&boundComposer(e)&&!streaming()&&navigator.onLine&&
         !configPending()&&configState()===configuration&&validDestination();
       if(files?.length&&guestPhotosOnly(e)&&!photoSet(files)){notify(guestLimit);return}
-      if(quote!==undefined&&!await attachQuote(e,d,unchanged)){
+      if(!reuse&&quote!==undefined&&!await attachQuote(e,d,unchanged)){
         if(current())explainQuote(d);
         return;
       }
-      if(!unchanged()||!quoteMatches(e,d)||occupied(e))return;
+      if(!unchanged()||!quoteMatches(e,d)||(reuse?blocked(e):occupied(e)))return;
       let materialOK=()=>!hasAttachments(e);
+      stagedUpload=undefined;
       if(files?.length){
-        const check=upload(e,files);
+        const check=reuse?resume.check:upload(e,files);
         if(!check){
           notify(['当前输入框不支持这组附件，未发送。','Unsupported attachments. Nothing sent.']);return;
         }
@@ -2839,6 +2896,10 @@
         }
         if(!current())return;
         abortUpload=undefined;updateControls();
+        if(cancelled&&state!=='failed'&&unchanged()&&quoteMatches(e,d)&&!populated(e)&&
+            fileChips(e).length===files.length&&check()!=='failed'){
+          stagedUpload={draft:d,editor:e,check,configuration,version,from,account:user,audience:destination,files,quote};
+        }
         if(cancelled||state!=='ready'||!unchanged()){
           notify(cancelled?['已取消发送，草稿已保留。','Send cancelled. Draft kept.']:
             ['未能确认全部附件，未发送。','Could not verify all attachments. Nothing sent.']);return;
@@ -2865,8 +2926,8 @@
       // A throttled tab can stretch 32 short polls into several seconds.
       // Bound the wait for a usable native control, not the website's reply.
       const deadline=performance.now()+(files?.length?10000:1500);
-      while(performance.now()<deadline) {
-        await delay(45);
+      for(let first=true;performance.now()<deadline;first=false) {
+        await (first?afterNativeInput():delay(45));
         if(!current())return;
         if(performance.now()>deadline)break;
         const send=nativeSubmit(e);
@@ -2928,6 +2989,10 @@
     } finally {
       monitor.disconnect();
       if(attempt===sendAttempt && pending===d){
+        // Expose the safe action immediately after an unverified upload.
+        // Do not scroll the reader or pull focus from another draft.
+        if(clicked&&files?.length&&current()&&needsReview(d)&&!deliveryReview)
+          offerReview(d,from,text,false);
         abortUpload=undefined;pending=null;
         if(files?.length)fileStatus(d,clicked?['待核对','Check delivery']:['未发送','Not sent']);
         updateControls();if(active)syncComposer();
@@ -3708,7 +3773,7 @@
     }
     if(focus){void view(false);entry.focus({preventScroll:true})}
     // Keep the editors alive for undo and re-entry, off the page tree.
-    abortUpload=undefined;cancelUpload.remove();
+    abortUpload=undefined;stagedUpload=undefined;cancelUpload.remove();
     scopeNotice.remove();write.remove();
     main=scroller=composer=null;
     if(pending&&route()===key)reportSend(needsReview(pending)?unconfirmed:
@@ -3745,7 +3810,7 @@
       const retry=deliveryReview?.button;
       if(retry)retry.textContent=t('核对原对话','Check original chat');
     }
-    for(const {input,row,quote,source,pageOnly} of [...drafts,...removed.map(item=>item.draft)]){
+    for(const {input,row,quote,source,pageOnly,filesMissing} of [...drafts,...removed.map(item=>item.draft)]){
       describeRetention(input,pageOnly);
       if(!row.isConnected)for(const b of row.querySelectorAll('button')){
         const words=titles.get(b);
@@ -3762,7 +3827,7 @@
         const words=fileLabels.get(el);if(words)el.textContent=t(...words);
       }
       const lost=$('.draft-file.missing span',row);
-      if(lost)lost.textContent=lost.title=t('请重新添加附件','Reattach missing files');
+      if(lost)lost.textContent=lost.title=missingFiles(filesMissing??0);
       const choice=$('.quote-choice',row);
       if(choice){
         $('.replace',choice)!.textContent=t('替换引用','Replace');

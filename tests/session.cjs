@@ -101,7 +101,7 @@ module.exports = async function verifySession() {
   const transfer=(tab,op,extra={})=>new Promise(resolve=>
     receive({op,key,scope:alternate,...extra},{...sender,tab:{id:tab}},resolve));
   const expires=[now+50000,now+86400000];
-  await transfer(200,'save',{items:['expire','keep'],expires,quotes:[0,1],files:[1],pending:[1],sources:[{...source,text:'expired fragment'},source]});
+  await transfer(200,'save',{items:['expire','keep'],expires,quotes:[0,1],files:[0,1,1],pending:[1],sources:[{...source,text:'expired fragment'},source]});
   const pair=[...persistent.values()].find(r=>r.items.includes('expire'));
   pair.expires[0]=now-100;
   const originalRemove=chrome.storage.session.remove;
@@ -113,7 +113,7 @@ module.exports = async function verifySession() {
   assert.equal(restored.sources[0].text,source.text);
   assert.equal(restored.sources[0].reply,source.reply);
   assert.ok(!JSON.stringify([...persistent.values()]).includes('expired fragment'));
-  assert.equal(restored.files.join(),'0');assert.equal(restored.quotes.join(),'0');assert.equal(restored.expires[0],expires[1]);
+  assert.equal(restored.files.join(),'0,0');assert.equal(restored.quotes.join(),'0');assert.equal(restored.expires[0],expires[1]);
   chrome.storage.session.remove=originalRemove;
   // A blank added in an older tab must not take priority over a newer draft.
   await transfer(202,'save',{items:['older',''],expires:[now+100,now+600]});
