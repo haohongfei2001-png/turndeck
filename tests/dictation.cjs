@@ -30,6 +30,10 @@ module.exports=async(p,url,other,assert,eventually)=>{
     const box=await slot.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
     await p.mouse.move(x,y);
     await p.locator('button[data-td-mic]:popover-open').waitFor();
+    // A top-layer button can look correct but inherit an inert ancestor.
+    // Verify the receiving element before spending the user's gesture.
+    const hit=await p.evaluate(([x,y])=>!!document.elementFromPoint(x,y)?.closest('[data-td-mic]'),[x,y]);
+    assert.ok(hit,'Pointer cannot reach the original microphone');
     await p.mouse.click(x,y);
     await root.locator('.voice .finish:enabled').waitFor();
     assert.equal(await root.locator('.send:enabled').count(),0);

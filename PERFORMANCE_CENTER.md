@@ -1,4 +1,4 @@
-# Turndeck 4 性能与体验中心
+# Turndeck 5 性能与体验中心
 
 **读长答时随时能写，写到一半可以换题，自己重选原题就能接着读原来那句话。** 按[设计中心](DESIGN_CENTER.md)核对操作结果，按[审美中心](AESTHETIC_CENTER.md)检查整页。这里只看从开始动作到下一步能继续的实际体验，无需在产品内加入指标或面板。
 
@@ -67,6 +67,8 @@
 - **清楚且可点。** 扩展普通文字和占位文字对比度至少 4.5∶1，必要控件边界与状态指示至少 3∶1，检查过渡中途。常用点击目标按至少 24 × 24 CSS px 或符合 WCAG 间距等例外检查，发送与删除尤其要分别实点。焦点不被遮挡，状态不单靠色相或运动表达。键盘、触控板、鼠标与系统中文输入法各看真实行为。
 
 ## 如何取得可信结果
+
+在真实登录页对照展开和收起原生输入框前后的阅读区底边，再打开停靠预览、全屏和还原。以实际边界与点击命中判断遮挡。发送时分别记录交互反馈、表单就绪和网页收到内容的时间。按钮晚启、上传中的进度控件消失、后台页暂停不能触发重复提交。保留原有预算，负载异常的结果单列。
 
 1. **离线定位。** `npm test` 检查功能，含[读取迟到与防重发](tests/recovery.cjs)。`npm run perf` 先验[测量逻辑](tests/performance.test.cjs)，再在独立配置下运行[合成对照](tests/performance.cjs)。可用 `CHROMIUM_PATH` 指定支持扩展的 Chromium。拦截网站请求。脚本成功退出不代表体验达标。
 2. **读懂输出。** `openRead/openWrite` 分别反映首次可读和可写。`switchReady` 测相邻切题，`firstDistant/returnReady` 直接点远题再选首题。`streamKeyReady/visibleKeyReady` 测末答边生成边输入时读旧答或末答的两种情形。`grabReady/releaseReady` 查按下和松手，`dragHandler` 看同步处理，`dragFrames/gapsOver1_5Frames` 看回调间隔和长间隔次数。`spikes` 查 ≥ 250 ms 的样本。单次数据不推算 P95，帧回调不能代替实际上屏。

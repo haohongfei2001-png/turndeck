@@ -4,5 +4,5 @@
     "strict": true, "module": "none", "outFile": "extension/content.js",
     "noEmitOnError": true, "skipLibCheck": true
   },
-  "files": ["src/content.ts"]
+  "files": ["src/adapter.ts","src/content.ts"]
 }

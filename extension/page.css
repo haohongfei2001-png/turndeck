@@ -31,16 +31,22 @@ html[data-td-active] [data-td-classic] {
 html[data-td-active] [data-td-classic] [data-td-scroll] {
   box-sizing: border-box !important;
   margin-left: var(--td-space) !important;
-  width: calc(100% - var(--td-space)) !important;
+  width: calc(100% - var(--td-space) - var(--td-clip,0px)) !important;
   margin-bottom: var(--td-bottom) !important;
   padding-right: var(--td-gutter) !important;
+}
+/* In the signed-in shell the footer lives INSIDE a full-height scroll
+   host. A bottom margin alone leaves its last lines under the input. */
+html[data-td-active] [data-td-classic] [data-td-scroll]:is([data-mcp-app-scroll-host],[data-app-action-timeline-scroll]) {
+  max-height: calc(100% - var(--td-bottom)) !important;
+  margin-bottom: 0 !important;
 }
 html[data-td-active="document"], html[data-td-active="document"] body {
   overflow: hidden !important;
 }
 html[data-td-active] [data-td-document] {
   position: fixed !important;
-  inset: var(--td-top) 0 var(--td-bottom) calc(var(--td-left) + var(--td-space)) !important;
+  inset: var(--td-top) var(--td-right,0px) var(--td-bottom) calc(var(--td-left) + var(--td-space)) !important;
   z-index: 1;
   box-sizing: border-box !important;
   width: auto !important;
@@ -61,7 +67,19 @@ html[data-td-active] [data-td-document] [data-conversation-transcript] {
   margin-inline: auto !important; min-height: 0 !important;
 }
 html[data-td-active] [data-td-document] [data-td-answer] { margin-block-start: 20px !important; }
-html[data-td-active] [data-td-form] {
+html[data-td-active] [data-td-form][data-td-native] {
+  position: fixed !important;
+  inset: auto var(--td-right,0px) var(--td-input-bottom) var(--td-input-left) !important;
+  width: auto !important;
+  max-width: none !important;
+  max-height: 48dvh !important;
+  box-sizing: border-box !important;
+  margin: 0 !important;
+  pointer-events: auto !important;
+  background: var(--td-bg) !important;
+  z-index: 5 !important;
+}
+html[data-td-active] [data-td-form]:not([data-td-native]) {
   /* Leave the native editor mounted and user-accessible via the original-mode button. */
   position: fixed !important;
   left: -200vw !important;
@@ -75,7 +93,7 @@ html[data-td-active] [data-td-form] [data-td-anchor] {
   inset: var(--td-y) auto auto var(--td-x) !important;
 }
 /* The off-screen composer must never receive a Tab stop during reading. */
-html[data-td-active] [data-td-form]:not([data-td-insert]) {
+html[data-td-active] [data-td-form]:not([data-td-native]):not([data-td-insert]):not(:has([data-td-mic])) {
   interactivity: inert !important;
 }
 /* Keep the edge in the same layout pass as the native sidebar's animation.

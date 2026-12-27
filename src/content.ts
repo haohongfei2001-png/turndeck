@@ -8,7 +8,7 @@
   }
   if(document.documentElement.hasAttribute('data-td-active')) {
     document.documentElement.removeAttribute('data-td-active');
-    for(const name of ['document','classic','scroll','form','hidden','answer','shared','paper']){
+    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','paper']){
       const attr='data-td-'+name;
       document.querySelectorAll('['+attr+']').forEach(el=>el.removeAttribute(attr));
     }
@@ -97,7 +97,7 @@
     svg { display:block; width:18px; height:18px; fill:none; stroke:currentColor;
       stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none }
     .icon { width:32px; height:32px; flex:none; display:grid; place-items:center; color:var(--muted) }
-    .entry { position:fixed; right:12px; top:calc(45% - 18px); width:36px; height:36px;
+    .entry { position:fixed; right:calc(12px + var(--td-right,0px)); top:calc(45% - 18px); width:36px; height:36px;
       z-index:30; background:var(--surface); border:1px solid var(--edge); border-radius:12px;
       box-shadow:var(--shadow); color:var(--muted) }
     .entry:enabled:hover { background:var(--sel); color:var(--accent) }
@@ -180,7 +180,7 @@
     .full .expand svg { transform:rotate(180deg) }
     .turn.new:before,.turn.busy:before { content:""; position:absolute; left:-11px; top:calc(var(--vertical) + 8px);
       box-sizing:border-box; width:8px; height:8px; background:var(--dot); border-radius:50% }
-    .awaiting { position:fixed; z-index:28; top:calc(var(--td-top) + 58px); right:30px;
+    .awaiting { position:fixed; z-index:28; top:calc(var(--td-top) + 58px); right:calc(30px + var(--td-right,0px));
       color:var(--muted); text-align:center }
     .has-progress:before { content:""; position:absolute; left:1px; top:2px;
       box-sizing:border-box; width:8px; height:8px; border-radius:50%; border:2px solid var(--dot);
@@ -332,7 +332,7 @@
       background:var(--shade) }
     .undo,.check-delivery { font-weight:550; padding:5px 6px; color:var(--accent) }
     .newest { color:var(--accent); text-align:center; font-size:13px; padding:4px; flex:none }
-    .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:6px; z-index:32 }
+    .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:calc(6px + var(--td-right,0px)); z-index:32 }
     .restore { left:calc(var(--td-left) + 6px); right:auto }
     .more,.restore { width:34px; height:34px; border-radius:10px; background:var(--td-bg) }
     .more[aria-expanded=true] { background:var(--shade); color:var(--ink) }
@@ -347,8 +347,8 @@
     .dismiss { position:absolute; top:10px; left:calc(100% + 5px); width:34px; height:34px;
       color:var(--ink); border-radius:50%; background:var(--surface); box-shadow:var(--shadow) }
     .dismiss:enabled:hover { background:var(--bg); color:var(--accent) }
-    .shade { position:fixed; inset:0; background:#0d122052; z-index:33 }
-    .mobile-bar { position:fixed; bottom:0; left:var(--td-left); right:0; z-index:31; padding:8px 54px 8px 10px;
+    .shade { position:fixed; inset:0 var(--td-right,0px) 0 0; background:#0d122052; z-index:33 }
+    .mobile-bar { position:fixed; bottom:0; left:var(--td-left); right:var(--td-right,0px); z-index:31; padding:8px 54px 8px 10px;
       border-top:1px solid var(--rule); background:var(--surface); gap:6px; height:60px }
     :host([data-dark]) .mobile-bar { --shade:#3b3b40; --hover:#46464b }
     .mobile-bar button { height:40px; border-radius:12px; gap:9px; padding:0 12px }
@@ -359,14 +359,14 @@
     .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--shade); color:var(--ink) }
     .pick svg { color:var(--accent) }
     .pencil { width:40px; background:var(--sel); color:var(--accent) }
-    :host([data-narrow]) .utilities { top:auto; bottom:13px; right:10px }
+    :host([data-narrow]) .utilities { top:auto; bottom:13px; right:calc(10px + var(--td-right,0px)) }
     :host([data-narrow]) .more { background:transparent }
     :host([data-narrow]) .more:is(:hover,[aria-expanded=true]) { background:var(--hover) }
     :host([data-narrow]) .choices { top:auto; bottom:42px }
     :host([data-narrow]) aside[role=dialog] { box-shadow:var(--float) }
     aside[role=dialog] .write { display:none }
     /* Keep the same editors mounted across breakpoints, including the IME session. */
-    aside.composing { top:auto; bottom:60px; right:0; border:0; z-index:30 }
+    aside.composing { top:auto; bottom:60px; right:var(--td-right,0px); border:0; z-index:30 }
     aside.composing > :not(.write) { display:none }
     aside.composing .write { max-height:min(44dvh,calc(var(--room) - 144px)); overflow:auto }
     aside.composing .drafts { min-height:92px }
@@ -914,6 +914,7 @@
       if(el.parentElement?.closest(selector) || el.style.display==='none') continue;
       const branch=el.closest(inactive);
       if(branch && main.contains(branch))continue;
+      if(TurndeckPage.notice(el))continue; // Keep independent site notices visible in place.
       let msg = $('[data-message-author-role]',el);
       if(msg?.closest(inactive)) {
         msg=all('[data-message-author-role]',el).find(node=>!node.closest(inactive))||null;
@@ -988,7 +989,7 @@
   // SPA navigation can update the URL, transcript and composer in different
   // frames. Keep the last coherent binding until the page catches up. Elapsed
   // time, a rerender or an unrelated mutation are not evidence of a new chat.
-  type Binding={path:string; prompt:string; text:string; owner:string};
+  type Binding=TurndeckPage.Binding;
   let binding:Binding|undefined;
   function surface(root:El,e:El,path:string,commit=false){
     if(!path||path!==route()||!root.isConnected||!e.isConnected)return false;
@@ -999,20 +1000,15 @@
     const declared=owner.closest('[data-conversation-id]')?.getAttribute('data-conversation-id');
     if(declared&&declared!==target)return false;
     const ownerKey=declared||owner.dataset.conversation||'';
-    const first=$(selector,root);
+    let first=$(selector,root);
+    if(first&&(TurndeckPage.notice(first)||first.closest(inactive)))
+      first=all(selector,root).find(n=>!n.parentElement?.closest(selector)&&!n.closest(inactive)&&!TurndeckPage.notice(n))??null;
     if(!first)return false;
     const msg=$('[data-message-author-role="user"]',first)||first;
     const prompt=msg.dataset.messageId||first.dataset.messageId||first.dataset.turnId||first.dataset.transcriptKey||first.id;
     const text=textOf(msg);
-    if(binding){
-      const changed=binding.path!==path;
-      const otherForm=binding.owner!==ownerKey;
-      if(changed){
-        if(binding.prompt===prompt&&binding.text===text)return false;
-        if(binding.owner&&(!ownerKey||!otherForm))return false;
-      }else if(binding.owner&&otherForm)return false;
-    }
-    if(commit)binding={path,prompt,text,owner:ownerKey};
+    if(!TurndeckPage.coherent(binding,path,ownerKey,declared??null,first,prompt,text))return false;
+    if(commit)binding={path,prompt,text,owner:ownerKey,first:new WeakRef(first)};
     return true;
   }
   function boundComposer(e:El){
@@ -1907,7 +1903,56 @@
   // No cached model choice and no synthetic confirmation of tool actions.
   const config=create('div','configuration');
   config.hidden=true;
-  const configSelector='button[data-octane-web-search-toggle],button[data-octane-web-search-pill]:not([data-octane-web-search-placeholder]),button[data-testid="model-switcher-dropdown-button"],button[data-model-selector],button[data-reasoning-selector],button[data-tool-mode],button[aria-label="选择 ChatGPT 模型"],button[aria-label="Choose ChatGPT model"]';
+  // Keep the real editor and any portal menus in their original DOM.
+  // Never convert an app selection, mention or library file to plain text.
+  const nativeTools=create('button','settings native-tools');
+  nativeTools.type='button';nativeTools.hidden=true;
+  let nativeOpen=false;
+  const composerSize=new ResizeObserver(()=>{if(nativeOpen&&active)syncBottom()});
+  const moreContext='button[type="button"][data-composer-navigation-target="add-context"],button[type="button"][data-testid="composer-plus-btn"]';
+  function contextButton(e:El){
+    const controls=all(moreContext,form(e)).filter(b=>visible(b)&&!b.closest(inactive)&&
+      !b.matches('[data-composer-submit],[data-composer-primary-action],[data-testid=send-button]'));
+    return controls.length===1?controls[0]:null;
+  }
+  function nativeMenu(){
+    return !!composer?.querySelector('[data-composer-navigation-target][data-state=open],[data-testid=composer-plus-btn][aria-expanded=true]')||
+      all('[data-composer-overlay-floating-ui]').some(node=>visible(node)&&!node.closest(inactive));
+  }
+  function showNative(value:boolean){
+    if(!composer||!active||value===nativeOpen)return;
+    dismissReview();unpinMic();
+    for(const target of all('[data-td-anchor]',composer))unpin(target);
+    nativeOpen=value;
+    tag(composer,'native',value);
+    composerSize.disconnect();
+    if(value){
+      composerSize.observe(composer);
+      if(narrow){compactWriting=false;panelOpen=false}
+    }
+    if(!geometry()){closeReader(false);return}
+    updateControls();syncComposer();syncConfig();
+  }
+  nativeTools.onclick=event=>{
+    const e=editor();
+    if(!event.isTrusted||!active||!e||!boundComposer(e)||pending||voice||!composer)return;
+    if(nativeOpen){
+      if(dictating(e)||nativeMenu()){e.focus({preventScroll:true});return}
+      showNative(false);return;
+    }
+    if(!contextButton(e))return;
+    showNative(true);
+    // Only the person using the page may activate an actual native tool.
+    if(nativeOpen&&boundComposer(e)){
+      const rect=e.getBoundingClientRect();
+      if(!rect.width||!rect.height||rect.bottom>innerHeight+1||rect.top<0||rect.right>innerWidth-rightInset+1||
+         rect.left<parseFloat(html.style.getPropertyValue('--td-input-left'))-1){
+        closeReader(false);
+      }
+      if(e===editor())e.focus({preventScroll:true});
+    }
+  };
+  const configSelector='button[data-composer-navigation-target="reasoning"],button[data-octane-web-search-toggle],button[data-octane-web-search-pill]:not([data-octane-web-search-placeholder]),button[data-testid="model-switcher-dropdown-button"],button[data-model-selector],button[data-reasoning-selector],button[data-tool-mode],button[aria-label="选择 ChatGPT 模型"],button[aria-label="Choose ChatGPT model"]';
   function configControls(){
     const e=editor();
     if(!e)return [];
@@ -1957,7 +2002,17 @@
       if(!openingSettings.has(target))unpin(target);
     }
     const controls=configControls().filter(configName);
-    config.hidden=!controls.length;
+    const e=editor();
+    nativeTools.hidden=!nativeOpen&&(!e||!contextButton(e));
+    nativeTools.disabled=!!pending||!!voice;
+    nativeTools.setAttribute('aria-expanded',String(nativeOpen));
+    nativeTools.setAttribute('aria-pressed',String(nativeOpen));
+    const toolsLabel=nativeOpen?t('收起原输入框','Hide original'):t('原生工具','Native tools');
+    if(nativeTools.textContent!==toolsLabel)nativeTools.textContent=toolsLabel;
+    nativeTools.title=t('在分栏内使用 ChatGPT 原输入框。草稿单独保留。','Use the ChatGPT composer in split view. Drafts stay separate.');
+    if(!nativeTools.hidden&&!nativeTools.isConnected)dock.append(nativeTools);
+    if(nativeTools.hidden)nativeTools.remove();
+    config.hidden=nativeOpen||!controls.length;
     while(config.children.length>controls.length)config.lastElementChild!.remove();
     controls.forEach((target,index)=>{
       const name=configName(target);
@@ -1994,7 +2049,7 @@
   function nativeNotice(selector:string){
     return main&&all(selector,main).find(el=>!el.closest(inactive)&&el.closest('[data-td-answer],[data-td-hidden]'));
   }
-  const configPending=()=>configControls().some(b=>b.matches('[aria-expanded=true],[aria-busy="true"],[data-loading="true"]'))||!!nativeNotice(needs);
+  const configPending=()=>nativeMenu()||configControls().some(b=>b.matches('[aria-expanded=true],[aria-busy="true"],[data-loading="true"]'))||!!nativeNotice(needs);
   let historyControl:El|null=null;
   function syncHistory(){
     older.hidden=!historyControl||(!query.value.trim()&&nav.scrollTop>2);
@@ -2062,7 +2117,7 @@
   }
   function updateControls() {
     const locked=busy||!!pending||waitingForAnswer;
-    const message=abortUpload?t('附件上传中','Uploading files'):busy ? t('正在回答，可继续写','Generating · Keep writing')
+    const message=cancelText?t('等待发送按钮','Waiting for Send'):abortUpload?t('附件上传中','Uploading files'):busy ? t('正在回答，可继续写','Generating · Keep writing')
       : waitingForAnswer ? waitingLabel() : t('正在确认发送…','Confirming send…');
     if(locked&&note.textContent!==message)note.textContent=message;
     // Keep the unconfirmed copy for recovery. With no other editor, offer +.
@@ -2077,7 +2132,7 @@
       row.hidden=drafts[i]===echoed;
       input.setAttribute('aria-label',drafts[i].originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+(i+1));
       input.readOnly=voice?.d.input===input||pending?.input===input||row.hasAttribute('data-original');
-      send.disabled=locked||!!voice||input.readOnly||!composer||(!input.value.trim()&&!hasFiles(drafts[i]))||!!drafts[i].filesMissing||!!$('.quote-choice',row);
+      send.disabled=locked||nativeOpen||!!voice||input.readOnly||!composer||(!input.value.trim()&&!hasFiles(drafts[i]))||!!drafts[i].filesMissing||!!$('.quote-choice',row);
       const remove=$<HTMLButtonElement>('.remove',row)!;
       remove.hidden=singleBlank;
       remove.disabled=voice?.d.input===input||pending?.input===input;
@@ -2090,7 +2145,8 @@
     if(locked && !note.isConnected) dock.append(note);
     if(locked && stopButton()){if(!stop.parentElement)dock.append(stop);placeNeed()}else stop.remove();
     if(!locked)note.remove();
-    if(!pending||!abortUpload)cancelUpload.remove();
+    if(!pending||!abortUpload&&!cancelText)cancelUpload.remove();
+    nativeTools.disabled=!!pending||!!voice;
     if(active)for(const control of config.children)(control as HTMLButtonElement).disabled=!!pending||control.hasAttribute('data-unavailable');
   }
 
@@ -2564,7 +2620,18 @@
       const chips=fileChips(e);
       const selected=fileFields(owner).flatMap(f=>[...(f.files||[])]);
       if(selected.length&&(selected.length!==files.length||selected.some((f,i)=>f!==files[i])))return 'failed';
-      const states=chips.map(uploadStatus);
+      const states=chips.map((node,i)=>{
+        const status=uploadStatus(node);
+        // A signed-in upload can shed its spinner before the preview is
+        // available. A lone Remove button proves neither success nor loss.
+        // Keep waiting for the two controls on the same, unique slot.
+        if(status==='unknown'&&desktop&&!repeated&&files[i]&&node.matches(desktopFile)){
+          const buttons=all('button[aria-label]',node);
+          if(buttons.length===1&&!buttons[0].matches('[aria-keyshortcuts]')&&
+             buttons[0].ariaLabel?.endsWith(files[i].name)&&buttons[0].ariaLabel!==files[i].name)return 'waiting';
+        }
+        return status;
+      });
       if(chips.length<captured.length||chips.length>files.length||states.includes('failed'))return 'failed';
       for(const [i,node] of chips.entries()){
         const pinned=captured[i]??(captured[i]={node});
@@ -2608,10 +2675,10 @@
   // persisted or scheduled, and the site must still hold this exact import.
   let stagedUpload:{draft:Draft;editor:El;check:FileCheck;configuration:string;version:string;
     from:string;account:string;audience:string;files:File[];quote?:Quote|null}|undefined;
-  let abortUpload:(()=>void)|undefined;
+  let abortUpload:(()=>void)|undefined,cancelText:(()=>void)|undefined;
   const cancelUpload=create('button','cancel-upload',t('取消发送','Cancel send'));
   cancelUpload.type='button';
-  cancelUpload.onclick=event=>{if(event.isTrusted)abortUpload?.()};
+  cancelUpload.onclick=event=>{if(event.isTrusted)(abortUpload??cancelText)?.()};
   function fileStatus(d:Draft,status:Copy){
     for(const badge of all('.draft-file small',d.row)){fileLabels.set(badge,status);badge.textContent=t(...status)}
   }
@@ -2649,7 +2716,7 @@
   }
   function syncMics(){
     const e=editor(),start=e&&voiceButton(e,'start');
-    const ready=e&&start&&!voice&&!pending&&!switching&&!occupied(e)&&!nativeQuote(e);
+    const ready=e&&start&&!nativeOpen&&!voice&&!pending&&!switching&&!occupied(e)&&!nativeQuote(e);
     for(const d of drafts){
       const mic=$<HTMLButtonElement>('.mic',d.row)!;
       mic.hidden=!start||!!voice||!!d.originalOnly||needsReview(d);
@@ -2879,13 +2946,18 @@
   composerNote.type='button';
   composerNote.onclick=()=>{
     const e=editor();
-    if(e&&(occupied(e)||nativeQuote(e)))continueNative();
+    if(e&&(occupied(e)||nativeQuote(e))){
+      if(nativeOpen)e.focus({preventScroll:true});
+      else if(contextButton(e)&&!pending&&!voice&&boundComposer(e)){
+        showNative(true);if(e===editor())e.focus({preventScroll:true});
+      }else continueNative();
+    }
   };
   const nativeContainer=(e:El)=>e.closest<El>("[data-thread-composer-backdrop],footer[data-ds-composer],#thread-bottom-container")||form(e);
   function syncComposer(){
     const e=editor();
     syncMics();
-    if(!e||!composer||!voice&&!pending&&(occupied(e)||nativeQuote(e))){
+    if(!e||!composer||!nativeOpen&&!voice&&!pending&&(occupied(e)||nativeQuote(e))){
       const message=!e||!composer?t('输入暂不可用，可继续写','Composer unavailable. Keep writing.'):
         stagedUpload?.editor===e&&hasAttachments(e)&&!populated(e)&&stagedUpload.check()!=='failed'?
           t('发送已取消，可从原稿继续','Cancelled. Resume from the same draft.'):
@@ -2925,13 +2997,15 @@
     if(!receipt)return;
     const {draft,text,from,before,native,echo}=receipt;
     const last=next.at(-1);
-    const appended=next.length===before.length+1;
+    const sequence=TurndeckPage.history(before,next);
+    const appended=sequence?.appended;
+    // A delayed prepend may coincide with delivery. A rewritten echo paired
+    // with a history change is ambiguous, even if only whitespace changed.
     // Once a conflicting echo or branch has appeared, a later edit that
     // happens to look identical must not consume the original draft.
     if(key!==from||route()!==from||draft.input.value!==text||!drafts.includes(draft)
-      ||editor()!==native||!last||(!appended&&next.length!==before.length)
-      ||before.some((turn,i)=>turn.id!==next[i].id||turn.promptId!==next[i].promptId
-        ||turn.question!==next[i].question||turn.replyId!==next[i].replyId)
+      ||editor()!==native||!last||!sequence
+      ||(appended&&sequence.prepended&&text&&last.question!==text)
       ||(echo&&(!appended||echo.id!==last.id||(echo.promptId&&echo.promptId!==last.promptId)
         ||(echo.replyId&&echo.replyId!==last.replyId)))
       ||(appended&&!echoMatches(last,draft,text)&&(!text||last.question.replace(/\s+/gu,'')!==text.replace(/\s+/gu,'')))){
@@ -2970,7 +3044,7 @@
       schedule();
     }
     if(active&&!nativeInsert&&event.type==='input'&&event.target===editor())syncComposer();
-    if(!active&&receipt&&event.target instanceof Node&&form(receipt.native).contains(event.target)
+    if((!active||nativeOpen)&&receipt&&event.target instanceof Node&&form(receipt.native).contains(event.target)
       &&(event.type==='submit'||event.isTrusted||content(receipt.native)))receipt=null;
   }
   document.addEventListener('input',nativeAction,listen);
@@ -3005,6 +3079,7 @@
       .filter(n=>!n.closest('[data-app-shell-active-page="false"],[data-message-author-role],[data-turn-transcript]'));
     let project=path,declared=false;
     for(const n of nodes){
+      if(n.dataset.projectId&&project&&project!=='project'&&project!==n.dataset.projectId)return '';
       project=n.dataset.projectId||project;
       if(n.matches('[data-testid="project-header"]')&&!project)project='project';
       for(const attr of audienceKeys.slice(1)){
@@ -3018,10 +3093,34 @@
     return project?(declared?'private:'+project:''):'personal';
   }
   let writerAudience='';
+  let waitingProject:string|undefined;
+  function pendingProject(){
+    const surface=conversation();
+    if(!surface)return;
+    const project=location.pathname.match(/^\/g\/(g-p-[^/]+)\//)?.[1];
+    const nodes=[html,document.body,surface,...all(audienceKeys.map(k=>'['+k+']').join(','),surface)
+      .filter(n=>!n.closest('[data-app-shell-active-page=false],[data-message-author-role],[data-turn-transcript]'))];
+    const ids=new Set([project,...nodes.map(n=>n.dataset.projectId)].filter((x):x is string=>!!x));
+    if(ids.size!==1||nodes.some(n=>audienceKeys.slice(1).some(a=>n.hasAttribute(a)&&
+      !(a.includes('shared')&&n.getAttribute(a)==='false'))))return;
+    return 'private:'+Array.from(ids)[0];
+  }
+  function beginAudience(){
+    writerAudience=audience();
+    // An empty first render can await an explicit positive declaration.
+    // Never recover old private editors after a change of audience.
+    waitingProject=writerAudience?undefined:pendingProject();
+  }
   const scopeNotice=button(['请在原对话核对发送范围','Check recipients in the original chat'],penPath,()=>closeReader(false));
   scopeNotice.classList.add('scope-notice');
   function syncAudience(){
-    const allowed=!!writerAudience&&writerAudience===audience();
+    const now=audience();
+    if(waitingProject){
+      if(now===waitingProject&&identity(key)===account&&key===route()&&main===conversation()){
+        writerAudience=now;waitingProject=undefined;
+      }else if(waitingProject!==pendingProject())waitingProject=undefined;
+    }
+    const allowed=!!writerAudience&&writerAudience===now;
     if(allowed){
       scopeNotice.remove();pencil.hidden=false;
       if(!write.isConnected)aside.insertBefore(write,handle);
@@ -3086,9 +3185,34 @@
     });
   }
   let sendAttempt=0;
+  // Only release an untouched text transfer known to have started empty,
+  // with no submit, quote, attachment or competing native edit. Never use
+  // undo here: the site's undo stack might already belong to someone else.
+  function releaseText(e:El,text:string,valid:()=>boolean){
+    if(!valid()||!boundComposer(e)||!sameInput(e,text)||hasAttachments(e)||nativeQuote(e)||
+       !text||unavailable(e)||e.querySelector('a,button,[contenteditable=false],img,video,iframe'))return;
+    if(e instanceof HTMLTextAreaElement){
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(e,'');
+      e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'deleteContentBackward'}));return;
+    }
+    const selection=window.getSelection(),prior=shadow.activeElement;
+    if(!selection||!selection.isCollapsed||!e.isContentEditable)return;
+    nativeInsert=true;composer?.setAttribute('data-td-insert','');
+    try{
+      e.focus({preventScroll:true});
+      if(document.activeElement!==e||!valid()||!boundComposer(e)||!sameInput(e,text)||hasAttachments(e)||nativeQuote(e))return;
+      const range=document.createRange();range.selectNodeContents(e);
+      selection.removeAllRanges();selection.addRange(range);
+      if(selection.toString()===text)document.execCommand('delete');
+    }finally{
+      if(document.activeElement===e)e.blur();
+      nativeInsert=false;composer?.removeAttribute('data-td-insert');
+      if(prior instanceof HTMLElement&&prior.isConnected)prior.focus({preventScroll:true});
+    }
+  }
   async function submit(d:Draft) {
     const text=d.input.value, e=editor(), from=key;
-    if(voice || d.originalOnly || d.input.readOnly || !validReader() || !active || !drafts.includes(d) || !draftInView(d) || (!text.trim()&&!hasFiles(d)) || pending || streaming() || waitingForAnswer || busy || from!==route())return;
+    if(nativeOpen || voice || d.originalOnly || d.input.readOnly || !validReader() || !active || !drafts.includes(d) || !draftInView(d) || (!text.trim()&&!hasFiles(d)) || pending || streaming() || waitingForAnswer || busy || from!==route())return;
     if(!navigator.onLine) {
       notify(offline);
       return;
@@ -3128,7 +3252,10 @@
     pending=d;updateControls();
     // Keep a short-lived record of changes even if the site switches back
     // while its disabled native button is being rebuilt.
-    let changed=false;
+    let changed=false,interrupted=false;
+    const interrupt=()=>{interrupted=true};
+    window.addEventListener('offline',interrupt);
+    window.addEventListener('pagehide',interrupt);
     const sameDestination=()=>destination===writerAudience&&destination===audience()&&version===tailVersion();
     const monitor=new MutationObserver(()=>{
       if(!changed&&current())changed=!sameDestination()||configState()!==configuration;
@@ -3137,6 +3264,7 @@
       'data-message-id','data-transcript-key','data-accepted-prompt-id','data-model-selector',
       'data-tool-mode','data-reasoning-selector','data-selected-reasoning-effort','data-workspace-id','data-user-id']});
     const validDestination=()=>{
+      if(interrupted){if(current())notify(offline);return false}
       if(!changed&&sameDestination())return true;
       if(active&&key===from&&route()===from&&pending===d){
         const reason:Copy=['对话版本或发送范围已变化，未发送。请核对原对话。','Chat version or recipients changed. Not sent. Check the original chat.'];
@@ -3147,6 +3275,8 @@
     const lastId=snapshot.at(-1)?.id;
     const previous=new Set(snapshot.map(x=>x.id));
     let release:(()=>void)|undefined,clicked=false;
+    let owns:(()=>boolean)|undefined, gate:ReturnType<typeof TurndeckPage.changes>|undefined;
+    let cancelledText=false,sawSend=false;
     try {
       release=await claimSend(scope??from);
       if(!current())return;
@@ -3180,7 +3310,7 @@
         while(!cancelled&&state==='waiting'&&performance.now()<deadline){
           await delay(100);
           if(!current())return;
-          if(!boundComposer(e)||!navigator.onLine||!quoteMatches(e,d)||populated(e)||streaming()||configPending()||
+          if(interrupted||!boundComposer(e)||!navigator.onLine||!quoteMatches(e,d)||populated(e)||streaming()||configPending()||
             configState()!==configuration||audience()!==destination||changed){
             notify(['材料或对话已变化，未发送。','Attachments or chat changed. Not sent.']);return;
           }
@@ -3207,6 +3337,7 @@
         if(current())notify(['输入内容或材料有变化，未发送。','Input or attachments changed. Nothing sent.']);
         return;
       }
+      if(text&&!files?.length&&!quote)owns=TurndeckPage.watchInsertion(e);
       // Inserting must not leave the caret in the hidden site composer.
       if(document.activeElement===e||document.activeElement===document.body){
         if(prior instanceof HTMLElement&&visible(prior)&&!prior.matches(':disabled')&&prior.isConnected)
@@ -3215,20 +3346,28 @@
         else parkDraftFocus();
       }
       if(document.activeElement===e) e.blur();
-      // A throttled tab can stretch 32 short polls into several seconds.
-      // Bound the wait for a usable native control, not the website's reply.
-      const deadline=performance.now()+(files?.length?10000:1500);
+      // React to actual readiness. A missing or repurposed control does
+      // not grant a longer click window. Keep a hard deadline and a cancel
+      // action for recognised controls that are still settling.
+      const started=performance.now(),deadline=started+(files?.length?10000:6000);
+      gate=TurndeckPage.changes(form(e));
       // Files can enable Send before the signed-in editor has committed
       // its text. Wait for the site to retire its empty paragraph marker,
       // then allow the native state change to render before the final checks.
       let stagedText=false;
       const richText=text&&e.matches(shellEditor)&&!!(files?.length||quote);
       for(let first=true;performance.now()<deadline;first=false) {
-        await (first?afterNativeInput():delay(45));
+        await (first?afterNativeInput():gate.wait(stagedText?40:180));
         if(!current())return;
-        if(performance.now()>deadline)break;
+        if(cancelledText||performance.now()>deadline)break;
         const send=nativeSubmit(e);
-        if(!boundComposer(e)||!quoteMatches(e,d)||streaming()||configPending()||configState()!==configuration||!materialOK()||unavailable(e)
+        if(send)sawSend=true;
+        if(!sawSend&&!files?.length&&performance.now()-started>1500)break;
+        if(sawSend&&owns&&!cancelText&&performance.now()-started>400){
+          cancelText=()=>{cancelledText=true;gate?.stop()};
+          dock.append(cancelUpload);updateControls();
+        }
+        if(interrupted||!boundComposer(e)||!quoteMatches(e,d)||streaming()||configPending()||configState()!==configuration||!materialOK()||unavailable(e)
           ||(text?!sameInput(e,text):populated(e))||d.input.value!==text||!navigator.onLine)break;
         if(richText){
           if(all('[data-empty-paragraph=true]',e).some(p=>p.textContent?.length)){stagedText=false;continue}
@@ -3236,7 +3375,10 @@
         }
         if(!send||isStop(send)||!visible(send)||send.matches(':disabled,[aria-disabled=true],[data-visually-disabled=true],[aria-busy=true],[data-loading=true]'))continue;
         if(!validDestination())return;
-        monitor.disconnect();
+        if(cancelledText)break;
+        monitor.disconnect();gate.stop();gate=undefined;
+        if(cancelText){cancelText=undefined;cancelUpload.remove()}
+        owns?.();owns=undefined;
         d.awaitingDelivery=value;
         save(); // A reload after this point must not silently re-enable the same send.
         receipt={draft:d,text,from,before:snapshot.map(stamp),native:e};
@@ -3267,7 +3409,7 @@
             &&!filesReceived(delivered,d))break;
           // Thinking is not a receipt. Don't time out a live, matched request.
           if(!busy||!receipt?.echo||delivered?.response!=='waiting')j++;
-          if(receipt?.draft===d&&delivered&&turns.at(-2)?.id===lastId&&!previous.has(delivered.id)
+          if(receipt?.draft===d&&receipt.echo&&delivered&&turns.at(-2)?.id===lastId&&!previous.has(delivered.id)
             &&echoMatches(delivered,d,text)&&d.input.value===text
             &&delivered.response==='ready') {
             d.awaitingDelivery=undefined;
@@ -3289,7 +3431,16 @@
       if(current())notify(clicked?unconfirmed:['未能附上全部内容，未发送。','Could not attach all content. Nothing sent.']);
     } finally {
       monitor.disconnect();
+      window.removeEventListener('offline',interrupt);
+      window.removeEventListener('pagehide',interrupt);
+      gate?.stop();
+      const untouched=owns?.();
       if(attempt===sendAttempt && pending===d){
+        cancelText=undefined;
+        if(untouched&&!clicked&&sawSend&&current()&&!changed&&!streaming()&&destination===audience()){
+          try{releaseText(e,text,()=>current()&&destination===writerAudience&&version===tailVersion()&&
+            configState()===configuration&&!streaming())}catch{/* An unverified native edit stays available for review. */}
+        }
         // Expose the safe action immediately after an unverified upload.
         // Do not scroll the reader or pull focus from another draft.
         if(clicked&&files?.length&&current()&&needsReview(d)&&!deliveryReview)
@@ -3642,6 +3793,31 @@
     return !light && (html.classList.contains('dark') || html.dataset.theme==='dark'
       || getComputedStyle(html).colorScheme==='dark' || (getComputedStyle(html).colorScheme!=='light'&&systemTheme.matches));
   }
+  let rightInset=0,workPanel:El|null=null;
+  const panelSelector='[data-testid="canvas-panel"],[data-testid="file-viewer"],[data-artifact-panel="open"],'+
+    '[data-app-shell-pane-frame]:has([data-app-shell-tab-panel-controller] [data-testid="viewer-header"])';
+  const workspaceSize=new ResizeObserver(()=>{if(workPanel)schedule()});
+  function workspaceEdge(){
+    const panels=all(panelSelector).filter(n=>!n.closest(inactive)&&visible(n)&&
+      !n.parentElement?.closest(panelSelector)&&getComputedStyle(n).visibility!=='hidden');
+    const panel=panels[0]??null;
+    if(panel!==workPanel){
+      workspaceSize.disconnect();workPanel=panel;
+      if(panel)workspaceSize.observe(panel);
+    }
+    if(!panel)return 0;
+    const b=panel.getBoundingClientRect();
+    // A modal or inline preview owns its page. Share space only with a
+    // measurable side pane outside the transcript, never with a guess.
+    // The file header calls both the docked and the full viewer "overlay".
+    // The two sibling frame edges disambiguate them on the live site.
+    const chatFrame=editor()?.closest('[data-app-shell-pane-frame]')?.getBoundingClientRect();
+    if(panels.length!==1||chatFrame&&(chatFrame.width<310||chatFrame.right>b.left+1)||
+       panel.closest('[aria-modal=true],dialog[open],'+selector)||
+       panel.contains(conversation())||panel.contains(editor())||b.width<160||b.height<innerHeight*.42||
+       b.left<310||Math.abs(innerWidth-b.right)>12)return -1;
+    return Math.ceil(innerWidth-b.left);
+  }
   function layout(root:El) {
     // Use the native column's unmodified edge. Only the scroller inside it is inset.
     const sidebar=$('#ds-sidebar');
@@ -3654,7 +3830,7 @@
     if(active&&sidebar&&rect){
       sidebar.toggleAttribute('data-td-edge',rect.height>0&&rect.width>0&&Math.abs(rect.right-left)<1);
     }
-    const available=innerWidth-left;
+    const available=innerWidth-left-rightInset;
     if(available<310||innerHeight<340)return null;
     const compact=innerWidth<720||available<724;
     const max=Math.min(480,available-470);
@@ -3669,7 +3845,8 @@
   // former temporarily suspends the latter without touching the draft nodes.
   let compactWriting=false;
   function syncBottom(){
-    const bottom=narrow?60+(compactWriting&&!panelOpen?aside.offsetHeight:0):0;
+    const bottom=(narrow?60+(compactWriting&&!panelOpen?aside.offsetHeight:0):0)+
+      (nativeOpen&&composer?Math.ceil(composer.getBoundingClientRect().height):0);
     const value=bottom+'px';
     if(html.style.getPropertyValue('--td-bottom')!==value)html.style.setProperty('--td-bottom',value);
   }
@@ -3677,6 +3854,11 @@
   writerSize.observe(write);
   function setWriter(show:boolean){
     if(!active||!narrow)return;
+    if(nativeOpen&&show){
+      const e=editor();
+      if(nativeMenu()||e&&dictating(e))return;
+      showNative(false);
+    }
     if(voice&&!show){mayResume=false;closeReader(false);return}
     dismissReview();rememberPosition();compactWriting=show;panelOpen=false;
     if(!geometry()){closeReader(false);return}
@@ -3716,6 +3898,14 @@
     scroller!.style.setProperty('--td-space',(overlay+(narrow?0:panelOpen?width:46))+'px');
     html.style.setProperty('--td-gutter',narrow?'0px':'42px');
     html.style.setProperty('--td-left',left+'px');
+    html.style.setProperty('--td-input-left',(left+(narrow?0:panelOpen?width:46))+'px');
+    html.style.setProperty('--td-input-bottom',narrow?'60px':'0px');
+    html.style.setProperty('--td-right',rightInset+'px');
+    // In the app shell main still spans both panes. Only subtract the
+    // portion not already allocated by the native conversation frame.
+    const column=rightInset&&scroller!.closest('[data-app-shell-pane-frame]')||main!;
+    const overlap=rightInset&&!useDoc?Math.max(0,Math.round(column.getBoundingClientRect().right-innerWidth+rightInset)):0;
+    scroller!.style.setProperty('--td-clip',overlap+'px');
     // The page may draw the conversation on a different surface from its shell.
     const clear='rgba(0, 0, 0, 0)';
     const paper=useDoc?clear:getComputedStyle(main!).backgroundColor;
@@ -3816,11 +4006,19 @@
     updateUnread();
   }
   function resizeReader(){
+    // On a resize the old pane width can briefly leave no room.
+    // Measure the current dock before deciding whether to relinquish the page.
+    if(active&&workPanel) {
+      const now=workspaceEdge();
+      if(now<0){mayResume=true;closeReader(false)}
+      else {rightInset=now;host.style.setProperty('--td-right',now+'px')}
+    }
     if(active)reflowColumns();
     schedule();
   }
   // The reader may resume once per visit. A temporary fallback or a native
   // edit must not start a loop in which both composers fight over focus.
+  let checkTranscript=false;
   let preferSplit=false, viewReady=false, mayResume=true, viewRevision=0;
   // A preference or bookmark read must never hold the entire native entry hostage.
   async function readMetadata<T>(request:Promise<T>|undefined,limit=350){
@@ -3971,7 +4169,7 @@
         rememberFor(initial,{y,left:beforeLeft,anchor});
       }
     }
-    active=true;followOriginal=false;mayResume=false;
+    active=true;followOriginal=false;mayResume=false;checkTranscript=false;
     if(!automatic)void view(true);
     trackSidebar();
     html.dataset.tdActive=useDoc?'document':'classic';
@@ -3981,7 +4179,7 @@
     tag(composer,'form');
     entry.hidden=true;sendNotice.textContent='';
     busy=streaming();syncWaiting();watchReply();
-    if(writerAudience==='pending')writerAudience=audience();
+    if(writerAudience==='pending')beginAudience();
     syncAudience();
     for(const d of drafts)size(d.input);
     selected='';
@@ -4034,6 +4232,7 @@
     unpinMic();releaseVoice();
     for(const target of all('[data-td-anchor]'))unpin(target);
     if(!active)return;
+    composerSize.disconnect();nativeOpen=false;
     endPrint();sharedLabel=undefined;clearQuoteChoice();
     dismissReview();pauseFollow();storePlace();clearTimeout(placeTimer);
     if(pending&&receipt&&main)reconcile(collect(main));
@@ -4046,14 +4245,15 @@
     watchedSidebar?.removeAttribute('data-td-edge');watchedSidebar=null;
     clearTimeout(answerTimer);waitingForAnswer=false;waitingId='';awaiting.hidden=true;
     delete html.dataset.tdActive;
-    for(const el of tagged) for(const name of ['document','classic','scroll','form','hidden','answer','shared'])el.removeAttribute('data-td-'+name);
+    for(const el of tagged) for(const name of ['document','classic','scroll','form','native','hidden','answer','shared'])el.removeAttribute('data-td-'+name);
     tagged.clear();
-    for(const name of ['document','classic','scroll','form','hidden','answer','shared','paper']){
+    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','paper']){
       const attr='data-td-'+name;
       for(const el of all('['+attr+']'))el.removeAttribute(attr);
     }
     scroller?.style.removeProperty('--td-space');
-    for(const prop of ['--td-left','--td-top','--td-bg','--td-bottom','--td-gutter'])html.style.removeProperty(prop);
+    scroller?.style.removeProperty('--td-clip');
+    for(const prop of ['--td-left','--td-top','--td-bg','--td-bottom','--td-gutter','--td-right','--td-input-left','--td-input-bottom'])html.style.removeProperty(prop);
     aside.hidden=utility.hidden=bar.hidden=shade.hidden=restore.hidden=true;
     menu(false);clearPassages();leftReply=undefined;resetSearch();entry.hidden=false;
     if(scroller?.isConnected && route()===key) {
@@ -4077,7 +4277,7 @@
     }
     if(focus){void view(false);entry.focus({preventScroll:true})}
     // Keep the editors alive for undo and re-entry, off the page tree.
-    abortUpload=undefined;stagedUpload=undefined;cancelUpload.remove();
+    cancelText?.();cancelText=undefined;abortUpload=undefined;stagedUpload=undefined;cancelUpload.remove();
     scopeNotice.remove();write.remove();
     main=scroller=composer=null;
     if(pending&&route()===key)reportSend(needsReview(pending)?unconfirmed:
@@ -4163,9 +4363,10 @@
         }
         if(!switched)storePlace();
         bookmarks=[];draftSlot='';lateContext=undefined;detachedGroups.clear();account=user;scope=undefined;scopeEpoch++;
-        writerAudience=conversation()?audience():'pending';
+        if(conversation())beginAudience();else {writerAudience='pending';waitingProject=undefined}
         identifying=user.startsWith('[');
         if(identifying)void identify(user,path,scopeEpoch).catch(()=>{});
+        if(changing||switched)checkTranscript=false;
         mayResume=changing||reopen||mayResume;
         if(changing){viewReady=false;void view()}
         receipt=null;pressedQuote=undefined;closeReader(false);sendNotice.textContent='';
@@ -4180,7 +4381,7 @@
       const m=conversation();
       // Recording controls must remain accessible until the site finishes.
       if(voice)checkVoice(voice);
-      if(!voice&&e&&dictating(e)){mayResume=false;closeReader(false);entry.hidden=true;return}
+      if(!nativeOpen&&!voice&&e&&dictating(e)){mayResume=false;closeReader(false);entry.hidden=true;return}
       if(zh!==chinese())refreshLanguage();
       const night=dark();
       if(host.hasAttribute('data-dark')!==night) {
@@ -4190,10 +4391,18 @@
         requestAnimationFrame(()=>host.removeAttribute('data-theme-change'));
         if(active)geometry();
       }
-      const workspace=currentElement('[data-testid="canvas-panel"],[data-testid="file-viewer"],[data-artifact-panel="open"]');
-      if(workspace&&visible(workspace)){
+      const edge=workspaceEdge();
+      if(edge<0){
         if(active)mayResume=true;
         closeReader(false);entry.hidden=true;return;
+      }
+      if(edge!==rightInset){
+        rightInset=edge;
+        host.style.setProperty('--td-right',edge+'px');
+        if(active&&main===m){
+          if(!m||!layout(m)){mayResume=true;closeReader(false);entry.hidden=true;return}
+          reflowColumns();
+        }
       }
       const rebuilding=active&&!e&&!!m&&main===m&&!!account&&account===user&&binding?.path===key&&
         scroller?.isConnected&&turns.some(turn=>turn.id===selected&&m.contains(turn.user));
@@ -4204,6 +4413,10 @@
         if(!e)return;
         if(!viewReady||identifying){entry.hidden=true;return}
         entry.hidden=!layout(m)||!$(receivedFile+',[data-user-message-bubble],[data-message-author-role="user"],[data-message-role="user"],[data-turn="user"]',m);
+        if(checkTranscript&&mayResume&&preferSplit){
+          if(!collect(m).length){entry.hidden=true;return}
+          checkTranscript=false;
+        }
         if(!entry.hidden&&mayResume&&preferSplit){
           const focused=document.activeElement;
           const writing=focused instanceof HTMLElement && (focused.isContentEditable ||
@@ -4216,18 +4429,29 @@
         return;
       }
       if(m!==main || !scroller?.isConnected) {closeReader(false);schedule();return}
-      if(write.isConnected&&writerAudience!==audience())syncAudience();
+      if(waitingProject||write.isConnected&&writerAudience!==audience())syncAudience();
       const container=e?nativeContainer(e):null;
       if(container!==composer){
         dismissReview();
-        if(composer){tag(composer,'form',false);tagged.delete(composer)}
+        composerSize.disconnect();
+        if(composer){tag(composer,'form',false);tag(composer,'native',false);tagged.delete(composer)}
         composer=container;
-        if(composer)tag(composer,'form');
+        if(composer){
+          tag(composer,'form');
+          if(nativeOpen){tag(composer,'native');composerSize.observe(composer)}
+        }
+        if(nativeOpen)syncBottom();
         updateControls();
       }
       trackSidebar();
       const next=collect(m);
-      if(!next.length || !next.some(x=>x.id===selected)) {closeReader(false);return}
+      if(!next.length||!next.some(x=>x.id===selected)){
+        // Reconsider a transient unsupported page only when a coherent
+        // transcript returns. Never toggle repeatedly on every mutation.
+        mayResume=!pending&&!voice;
+        checkTranscript=mayResume;
+        closeReader(false);return;
+      }
       const changes=next.length!==turns.length || next.some((x,i)=>{
         const y=turns[i];
         return x.response!==y.response||x.ambiguous!==y.ambiguous||x.assistant!==y.assistant||x.user!==y.user||x.id!==y.id||x.question!==y.question||x.promptId!==y.promptId||x.replyId!==y.replyId||x.answers.length!==y.answers.length||x.answers.some((a,j)=>a!==y.answers[j]);
@@ -4345,6 +4569,10 @@
       if(active&&attr&&audienceKeys.includes(attr)&&write.isConnected&&writerAudience!==audience())syncAudience();
       if(deliveryReview&&(node===html||node.closest(configSelector)||attr==='data-user-id'||attr==='data-workspace-id'))dismissReview();
       if(node===html){schedule();continue}
+      if(attr&&(node===workPanel||node.hasAttribute('data-app-shell-pane-frame')||
+        attr==='data-viewer-placement'||attr==='data-artifact-panel'||node.matches('[data-testid="canvas-panel"],[data-testid="file-viewer"]'))){
+        schedule();continue;
+      }
       if(attr==='aria-expanded'&&node.getAttribute('aria-controls')==='ds-sidebar'){
         requestAnimationFrame(resizeReader);
         clearTimeout(resizeTimer);resizeTimer=window.setTimeout(resizeReader,350);
@@ -4384,7 +4612,7 @@
     }
   });
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
-    attributeFilter:[...audienceKeys,'data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
+    attributeFilter:[...audienceKeys,'aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
       'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
       'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','hidden','aria-hidden','style','class','data-conversation-id','data-conversation']});
   if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
@@ -4442,7 +4670,7 @@
   document.addEventListener('focusout',resumeIfIdle,listen);
   document.addEventListener('selectionchange',resumeIfIdle,listen);
   document.addEventListener('focusin',event=>{
-    if(active && !voice && !pending && !nativeInsert && event.target===editor())closeReader(false);
+    if(active && !nativeOpen && !voice && !pending && !nativeInsert && event.target===editor())closeReader(false);
   },listen);
   function dismissMenu(event:Event){
     if(!choices.hidden&&!event.composedPath().includes(utility))menu(false);
@@ -4452,6 +4680,7 @@
   shadow.addEventListener('focusin',dismissMenu,listen);
   document.addEventListener('keydown',event=>{
     if(!active||event.key!=='Escape'||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
+    if(nativeOpen&&(composer?.contains(event.target as Node)||nativeMenu()))return;
     if(!choices.hidden){menu(false);more.focus()}
     else if(panelOpen&&!search.hidden)clearSearch.click();
     else if(narrow&&panelOpen)setPanel(false);
@@ -4467,7 +4696,7 @@
   function dispose(){
     if(disposed)return;
     closeReader(false);disposed=true;checkRelease();readEpoch++;forgetRemoval();clearTimeout(sendNoticeTimer);
-    clearTimeout(resizeTimer);observer.disconnect();panelSize.disconnect();writerSize.disconnect();live.abort();cancelAnimationFrame(refreshFrame);host.remove();
+    clearTimeout(resizeTimer);observer.disconnect();workspaceSize.disconnect();composerSize.disconnect();panelSize.disconnect();writerSize.disconnect();live.abort();cancelAnimationFrame(refreshFrame);host.remove();
   }
   host.addEventListener('turndeck:dispose',dispose,{once:true});
   refresh();
