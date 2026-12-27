@@ -1,8 +1,14 @@
 # Turndeck 开发入口
 
-Turndeck 是 ChatGPT 网页的问答分栏扩展。唯一长期主线是 `main`。开发目标以所有者最新明确要求为准。产品边界和已定取舍以设计中心的[产品规范](DESIGN_CENTER.md#产品规范)为准。旧回归不能恢复已撤销的要求。已确认的缺陷见[问题中心](ISSUE_CENTER.md#v1-open)，其他工作及待核风险见[任务中心](TASK_CENTER.md)。
+Turndeck 是 ChatGPT 网页的问答分栏扩展。唯一长期主线是 `main`。开发目标以所有者最新明确要求为准。产品边界和已定取舍以设计中心的[产品规范](DESIGN_CENTER.md#产品规范)为准。旧回归不能恢复已撤销的要求。已确认的缺陷见[问题中心](ISSUE_CENTER.md#all-versions)，其他工作及待核风险见[任务中心](TASK_CENTER.md)。
 
-**2 版继承并复验[并列的 11 项 P0](TASK_CENTER.md#v2-work)。** 同一构建分别复验 [I61 旧重试](ISSUE_CENTER.md#td-i61)、[I68 转焦](ISSUE_CENTER.md#td-i68)、[I74 撤销](ISSUE_CENTER.md#td-i74)、[I75 换版](ISSUE_CENTER.md#td-i75)、[I76 打印](ISSUE_CENTER.md#td-i76)、[I82 换写误删](ISSUE_CENTER.md#td-i82)、[I83 交接重复提交](ISSUE_CENTER.md#td-i83)、[I84 屏外稿](ISSUE_CENTER.md#td-i84)、[I85 折叠摘要](ISSUE_CENTER.md#td-i85)、[I86 临时稿](ISSUE_CENTER.md#td-i86)与 [I87 重复执行防护](ISSUE_CENTER.md#td-i87)。核对操作对象、原稿与恢复副本、实际提交、模拟执行次数、持久存储及打印结果。
+**所有版本先处理[并列的 15 项 P0](TASK_CENTER.md#all-versions)。** 同一候选逐项复验，保留已通过的证据和未覆盖范围。换版或合并不能撤销未解决的问题。按影响范围沿用[连续读写验收](PERFORMANCE_CENTER.md#产品价值怎么验证)，核对实际结果和恢复原任务的成本。
+
+- 防止误改、误发及重复执行，检查 [I61 旧重试](ISSUE_CENTER.md#td-i61)、[I68 转焦](ISSUE_CENTER.md#td-i68)、[I74 跨稿撤销](ISSUE_CENTER.md#td-i74)、[I75 提交中换版](ISSUE_CENTER.md#td-i75)、[I84 屏外新操作](ISSUE_CENTER.md#td-i84)、[I85 折叠摘要](ISSUE_CENTER.md#td-i85)、[I87 执行结果不明](ISSUE_CENTER.md#td-i87)。普通追问发起前的版本变化不提示、不干预。明确发起后单纯离开该稿不取消连续交接。
+- 核对稿件、材料与实际提交，检查 [I82 换写误删](ISSUE_CENTER.md#td-i82)、[I83 交接重复提交](ISSUE_CENTER.md#td-i83)、[I91 夹带引文](ISSUE_CENTER.md#td-i91)、[I92 原文变形](ISSUE_CENTER.md#td-i92)。
+- 核对实际输出与保存结果，检查 [I76 打印泄露](ISSUE_CENTER.md#td-i76)、[I86 临时稿](ISSUE_CENTER.md#td-i86)、[I90 旧稿重现](ISSUE_CENTER.md#td-i90)、[I96 关闭保存连带清除](ISSUE_CENTER.md#td-i96)。
+
+## 开发与交付
 
 - 产品版本从 **0** 开始，每次递增 1。当前开发版为 **2**。产品文案、安装包文件名和扩展 `version_name` 使用同一个整数。日常修复集中在当前版本，用提交区分，不另起小版本。浏览器不接受全零更新号，[Chrome 版本规则](https://developer.chrome.com/docs/extensions/reference/manifest/version)允许单独指定展示名称。正式版 0 使用比旧预览构建更高的内部更新号 `0.2.0`，以后按 `1.0.0`、`2.0.0` 递增，npm 元数据与内部号同步。命名不等于发行授权。
 - 开工先核对最新 GitHub 提交、在途工作及对应测试，对照问题中心的未结项和任务中心的实测缺口接续工作。纯维护也应判断是否影响已有体验。需要并行时用独立工作区，按影响范围分工，集成前检查共同起点、最终差异和修复是否完整继承。禁止强推、覆盖其他在途工作。
