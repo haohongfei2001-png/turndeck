@@ -1711,7 +1711,20 @@
       }
       before=undefined;prior=next;
     };
-    field.addEventListener('beforeinput',()=>{if(!composing)before=snapshot()});
+    field.addEventListener('beforeinput',event=>{
+      if(composing||event.isComposing)return;
+      before=snapshot();
+      // Chromium can edit one paragraph at a time for a multiline insertion.
+      // Keep the same undo snapshot and replace the selected range once.
+      const text=event.data;
+      if(!event.isTrusted||event.defaultPrevented||!event.cancelable||field.readOnly||
+         !text||text.length<2||!text.includes('\n')||
+         (event.inputType!=='insertText'&&event.inputType!=='insertFromPaste'))return;
+      event.preventDefault();
+      field.setRangeText(text.replace(/\r\n?/g,'\n'),before.start,before.end,'end');
+      field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertFromPaste',data:text}));
+      if(field.selectionEnd===field.value.length)field.scrollTop=field.scrollHeight;
+    });
     field.addEventListener('compositionstart',()=>{composing=true;before=snapshot();kind=''});
     field.addEventListener('compositionend',()=>{composing=false;record(before??prior,'composition')});
     field.addEventListener('input',event=>{
@@ -2603,7 +2616,7 @@
     for(const badge of all('.draft-file small',d.row)){fileLabels.set(badge,status);badge.textContent=t(...status)}
   }
   const normalized=(text:string)=>text.trim().replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ');
-  const desktopRecording='[data-dictation-button]:is([data-dictation-button="recording"],[data-dictation-button="transcribing"],[data-dictation-button="processing"])';
+  const desktopRecording='[data-dictation-button]:is([data-dictation-button="starting"],[data-dictation-button="dictating"],[data-dictation-button="recording"],[data-dictation-button="transcribing"],[data-dictation-button="processing"])';
   const dictating=(e:El)=>hasState(form(e) as El,desktopRecording+',[data-recording="true"],[data-dictating="true"],[data-testid="stop-recording-button"],[data-testid="stop-dictation-button"]')||
     all('[data-cancel-dictation],[data-submit-dictation],[data-send-dictation]',form(e)).some(b=>visible(b)&&!b.closest(inactive));
   // The site starts dictation only on a real user gesture. Expose its actual
@@ -2673,6 +2686,16 @@
   window.addEventListener('resize',unpinMic,listen);
 
   window.addEventListener('click',event=>{
+    // The signed-in button keeps the dictating state while finishing,
+    // then returns directly to idle. Its separate cancel button is not a stop.
+    const v=voice;
+    if(v?.desktop&&event.isTrusted&&event.target instanceof Element&&
+       event.target.closest('button[data-dictation-button="dictating"]')&&form(v.e).contains(event.target)){
+      clearTimeout(v.timer);v.phase='finish';
+      v.timer=window.setTimeout(()=>releaseVoice(true),45000);
+      voiceLabel.textContent=t('正在转写','Transcribing');
+      return;
+    }
     if(!port||!event.composedPath().includes(port.target))return;
     const {target,slot,d}=port,e=editor(),a=slot.getBoundingClientRect(),b=target.getBoundingClientRect();
     if(!event.isTrusted||!e||voiceButton(e,'start')!==target||!editable(d)||needsReview(d)||!draftInView(d)||
@@ -2726,10 +2749,14 @@
     if(!validVoice(v)){releaseVoice(true);return}
     if(v.desktop){
       const stage=$('[data-dictation-button]',form(v.e))?.dataset.dictationButton;
-      if(stage==='recording'||stage==='transcribing'||stage==='processing'){
-        clearTimeout(v.timer);
-        v.phase=stage==='recording'?'live':'finish';
-        voiceLabel.textContent=v.phase==='live'?t('正在听写','Dictating'):t('正在转写','Transcribing');
+      if(stage==='starting')return;
+      if(stage==='recording'||stage==='dictating'||stage==='transcribing'||stage==='processing'){
+        if(v.phase!=='finish'){
+          clearTimeout(v.timer);
+          v.phase=stage==='recording'||stage==='dictating'?'live':'finish';
+          if(v.phase==='finish')v.timer=window.setTimeout(()=>releaseVoice(true),45000);
+          voiceLabel.textContent=v.phase==='live'?t('正在听写','Dictating'):t('正在转写','Transcribing');
+        }
         return;
       }
       if(stage!=='idle'){releaseVoice();mayResume=false;closeReader(false);return}

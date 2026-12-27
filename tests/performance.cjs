@@ -290,7 +290,7 @@ async function exercise(page,count,enabled,stage) {
 async function run(enabled) {
   const context=await chromium.launchPersistentContext('',{
     channel:'chromium', executablePath:process.env.CHROMIUM_PATH || undefined,
-    headless:true, locale:'zh-CN', viewport,
+    headless:process.env.TD_HEADFUL!=='1', locale:'zh-CN', viewport,
     args: enabled?['--disable-extensions-except='+extension,'--load-extension='+extension]:[]
   });
   try {

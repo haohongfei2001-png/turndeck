@@ -16,6 +16,14 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await page.keyboard.press(modifier+'+z');await expect('');
   await page.keyboard.press('Enter');await expect('');
   await page.keyboard.press(modifier+'+Shift+z');await expect('Please answer');
+  const block=Array(500).fill('  示例 <b> & 🧪  ').join('\n');
+  await b.evaluate(e=>e.setSelectionRange(2,8,'backward'));
+  await page.keyboard.insertText(block);
+  await expect('Pl'+block+'nswer');
+  await page.keyboard.press(modifier+'+z');await expect('Please answer');
+  assert.deepEqual(await b.evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection]),[2,8,'backward']);
+  await page.keyboard.press(modifier+'+Shift+z');await expect('Pl'+block+'nswer');
+  await page.keyboard.press(modifier+'+z');await expect('Please answer');
   // Ask Chromium's editor to invoke its own native command (no shortcut).
   const devtools=await page.context().newCDPSession(page);
   try{

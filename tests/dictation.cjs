@@ -65,28 +65,41 @@ module.exports=async(p,url,other,assert,eventually)=>{
   console.log('PASS · conflicting native edits remain in the original composer');
 
   await p.goto(url);await require('./enter.cjs')(root.locator('.entry'));
-  await p.evaluate(()=>{
-    const f=document.querySelector('form'),mic=document.createElement('button');
-    mic.type='button';mic.dataset.dictationButton='idle';mic.textContent='听写';
-    mic.onclick=()=>{mic.dataset.dictationButton='recording'};f.append(mic);
-  });
-  await a.fill('甲');await root.locator('[data-td-add]').click();await b.fill('乙');
-  const mic=root.locator('.mic').last();await mic.waitFor();
-  const rect=await mic.boundingBox();await p.mouse.move(rect.x+17,rect.y+17);
-  await p.locator('[data-td-mic]').waitFor();await p.mouse.click(rect.x+17,rect.y+17);
-  await p.locator('button[data-dictation-button=recording]').waitFor();
-  assert.equal(await p.locator('[data-td-form]').count(),0);
-  await p.evaluate(()=>document.querySelector('[data-dictation-button]').dataset.dictationButton='transcribing');
-  await eventually(async()=>await root.locator('.voice').innerText()==='正在转写','Native recording state not reflected');
-  await a.fill('甲继续');await p.evaluate(()=>{
-    const e=document.querySelector('[contenteditable=true]');e.textContent='听写';
-    e.dispatchEvent(new InputEvent('input',{bubbles:true}));
-    document.querySelector('[data-dictation-button]').dataset.dictationButton='idle';
-  });
-  await eventually(async()=>await b.inputValue()==='乙听写','Missing desktop return');
-  assert.deepEqual(await values(),['甲继续','乙听写']);
-  assert.equal(await p.locator('#prompt-textarea').textContent(),'');
-  assert.ok(await a.evaluate(n=>n.getRootNode().activeElement===n));
-  assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+  for(const login of [false,true]){
+    if(login)await p.locator('button[data-dictation-button]').evaluate(n=>n.remove());
+    await p.evaluate(login=>{
+      const f=document.querySelector('form'),mic=document.createElement('button');
+      mic.type='button';mic.dataset.dictationButton='idle';mic.textContent='听写';
+      mic.onclick=()=>{if(mic.dataset.dictationButton==='idle')mic.dataset.dictationButton=login?'starting':'recording'};
+      f.append(mic);
+    },login);
+    await a.fill('甲');
+    if(!login)await root.locator('[data-td-add]').click();
+    await b.fill('乙');
+    const mic=root.locator('.mic').last();await mic.waitFor();
+    const rect=await mic.boundingBox();await p.mouse.move(rect.x+17,rect.y+17);
+    await p.locator('[data-td-mic]').waitFor();await p.mouse.click(rect.x+17,rect.y+17);
+    const native=p.locator('button[data-dictation-button]');
+    if(login){
+      await root.locator('.voice').waitFor();
+      await p.waitForTimeout(350);
+      await native.evaluate(n=>n.dataset.dictationButton='dictating');
+      await eventually(async()=>await root.locator('.voice').innerText()==='正在听写','Signed-in dictation closed the reader');
+      await native.click();
+    }else await p.locator('button[data-dictation-button=recording]').waitFor();
+    assert.equal(await p.locator('[data-td-form]').count(),0);
+    if(!login)await native.evaluate(n=>n.dataset.dictationButton='transcribing');
+    await eventually(async()=>await root.locator('.voice').innerText()==='正在转写','Native recording state not reflected');
+    await a.fill('甲继续');await p.evaluate(()=>{
+      const e=document.querySelector('[contenteditable=true]');e.textContent='听写';
+      e.dispatchEvent(new InputEvent('input',{bubbles:true}));
+      document.querySelector('[data-dictation-button]').dataset.dictationButton='idle';
+    });
+    await eventually(async()=>await b.inputValue()==='乙听写','Missing desktop return');
+    assert.deepEqual(await values(),['甲继续','乙听写']);
+    assert.equal(await p.locator('#prompt-textarea').textContent(),'');
+    assert.ok(await a.evaluate(n=>n.getRootNode().activeElement===n));
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+  }
   console.log('PASS · simulated desktop recording stays visible and returns only to the initiating selection');
 };
