@@ -62,6 +62,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   assert.deepEqual(await root.locator('textarea:visible').evaluateAll(els=>els.map(el=>el.value)),['下一条'],
     'The native echo must not also occupy a read-only editor');
   assert.equal(await root.locator('.draft:visible .send').count(),1,'A native echo must not leave an extra send action');
+  assert.ok(await root.locator('[data-td-add]').isVisible());
   assert.equal(await root.locator('.new').count(),0);
   await drafts.last().press('Enter');
   assert.deepEqual(await sent(),['第一条']);
@@ -89,7 +90,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await cards.nth(4).waitFor();
   await p.evaluate(()=>{window.fixture.body=window.fixture.part('assistant')});
   assert.equal(await root.locator('textarea:visible').count(),0);
-  await root.locator('.dock [data-td-add]').waitFor();
+  await root.locator('[data-td-add]').waitFor();
   await p.keyboard.press('Escape');
   await require('./enter.cjs')(entry);
   await settle();
@@ -131,7 +132,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await p.waitForTimeout(180);
   assert.deepEqual(await values(),['未收回答时停止']);
   assert.equal(await root.locator('.new').count(),0);
-  await root.locator('.dock [data-td-add]').click();
+  await root.locator('[data-td-add]').click();
   await drafts.last().fill('继续写的另一份');
   assert.equal(await send.last().isDisabled(),true);
   await stop.click();

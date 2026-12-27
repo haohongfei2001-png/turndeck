@@ -25,7 +25,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await cards.nth(3).click();assert.equal(await unread.count(),0);
   assert.equal(await p.locator('[data-td-answer]').count(),1);
   const label=p.locator('[data-td-shared]');
-  assert.match(await label.getAttribute('data-td-shared'),/共同回应 2.*打印.*4、5/);
+  assert.match(await label.getAttribute('data-td-shared'),/共同回应 2/);
+  assert.doesNotMatch(await label.getAttribute('data-td-shared'),/打印/);
   await jump(665,271);await cards.nth(4).click();
   assert.equal(await cards.nth(4).getAttribute('aria-current'),'true');
   assert.deepEqual(await position(),[665,271]);

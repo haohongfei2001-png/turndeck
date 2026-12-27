@@ -99,7 +99,7 @@ async function daily(p,rounds=24,minutes=0){
   await p.reload();await require('./enter.cjs')(root.locator('.entry'));await field.nth(1).waitFor();
   assert.deepEqual(await field.evaluateAll(ns=>ns.map(n=>n.value)),saved);
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
-  console.log('PASS ·',rounds,'manual submissions with two parallel edits, reading, quotation, draft switching and reload, seconds',Math.round((Date.now()-start)/1000));
+  console.log('PASS ·',rounds,'manual submissions with two parallel edits, reading, quotation and reload, seconds',Math.round((Date.now()-start)/1000));
 }
 async function main(){
   const extension=path.resolve(process.env.TD_EXTENSION||path.join(__dirname,'../extension'));

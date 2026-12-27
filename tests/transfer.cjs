@@ -3,12 +3,12 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   const ui=page.locator('#turndeck-root'),drafts=ui.locator('textarea'),entry=ui.locator('.entry');
   const editor=page.locator('#prompt-textarea'),first=drafts.first();
   const values=()=>drafts.evaluateAll(ns=>ns.map(n=>n.value));
-  const action=async name=>{
-    await ui.locator('.more').click();await ui.locator('.'+name+'-action').click();await entry.waitFor();
+  const exitReader=async()=>{
+    await ui.locator('.more').click();await ui.locator('.return-action').click();await entry.waitFor();
   };
   const native=async()=>{
-    await first.focus();await action('native');
-    await eventually(()=>editor.evaluate(e=>document.activeElement===e),'Explicit native focus');
+    await first.focus();await exitReader();
+    assert.equal(await editor.evaluate(e=>document.activeElement===e),false);
     assert.equal((await editor.innerText()).trim(),'');
   };
   const submit=async()=>{
@@ -28,11 +28,12 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     assert.deepEqual(await values(),['保留研究问题','第二稿']);
   }
   await native();await editor.fill('保留研究问题');
-  for(let i=0;i<2;i++){await entry.click();await action('return')}
+  for(let i=0;i<2;i++){await entry.click();await exitReader()}
   await submit();
   assert.deepEqual(await sent(),['保留研究问题']);
   assert.deepEqual(await values(),['保留研究问题','第二稿']);
   await page.reload();await first.waitFor();assert.deepEqual(await values(),['保留研究问题','第二稿']);
+  await ui.locator('.tools').last().hover();
   await ui.locator('.remove').last().click();
   console.log('PASS · I82/I83 independent native edits and identical native submissions preserve both drafts across reload');
   const code=Array(500).fill('const n = 123;').join('\n');
@@ -40,7 +41,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await page.evaluate(()=>{
     fixture.events=0;document.querySelector('#prompt-textarea').addEventListener('input',()=>fixture.events++);
   });
-  await first.selectText();await page.keyboard.insertText(code);await action('native');
+  await first.selectText();await page.keyboard.insertText(code);await exitReader();
   assert.equal((await editor.innerText()).trim(),'');assert.deepEqual(await sent(),[]);
   assert.equal(await page.evaluate(()=>fixture.events),0);
   await entry.click();

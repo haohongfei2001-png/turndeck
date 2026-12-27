@@ -28,11 +28,11 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await rows.last().evaluate(el=>{
     el.focus();el.setSelectionRange(3,3);
   });
-  assert.equal(await rows.first().evaluate(el=>el.readOnly),true,'Only the in-flight editor must be read-only');
-  assert.equal(await rows.last().evaluate(el=>el.getRootNode().activeElement===el&&!el.readOnly),true);
+  assert.ok(await rows.last().evaluate(n=>n.getRootNode().activeElement===n&&!n.readOnly));
+  assert.equal(await rows.first().evaluate(n=>n.readOnly),true,'The submitted text must remain immutable until delivery');
   await p.keyboard.insertText('继续写');
   await p.evaluate(()=>{document.querySelector('form button').disabled=false});
-  await eventually(async()=>(await sent()).length===1,'Switching editors cancelled a valid in-flight send');
+  await eventually(async()=>(await sent()).length===1,'Editing another draft cancelled a valid in-flight send');
   await p.evaluate(()=>fixture.finish());
   await eventually(async()=>await rows.count()===1,'Second draft did not survive acknowledgement');
   assert.equal(await rows.first().inputValue(),'下一稿继续写');

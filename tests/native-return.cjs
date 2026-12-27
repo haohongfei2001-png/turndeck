@@ -2,11 +2,12 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const ui=p.locator('#turndeck-root'), drafts=ui.locator('textarea'),entry=ui.locator('.entry');
   const native=p.locator('#prompt-textarea');
   const values=()=>drafts.evaluateAll(xs=>xs.map(x=>x.value));
-  const original=async()=>{await ui.locator('.more').click();await ui.locator('.native-action').click();await entry.waitFor()};
+  const original=async()=>{await ui.locator('.more').click();await ui.locator('.return-action').click();await entry.waitFor()};
   await p.goto(url);await require('./enter.cjs')(entry);
   await drafts.first().fill('如何设计产品？');await original();
   assert.equal(await drafts.count(),0,'Unsent editors stay detached while reading the original');
-  await eventually(()=>native.evaluate(el=>document.activeElement===el),'Native editor receives explicit focus');
+  assert.equal(await native.evaluate(el=>document.activeElement===el),false,'Return must not put the caret in the original editor');
+  await native.focus();
   assert.equal((await native.innerText()).trim(),'');
   await p.keyboard.insertText('请重点讲阅读。');
   await entry.click();

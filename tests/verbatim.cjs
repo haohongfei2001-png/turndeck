@@ -35,6 +35,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
     assert.deepEqual(await sent(),reload?[]:[sample.trim()]);
   }
   await root.locator('[data-td-add]').click();await fields.last().fill('继续写另一稿');
+  await root.locator('.tools').first().hover();
   await root.locator('.remove').first().click();
   assert.equal(await original.count(),0);
   assert.equal(await fields.count(),1);assert.equal(await field.inputValue(),'继续写另一稿');

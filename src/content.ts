@@ -187,7 +187,7 @@
       background:var(--surface); animation:breathe 1.6s ease-in-out infinite }
     .turn.busy:before { animation:breathe 1.6s ease-in-out infinite; border:2px solid var(--dot); background:var(--card) }
     @keyframes breathe { 50% { opacity:.54 } }
-    .write { position:relative; max-height:55%; display:flex; flex-direction:column; min-height:0;
+    .write { position:relative; max-height:60%; display:flex; flex-direction:column; min-height:0;
       padding:6px var(--pad) var(--pad) }
     .write:before { content:""; position:absolute; bottom:100%; left:1px; right:0; height:12px;
       pointer-events:none; background:linear-gradient(transparent,var(--bg)) }
@@ -207,7 +207,7 @@
     .drafts:focus-visible { outline:2px solid var(--dot); outline-offset:-2px; border-radius:26px }
     .draft,.tools { cursor:text }
     textarea { outline:none; resize:none; display:block; width:100%; flex:0 0 100%;
-      font-size:16px; line-height:26px; padding:0; min-height:26px; max-height:18vh;
+      font-size:16px; line-height:25px; padding:0; min-height:25px; max-height:clamp(75px,21dvh,264px);
       caret-color:var(--ink); overflow-wrap:anywhere; letter-spacing:0 }
     textarea::placeholder,input::placeholder { color:var(--sub); opacity:1 }
     @supports (field-sizing:content) { textarea { field-sizing:content } }
@@ -254,8 +254,8 @@
     .tools .send:disabled { opacity:.25 }
     .tools .send:focus-visible { outline-color:var(--send-ink); outline-offset:-4px }
     @media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)) {
-      .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:0 }
-      .draft:is(:hover,:focus-within) :is(.remove,.enlarge) { transition:none }
+      .draft:not(:hover,:focus-within) .remove { opacity:0; pointer-events:none }
+      .draft:is(:hover,:focus-within) .remove { transition:none }
     }
     .pick span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
     .status { color:var(--muted); margin:0 4px 6px; font-size:13px; overflow-wrap:anywhere }
@@ -272,6 +272,17 @@
       .dock:has(.configuration .settings:nth-child(3)) [data-td-add] span { display:none }
       .dock:has(.configuration .settings:nth-child(3)) [data-td-add] svg { width:19px; height:19px }
     }
+    .composer-note { text-align:start; padding:4px 6px; overflow-wrap:anywhere }
+    .composer-note:enabled { color:var(--accent) }
+    .composer-note:disabled { opacity:1 }
+    .source-action { position:absolute; left:calc(1px - var(--pad)); top:50%; transform:translateY(-50%);
+      width:calc(var(--pad) + var(--inset) - 2px); height:30px; color:var(--muted);
+      opacity:0; pointer-events:none; border-radius:7px }
+    .source-action svg { width:15px; height:15px }
+    .card.selected:is(:hover,:focus-within) .source-action { opacity:1; pointer-events:auto }
+    .card.selected:is(:hover,:focus-within):has(.source-action) .turn:is(.new,.busy):before { opacity:0 }
+    .card.tall .source-action { left:0; top:22px; width:var(--inset) }
+    .card:not(.selected) .source-action { display:none }
     .settings,.need,.material,.older { display:flex; align-items:center; color:var(--accent);
       font-size:13px; max-width:100%; min-height:30px; padding:4px 8px; gap:6px; overflow-wrap:anywhere }
     .configuration { display:flex; flex-wrap:wrap; align-items:center; min-width:0; max-width:100%;
@@ -280,6 +291,7 @@
     .settings { display:block; color:var(--muted); text-align:start; white-space:nowrap;
       text-overflow:ellipsis; overflow:hidden; padding-inline:6px }
     .settings:enabled:hover { background:var(--shade) }
+    .settings[aria-pressed=true] { background:var(--sel); color:var(--accent); font-weight:550 }
     .need { font-weight:550; background:var(--sel) }
     .material { justify-self:start; margin:0 6px 6px 8px }
     .material canvas { height:32px; width:38px; object-fit:cover; border-radius:6px }
@@ -342,18 +354,13 @@
     aside.composing { top:auto; bottom:60px; right:0; border:0; z-index:30 }
     aside.composing > :not(.write) { display:none }
     aside.composing .write { max-height:min(44dvh,calc(var(--room) - 144px)); overflow:auto }
-    aside.composing .write:has(.large:not([hidden])) { max-height:calc(var(--room) - 114px) }
-    aside.composing .drafts { min-height:128px }
-    aside.composing .draft.large textarea { --limit:max(42px,calc(var(--room) - 255px)) }
+    aside.composing .drafts { min-height:92px }
     aside[role=dialog] > .icon.stop { align-self:center; flex:none; margin-bottom:6px }
     .pencil[aria-expanded=true] { background:var(--shade); color:var(--muted) }
     .pick small { color:var(--accent); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
     .pick small:not(:empty)+span { display:none }
     aside { --room:calc(100dvh - var(--td-top)) }
     aside:not(.composing):has(.search:not([hidden])) { --room:calc(100dvh - var(--td-top) - var(--pad) - 40px) }
-    .draft.large textarea { --limit:max(42px,calc(var(--room) - 205px));
-      max-height:min(45vh,var(--limit)); min-height:min(32vh,var(--limit)) }
-    .write:has(.large:not([hidden])) { max-height:min(80%, max(135px, calc(var(--room) - 111px))) }
     @media(max-height:660px) {
       .card { --vertical:8px; margin-bottom:10px }
       .write { padding-top:3px; padding-bottom:10px }
@@ -365,7 +372,7 @@
       .write { --action:32px }
       .draft { border-radius:24px; padding-block:10px 7px; row-gap:6px }
       textarea { min-height:26px; max-height:15vh }
-      .drafts:not(.multiple) .draft:not(.large):not(:has(> div:not(.tools,[hidden]))) {
+      .drafts .draft:only-child:not(:has(> div:not(.tools,[hidden]))) {
         flex:0 1 auto; min-height:85px; flex-flow:column nowrap;
         & > textarea { flex:0 1 auto; width:100% }
         & > .tools { flex:none; width:calc(100% + 2 * var(--outset)); align-self:flex-start }
@@ -374,7 +381,7 @@
       .write .drafts { min-height:98px }
     }
     @media (forced-colors:active) {
-      .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:1 }
+      .draft:not(:hover,:focus-within) .remove { opacity:1; pointer-events:auto }
       .card { outline:1px solid CanvasText; outline-offset:-1px }
       .card.selected:before { forced-color-adjust:none; background:Highlight }
       .turn.new:before,.has-unread:after { forced-color-adjust:none; background:CanvasText; border-color:Canvas }
@@ -388,8 +395,6 @@
     @media (prefers-reduced-motion:reduce) { *,*::before,*::after {transition:none!important;animation:none!important} }
   `;
   const openPath='M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M10 4v16 M6 9h1 M6 12h1';
-  const expandPath='M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7';
-  const shrinkPath='M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7';
   const penPath='M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7 M10 14l1-4 8-8 3 3-8 8z';
   const searchPath='M21 21l-5.5-5.5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0';
   const entry = button(['按问题阅读','Read by question'],openPath,()=>open());
@@ -421,7 +426,7 @@
   const add = button(['再写一个问题','Add a draft'],penPath,()=>{
     if(!active||key!==route()||identity(key)!==account)return;
     const last=drafts.at(-1);
-    if(last&&last!==pending&&!last.input.value.trim()&&last.quote===undefined&&!hasFiles(last)){
+    if(last&&last!==pending&&!last.input.readOnly&&!needsReview(last)&&!last.input.value.trim()&&last.quote===undefined&&!hasFiles(last)){
       updateControls();focusDraft(last);
     }else makeDraft('',true);
   });
@@ -627,17 +632,16 @@
     search.hidden=false;query.focus();query.select();
   });
   const collapse=action('collapse-action',['收起问题栏','Hide questions'],openPath,()=>setPanel(false));
-  const original=action('source-action',['查看原问题','View original question'],'M7 4h10v16H7z M10 9h4 M10 13h4',()=>{
-    const turn=turns.find(t=>t.id===selected);if(turn)revealNative(turn.user);
+  const source=button(['查看原问题','View original question'],'M13 5h6v6M19 5 10 14M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4',()=>{
+    const turn=turns.find(t=>t.id===selected);
+    if(turn&&source.parentElement===rows.get(selected)?.card)revealNative(turn.user);
   });
+  source.classList.add('source-action');
   function revealNative(target:El){
     if(!active||!target.isConnected||key!==route()||account!==identity(key))return;
     closeReader(false);
     target.scrollIntoView({block:'center',behavior:'instant'});
   }
-  action('native-action',['使用原输入框','Use original composer'],penPath,()=>{
-    continueNative();
-  });
   const close=action('return-action',['返回原对话','Restore conversation'],
     'M10 5l-7 7 7 7M3 12h13a5 5 0 0 1 5 5v2',()=>closeReader(true));
   close.dataset.tdToggle='';
@@ -788,13 +792,16 @@
   const form = (e:El) => e.closest('form') || e.closest('#thread-bottom-container') || e.parentElement!;
   const visible = (el: El | null) => !!el && !!el.getClientRects().length && !el.hidden;
   // An old submit ID can survive a control changing to recording or voice mode.
-  const otherAction=(b:HTMLButtonElement)=>/voice|dictat|microphone|record|audio|stop|语音|語音|听写|聽寫|麦克风|麥克風|录音|錄音|停止|中止/i
+  const audioControl=(b:El)=>b.matches('[data-composer-voice-start],[data-composer-dictation],[data-start-dictation],[data-submit-dictation],[data-cancel-dictation],[data-send-dictation],[data-recording="true"]')||
+    /voice|dictat|microphone|record|audio|语音|語音|听写|聽寫|麦克风|麥克風|录音|錄音/i
+      .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
+  const otherAction=(b:HTMLButtonElement)=>audioControl(b)||/stop|停止|中止/i
     .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
   function nativeSubmit(e:El) {
-    const b=$<HTMLButtonElement>('button[data-testid="send-button"], button[data-composer-submit],button[data-composer-primary-action]:not([data-composer-voice-start])',form(e));
+    const b=all('button[data-testid="send-button"],button[data-composer-submit],button[data-composer-primary-action]',form(e))
+      .find((button):button is HTMLButtonElement=>button instanceof HTMLButtonElement&&visible(button)&&!otherAction(button));
     // The site reuses the same submit control for voice, send and stop.
-    if(b && visible(b)) {
-      if(otherAction(b))return null;
+    if(b) {
       const label=b.ariaLabel?.trim() || '';
       const sendLabel=b.getAttribute('data-send-label');
       if(sendLabel)return label===sendLabel?b:null;
@@ -804,8 +811,8 @@
     const fallback=$<HTMLButtonElement>('button#composer-submit-button',form(e));
     return fallback && !otherAction(fallback) && /^(send\b|发送|傳送)/i.test(fallback.ariaLabel || '') ? fallback : null;
   }
-  const isStop = (b:El) => b.dataset.testid === 'stop-button' || b.hasAttribute('data-stop-generating')
-    || /^(stop|停止|中止)/i.test(b.ariaLabel || '') || (b.hasAttribute('data-stop-label') && b.ariaLabel===b.getAttribute('data-stop-label'));
+  const isStop = (b:El) => !audioControl(b)&&(b.dataset.testid === 'stop-button' || b.hasAttribute('data-stop-generating')
+    || /^(stop|停止|中止)/i.test(b.ariaLabel || '') || (b.hasAttribute('data-stop-label') && b.ariaLabel===b.getAttribute('data-stop-label')));
   const stopButton = () => {
     const e = editor();
     return e && all('button[data-composer-primary-action],button[data-composer-submit],button[data-testid="stop-button"],button#composer-submit-button,button[data-stop-generating]',form(e)).find(b=>visible(b)&&isStop(b));
@@ -1755,20 +1762,7 @@
     remove.addEventListener('pointercancel',()=>{preserved=undefined});
     remove.addEventListener('keydown',()=>{preserved=undefined});
     remove.classList.add('remove');
-    const enlarge=button(['放大编辑','Expand editor'],expandPath,()=>{
-      rememberPosition();
-      const large=row.classList.toggle('large');
-      label(enlarge,large?t('收起编辑','Shrink editor'):t('放大编辑','Expand editor'));
-      enlarge.setAttribute('aria-pressed',String(large));
-      enlarge.querySelector('path')!.setAttribute('d',large?shrinkPath:expandPath);
-      reflowColumns();restorePosition();size(input);focusDraft(draft);
-      // The same textarea keeps its selection direction, including a caret
-      // at the beginning of a backwards selection.
-      const {selectionStart:start,selectionEnd:end,selectionDirection:direction}=input;
-      input.setSelectionRange(start,end,direction);
-    });
-    enlarge.classList.add('enlarge');enlarge.setAttribute('aria-pressed','false');
-    tools.append(fileControl(draft),enlarge,remove,send);
+    tools.append(fileControl(draft),remove,send);
     row.append(input,tools);
     group.append(row);
     drafts.push(draft);
@@ -1868,9 +1862,15 @@
   function configControls(){
     const e=editor();
     if(!e)return [];
+    const owner=form(e);
+    // The native search switch lives inside a closed tools menu. Only use
+    // its unique, explicitly stateful toggle, never a hidden action or clone.
+    const switches=all('button[type=button][data-octane-web-search-toggle]:is([aria-pressed=true],[aria-pressed=false])',owner);
+    const toggle=switches.length===1&&all('[data-octane-native-image-menu-trigger]',owner).some(visible)?switches[0]:null;
     return all(configSelector).filter((b):b is HTMLButtonElement=>b instanceof HTMLButtonElement&&
-      !b.closest('[data-app-shell-active-page="false"],#ds-sidebar')&&!b.closest(selector)&&visible(b)&&
-      (form(e).contains(b)||!!b.closest('header')));
+      !b.closest('[data-app-shell-active-page="false"],#ds-sidebar')&&!b.closest(selector)&&
+      (b===toggle||visible(b)&&!(toggle&&b.hasAttribute('data-octane-web-search-pill')))&&
+      (owner.contains(b)||!!b.closest('header')));
   }
   const configName=(b:HTMLButtonElement)=>b.innerText.trim()||b.dataset.modelSelector||
     b.dataset.reasoningSelector||b.dataset.toolMode||b.ariaLabel||b.title||b.textContent?.trim()||'';
@@ -1880,6 +1880,12 @@
     target.removeAttribute('data-td-anchor');
     target.style.removeProperty('--td-x');target.style.removeProperty('--td-y');
   }
+  // A visible setting can be read-only, or a control can be repurposed
+  // between rendering the mirror and a click. Never use it as a submit.
+  const canOpenSetting=(b:HTMLButtonElement)=>b.type==='button'&&
+    b.matches('[aria-haspopup]:not([aria-haspopup="false"]),[data-octane-web-search-toggle],[data-octane-web-search-pill]')&&
+    !b.matches('[data-octane-composer-auth-tool],:disabled,[aria-disabled="true"],[aria-busy="true"],[data-loading="true"],[aria-expanded="true"],[data-composer-primary-action],[data-composer-submit],[data-testid="send-button"]')&&
+    !otherAction(b)&&!isStop(b);
   function syncConfig(){
     if(deliveryReview&&deliveryReview.configuration!==configState())dismissReview();
     for(const target of all('[data-td-anchor]:not([aria-expanded=true]):not([data-state=open])'))unpin(target);
@@ -1891,15 +1897,14 @@
       let control=config.children[index] as HTMLButtonElement|undefined;
       if(!control){control=create('button','settings');config.append(control)}
       if(control.textContent!==name)control.textContent=name;
-      control.disabled=!!pending;
+      control.toggleAttribute('data-unavailable',!canOpenSetting(target));
+      control.disabled=!!pending||control.hasAttribute('data-unavailable');
+      const pressed=target.getAttribute('aria-pressed');
+      if(pressed===null)control.removeAttribute('aria-pressed');else control.setAttribute('aria-pressed',pressed);
       control.title=name+t(' · 所有草稿共用',' · Shared by all drafts');
       control.onclick=event=>{
         if(!event.isTrusted||key!==route()||pending||!configControls().includes(target)||configName(target)!==name)return;
-        if(target.closest('header'))target.focus({preventScroll:true});
-        // Go directly to the chosen popup. Never trigger a one-shot action or submit.
-        if(target.type==='button'&&target.matches('[aria-haspopup]:not([aria-haspopup="false"]),[data-octane-web-search-toggle],[data-octane-web-search-pill]')&&
-          !target.matches(':disabled,[aria-disabled="true"],[aria-busy="true"],[data-loading="true"],[aria-expanded="true"],[data-composer-primary-action],[data-composer-submit],[data-testid="send-button"]')&&
-          !otherAction(target)&&!isStop(target)){
+        if(canOpenSetting(target)){
           // Position the native menu's anchor at its visible counterpart.
           // Leave the site's editor mounted and its tab order untouched.
           if(composer?.contains(target)&&control){
@@ -1943,20 +1948,18 @@
   function syncOutside(){
     let text='';
     if(query.value.trim()){
-      const states=new Map<string,number>();
+      // Keep at most one actionable status. A shared reply seen under
+      // another matching question is already visible in the filtered list.
+      const outsideFilter=(turn:Turn|undefined)=>turn&&(turn.shared??[turn]).every(p=>rows.get(p.id)?.card.hidden);
       const tail=turns.at(-1);
-      for(const {id,response,shared} of turns){
-        const item=rows.get(id);
-        if(!item?.card.hidden||shared&&(shared.at(-1)?.id!==id||shared.some(p=>!rows.get(p.id)?.card.hidden)))continue;
-        const state=(shared?.[0]?rows.get(shared[0].id):item)?.row.classList.contains('needs')?need.dataset.state:
-          tail?.id===id&&response==='failed'?t('执行异常','Error'):
-          tail?.id===id&&busy?t('正在回答','Generating'):
-          tail?.id===id&&waitingForAnswer?t('等待回答','Waiting'):
-          unseen.has(id)?t('有新回答','New reply'):
-          received.has(id)?t('问题已接收','Received'):'';
-        if(state)states.set(state,(states.get(state)??0)+1);
-      }
-      if(states.size)text=t('筛选外 · ','Outside filter · ')+[...states].map(([s,n])=>n>1?s+' × '+n:s).join(' · ');
+      const attention=!need.hidden&&turns.some(p=>rows.get(p.id)?.row.classList.contains('needs')&&outsideFilter(p));
+      const state=attention?need.dataset.state:
+        outsideFilter(tail)&&tail?.response==='failed'?t('执行异常','Error'):
+        outsideFilter(tail)&&busy?t('正在回答','Generating'):
+        outsideFilter(tail)&&waitingForAnswer?t('等待回答','Waiting'):
+        turns.some(p=>unseen.has(p.id)&&outsideFilter(p))?t('有新回答','New reply'):
+        turns.some(p=>received.has(p.id)&&outsideFilter(p))?t('问题已接收','Received'):'';
+      if(state)text=t('筛选外 · ','Outside filter · ')+state;
     }
     if(outside.textContent!==text)outside.textContent=text;
     if(compactStatus.textContent!==text){
@@ -2010,33 +2013,22 @@
         b.disabled=pending?.input===input||row.hasAttribute('data-original');
       const wasHidden=row.hidden;
       row.hidden=drafts[i]===echoed;
-      row.classList.toggle('multiline',input.value.includes('\n'));
       input.setAttribute('aria-label',drafts[i].originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+(i+1));
       input.readOnly=pending?.input===input||row.hasAttribute('data-original');
       send.disabled=locked||input.readOnly||!composer||(!input.value.trim()&&!hasFiles(drafts[i]))||!!drafts[i].filesMissing||!!$('.quote-choice',row);
       const remove=$<HTMLButtonElement>('.remove',row)!;
       remove.hidden=singleBlank;
       remove.disabled=pending?.input===input;
-      const enlarge=$<HTMLButtonElement>('.enlarge',row)!;
-      enlarge.hidden=singleBlank;
-      if(singleBlank&&row.classList.contains('large')){
-        row.classList.remove('large');enlarge.setAttribute('aria-pressed','false');
-        enlarge.querySelector('path')!.setAttribute('d',expandPath);
-        label(enlarge,t('放大编辑','Expand editor'));
-      }
       if(wasHidden&&!row.hidden)size(input);
     });
-    group.classList.toggle('multiple',available.length>1);
-    add.hidden=!!available.length&&!available.some(d=>d.input.value.trim()||d.quote!==undefined||hasFiles(d));
+    if(actions.parentElement!==dock)dock.append(actions);
+    add.hidden=!!available.length&&!available.some(d=>d.input.value.trim()||d.quote!==undefined||hasFiles(d)||needsReview(d));
     if(transfer)settleFocus();
     if(locked && !note.isConnected) dock.append(note);
     if(locked && stopButton()){if(!stop.parentElement)dock.append(stop);placeNeed()}else stop.remove();
     if(!locked)note.remove();
     if(!pending||!abortUpload)cancelUpload.remove();
-    if(active)for(const control of config.children)(control as HTMLButtonElement).disabled=!!pending;
-    if(active&&wideEditor()!==writingWide){
-      rememberPosition();reflowColumns();restorePosition();
-    }
+    if(active)for(const control of config.children)(control as HTMLButtonElement).disabled=!!pending||control.hasAttribute('data-unavailable');
   }
 
   // Persist only the selected excerpt with its source identity and offset.
@@ -2349,6 +2341,15 @@
     files?.forEach(row);
     if(missing)row();
   }
+  // On some guest pages the native picker accepts photos while the
+  // separate Files tool requires sign-in. Respect that boundary on every
+  // input path and again before touching the native composer.
+  function guestPhotosOnly(e:El){
+    return ownerIdentity(key)==='guest'&&all('[data-octane-composer-auth-tool]',form(e)).some(b=>
+      /添加文件|上傳檔案|新增檔案|add files|upload files/i.test([b.ariaLabel,b.textContent].join(' ')));
+  }
+  const photoSet=(files:File[])=>files.every(f=>f.type.startsWith('image/'));
+  const guestLimit:Copy=['当前访客页仅支持照片。上传其他文件需要登录。','Only photos are available here. Sign in to upload other files.'];
   function fileControl(d:Draft){
     const picker=create('input');
     picker.type='file';picker.hidden=true;picker.multiple=true;
@@ -2359,6 +2360,11 @@
       const files=list?[...list]:[];
       const incomplete=!files.length||(expected!==undefined&&files.length!==expected);
       const next=[...(d.files??[]),...files];
+      const e=editor();
+      if(e&&guestPhotosOnly(e)&&!photoSet(next)){
+        // Keep a visible blocked material so Enter cannot send only the text.
+        showFiles(d,next,incomplete);materialChanged(d);fileStatus(d,['需登录','Sign in required']);notify(guestLimit);return;
+      }
       showFiles(d,next.length?next:null,incomplete);
       materialChanged(d);
     };
@@ -2386,12 +2392,15 @@
       accept(data.files,[...data.items].filter(i=>i.kind==='file').length);
     });
     const attach=button(['添加附件','Attach files'],attachPath,event=>{
-      if(event.isTrusted&&editable(d)&&!d.row.hidden){editing=d;picker.click()}
+      if(!event.isTrusted||!editable(d)||!draftInView(d))return;
+      const e=editor();
+      picker.accept=e&&guestPhotosOnly(e)?'image/*':'';
+      editing=d;picker.click();
     });
     attach.classList.add('attach');
     return attach;
   }
-  const fileSelector='[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment],'+
+  const fileSelector='[data-composer-image-attachment],[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment],'+
     '[data-composer-attachment-pill]:not([data-annotation-attachment]),[data-composer-tool-parameter],[data-composer-material]';
   function fileFields(owner:Element){
     const fields=owner instanceof HTMLFormElement?owner.elements:owner.querySelectorAll('input');
@@ -2401,9 +2410,22 @@
     return all(fileSelector,materialRoot(e)).filter(p=>!p.closest(quoteMarker)&&!p.parentElement?.closest(fileSelector));
   }
   const hasAttachments=(e:El)=>!!fileChips(e).length||fileFields(form(e)).some(f=>f.files?.length);
-  const failedFile='[aria-invalid=true],[data-status=error],[data-status=failed],[data-upload-status=error],[role=alert]';
+  const failedFile='[aria-invalid=true],[data-status=error],[data-status=failed],[data-status=cancelled],[data-status=canceled],[data-status=rejected],[role=alert]';
   const uploadingFile='progress,[role=progressbar],[aria-busy=true],[data-uploading=true],'+
-    '[data-status=uploading],[data-status=pending],[data-upload-status=uploading],[data-loading=true]';
+    '[data-status=uploading],[data-status=pending],[data-status=processing],[data-status=queued],[data-loading=true]';
+  // An explicit upload status overrides the presence of a filename. The
+  // normal native submit button must also be enabled after all checks.
+  function uploadStatus(node:El){
+    if(hasState(node,failedFile))return 'failed';
+    let waiting=hasState(node,uploadingFile);
+    for(const el of [node,...all('[data-upload-status]',node)]){
+      const value=el.dataset.uploadStatus;
+      if(value===undefined||/^(ready|done|complete|completed|uploaded|success|succeeded)$/i.test(value))continue;
+      if(!/^(uploading|pending|processing|queued|scanning|loading)$/i.test(value))return 'failed';
+      waiting=true;
+    }
+    return waiting?'waiting':'ready';
+  }
   const hasState=(node:El,selector:string)=>node.matches(selector)||!!$(selector,node);
   const fileNameMatches=(pill:El,file:File)=>{
     const name=pill.dataset.fileName||$('[data-file-name]',pill)?.dataset.fileName||pill.title;
@@ -2416,14 +2438,15 @@
   function upload(e:El,files:File[]){
     const owner=form(e),data=new DataTransfer();
     for(const file of files)data.items.add(file);
-    const fields=fileFields(owner).filter(f=>!f.disabled&&!f.hasAttribute('webkitdirectory'));
-    const source=files.every(f=>f.type.startsWith('image/'))?'photos':'files';
+    const fields=fileFields(owner);
+    const source=photoSet(files)?'photos':'files';
     const candidates=fields.filter(f=>f.dataset.octaneNativeImagePickerSource===source);
-    const generic=fields.filter(f=>!f.capture&&!f.dataset.octaneNativeImagePickerSource);
-    const field=candidates.length===1?candidates[0]:generic.length===1?generic[0]:undefined;
-    if(!field&&fields.length)return;
-    if(owner.hasAttribute('data-logged-out')&&source==='files'&&
-      all('[data-octane-composer-auth-tool]',owner).some(b=>/添加文件|上傳檔案|add files|upload files/i.test(b.ariaLabel||'')))return;
+    const compatible=candidates.length?candidates:fields.filter(f=>!f.dataset.octaneNativeImagePickerSource);
+    const usable=compatible.filter(f=>!f.matches(':disabled,[aria-disabled="true"],[capture],[webkitdirectory]'));
+    // Disabled pickers are a denial, not an excuse to try paste or a camera.
+    if(fields.length&&usable.length!==1)return;
+    const field=usable[0];
+    if(guestPhotosOnly(e)&&(source!=='photos'||!field))return;
     if(field){
       const accept=field.accept.toLowerCase().split(',').map(v=>v.trim()).filter(Boolean);
       if((!field.multiple&&files.length>1)||accept.length&&files.some(f=>!accept.some(rule=>
@@ -2441,11 +2464,17 @@
       const chips=fileChips(e);
       const selected=fileFields(owner).flatMap(f=>[...(f.files||[])]);
       if(selected.length&&(selected.length!==files.length||selected.some((f,i)=>f!==files[i])))return 'failed';
-      if(chips.length<seen||chips.length>files.length||chips.some(p=>hasState(p,failedFile))||
-        chips.length!==files.length&&performance.now()-started>4000||
+      const states=chips.map(uploadStatus);
+      // ChatGPT can upload a photo before creating its first preview.
+      // While the picker owns this transaction, keep the cancellable upload
+      // deadline. A missing, changed or replaced preview never counts as ready.
+      const awaitingPhoto=!seen&&!chips.length&&field?.dataset.octaneNativeImagePickerSource==='photos'&&
+        field.isConnected&&fileFields(owner).includes(field);
+      if(chips.length<seen||chips.length>files.length||states.includes('failed')||
+        chips.length!==files.length&&!awaitingPhoto&&performance.now()-started>4000||
         captured?.some((p,i)=>p!==chips[i]))return 'failed';
       seen=chips.length;
-      if(chips.length!==files.length||chips.some(p=>hasState(p,uploadingFile)))return 'waiting';
+      if(chips.length!==files.length||states.includes('waiting'))return 'waiting';
       if(!chips.every((p,i)=>fileNameMatches(p,files[i])))return 'failed';
       captured=chips;
       return 'ready';
@@ -2459,10 +2488,12 @@
     for(const badge of all('.draft-file small',d.row)){fileLabels.set(badge,status);badge.textContent=t(...status)}
   }
   const normalized=(text:string)=>text.trim().replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ');
+  const dictating=(e:El)=>hasState(form(e) as El,'[data-recording="true"],[data-dictating="true"],[data-testid="stop-recording-button"],[data-testid="stop-dictation-button"]')||
+    all('[data-cancel-dictation],[data-submit-dictation],[data-send-dictation]',form(e)).some(b=>visible(b)&&!b.closest(inactive));
   const unavailable=(e:El)=>e.matches(':disabled,[readonly],[aria-disabled="true"]')
     || !!e.closest('[inert],[aria-busy="true"],[aria-readonly="true"]')
     || (!(e instanceof HTMLTextAreaElement)&&!e.isContentEditable)
-    || !!$('[data-recording="true"],[data-testid="stop-recording-button"]',form(e));
+    || dictating(e);
   const populated=(e:El)=>!!(e instanceof HTMLTextAreaElement?e.value:e.textContent)&&!onlySuggestion(e);
   const occupied=(e:El)=>populated(e)||hasAttachments(e)||unavailable(e);
   const sendNotice=create('div','send-notice');
@@ -2511,7 +2542,12 @@
     finally {nativeInsert=false;composer?.removeAttribute('data-td-insert')}
   }
   // Switching views never moves text, consumes a draft or clears a native input.
-  const composerNote=create('span','composer-note');
+  const composerNote=create('button','composer-note');
+  composerNote.type='button';
+  composerNote.onclick=()=>{
+    const e=editor();
+    if(e&&(occupied(e)||nativeQuote(e)))continueNative();
+  };
   const nativeContainer=(e:El)=>e.closest<El>("[data-thread-composer-backdrop],footer[data-ds-composer],#thread-bottom-container")||form(e);
   function syncComposer(){
     const e=editor();
@@ -2520,7 +2556,9 @@
         nativeQuote(e)?t('原输入框已有引用','Original composer contains a quote'):
         hasAttachments(e)?t('原输入框已有附件','Original composer contains attachments'):
         t('原输入框有未处理的内容','Original composer already in use');
-      if(composerNote.textContent!==message)composerNote.textContent=message;
+      composerNote.disabled=!e||!composer;
+      const notice=composerNote.disabled?message:message+t(' · 查看',' · Review');
+      if(composerNote.textContent!==notice)composerNote.textContent=notice;
       if(!composerNote.isConnected)dock.prepend(composerNote);
     }else composerNote.remove();
   }
@@ -2535,13 +2573,17 @@
   type Stamp=Pick<Turn,'id'|'promptId'|'question'|'replyId'>;
   const stamp=({id,promptId,question,replyId}:Turn):Stamp=>({id,promptId,question,replyId});
   let receipt:{draft:Draft;text:string;from:string;before:Stamp[];native:El;echo?:Stamp}|null=null;
-  function echoMatches(turn:Turn,draft:Draft,text:string){
-    if(text)return turn.question===text;
+  // A text echo alone is not a receipt for mixed text and attachments.
+  function filesReceived(turn:Turn,draft:Draft){
     const files=draft.files;
-    if(!files?.length)return false;
-    const actual=all('[data-file-name],[data-testid="file-name"],a[download],img[alt]',turn.user);
+    if(!files?.length)return true;
+    const marker='[data-file-name],[data-testid="file-name"],a[download],img[alt]';
+    const actual=all(marker,turn.user).filter(p=>!p.closest(quoteMarker)&&!p.parentElement?.closest(marker));
     return files.length===actual.length&&actual.every((p,i)=>
       (p.dataset.fileName||p.getAttribute('download')||p.getAttribute('alt')||p.textContent?.trim())===files[i].name);
+  }
+  function echoMatches(turn:Turn,draft:Draft,text:string){
+    return (text?turn.question===text:!!draft.files?.length)&&filesReceived(turn,draft);
   }
   function reconcile(next:Turn[]){
     if(!receipt)return;
@@ -2560,7 +2602,7 @@
       receipt=null;
       return;
     }
-    if(!appended)return;
+    if(!appended||!filesReceived(last,draft))return;
     receipt.echo=stamp(last);
     // Do not treat a lossy echo as faithful delivery. A confirmed copy
     // follows the draft's original storage policy and is never sendable.
@@ -2769,6 +2811,7 @@
       if(!validDestination())return;
       const unchanged=()=>current()&&boundComposer(e)&&!streaming()&&navigator.onLine&&
         !configPending()&&configState()===configuration&&validDestination();
+      if(files?.length&&guestPhotosOnly(e)&&!photoSet(files)){notify(guestLimit);return}
       if(quote!==undefined&&!await attachQuote(e,d,unchanged)){
         if(current())explainQuote(d);
         return;
@@ -2829,7 +2872,7 @@
         const send=nativeSubmit(e);
         if(!boundComposer(e)||!quoteMatches(e,d)||streaming()||configPending()||configState()!==configuration||!materialOK()||unavailable(e)
           ||(text?!sameInput(e,text):populated(e))||d.input.value!==text||!navigator.onLine)break;
-        if(!send||isStop(send)||!visible(send)||send.matches(':disabled,[aria-disabled=true],[aria-busy=true],[data-loading=true]'))continue;
+        if(!send||isStop(send)||!visible(send)||send.matches(':disabled,[aria-disabled=true],[data-visually-disabled=true],[aria-busy=true],[data-loading=true]'))continue;
         if(!validDestination())return;
         monitor.disconnect();
         d.awaitingDelivery=value;
@@ -2858,6 +2901,8 @@
             return;
           }
           if(receipt?.echo&&interrupted)break;
+          if(files?.length&&delivered?.response==='ready'&&turns.at(-2)?.id===lastId&&!previous.has(delivered.id)
+            &&!filesReceived(delivered,d))break;
           // Thinking is not a receipt. Don't time out a live, matched request.
           if(!busy||!receipt?.echo||delivered?.response!=='waiting')j++;
           if(receipt?.draft===d&&delivered&&turns.at(-2)?.id===lastId&&!previous.has(delivered.id)
@@ -3008,7 +3053,7 @@
   nav.addEventListener('scroll',()=>updateUnread(),{passive:true});
   const previews=new WeakMap<El,HTMLImageElement>();
   function syncMaterial(card:El,user:El,reload=false){
-    const photo=$<HTMLImageElement>('[data-user-message-bubble] img[src],.whitespace-pre-wrap img[src],img[data-attachment]',user);
+    const photo=$<HTMLImageElement>('[data-user-message-bubble] img[src],.whitespace-pre-wrap img[src],[data-user-image-frame] img[src],img[data-attachment]',user);
     let material=$<HTMLButtonElement>('.material',card);
     if(photo||$('[data-file-name],a[download],[data-annotation-attachment]',user)){
       if(!material){material=create('button','material');card.append(material)}
@@ -3034,7 +3079,7 @@
     const photo=event.target;
     if(!active||!(photo instanceof HTMLImageElement)||key!==route())return;
     const user=photo.closest<El>(selector);
-    if(!user||!photo.matches('[data-user-message-bubble] img,.whitespace-pre-wrap img,img[data-attachment]'))return;
+    if(!user||!photo.matches('[data-user-message-bubble] img,.whitespace-pre-wrap img,[data-user-image-frame] img,img[data-attachment]'))return;
     const turn=turns.find(t=>t.user===user);
     const item=turn&&rows.get(turn.id);
     if(item){resumeCard(item.card);syncMaterial(item.card,user,true)}
@@ -3081,6 +3126,7 @@
       const current=String(id===selected);
       if(row.getAttribute('aria-current')!==current)row.setAttribute('aria-current',current);
       card.classList.toggle('selected',id===selected);
+      if(id===selected&&source.parentElement!==card)card.append(source);
       const unread=unseen.has(id),generating=(busy||waitingForAnswer)&&turns[i].answers===turns.at(-1)?.answers;
       row.classList.toggle('new',unread);
       row.classList.toggle('busy',generating);
@@ -3116,9 +3162,8 @@
     if(sharedLabel&&first!==sharedLabel)sharedLabel.removeAttribute('data-td-shared');
     sharedLabel=first;
     if(first&&view?.shared){
-      const n=view.shared.length,indices=view.shared.map(q=>turns.indexOf(q)+1).join(zh?'、':', ');
-      first.dataset.tdShared=t('共同回应 '+n+' 条要求 · 打印含本页第 '+indices+' 问',
-        'One reply to '+n+' prompts · Prints prompts '+indices+' on this page');
+      const n=view.shared.length;
+      first.dataset.tdShared=t('共同回应 '+n+' 条要求','One reply to '+n+' prompts');
     }
     answerSize.disconnect();
     for(const answer of view?.answers??[])answerSize.observe(answer);
@@ -3201,6 +3246,7 @@
         const item=rows.get(turn.id)!;
         item.row.setAttribute('aria-current',String(turn.id===id));
         item.card.classList.toggle('selected',turn.id===id);
+        if(turn.id===id&&source.parentElement!==item.card)item.card.append(source);
         item.row.classList.toggle('new',unseen.has(turn.id));
         if(turn.id===id&&!item.row.classList.contains('busy'))item.row.removeAttribute('aria-description');
         if(turn.id===id)pickText.textContent=turn.question;
@@ -3275,14 +3321,10 @@
     else if(!panelOpen)setPanel(true);
   }
   let compactFocus:HTMLButtonElement|undefined;
-  let writingWide=false;
-  const wideEditor=()=>drafts.some(d=>!d.row.hidden&&d.row.classList.contains('large'));
   function geometry() {
     const area=main&&layout(main);
     if(!area)return false;
-    const {left,top,compact,max}=area;
-    writingWide=wideEditor();
-    const width=writingWide&&!compact?Math.max(area.width,Math.min(680,innerWidth-left-(compact?44:420))):area.width;
+    const {left,top,compact,max,width}=area;
     const focus=shadow.activeElement;
     if(!active){widePanelOpen=true;panelOpen=!compact;compactWriting=false}
     else if(narrow!==compact){
@@ -3317,7 +3359,7 @@
     aside.hidden=!panelOpen&&!composing;
     aside.classList.toggle('composing',composing);
     pencil.setAttribute('aria-expanded',String(composing));
-    label(pencil,composing?t('收起草稿','Hide drafts'):t('写草稿','Write draft'));
+    label(pencil,composing?t('关闭编辑区','Close editor'):t('写草稿','Write draft'));
     dismiss.hidden=shade.hidden=!narrow||!panelOpen;
     if(narrow&&panelOpen){
       aside.setAttribute('role','dialog');aside.setAttribute('aria-modal','true');
@@ -3522,7 +3564,7 @@
     if(active||disposed)return;
     const e=editor();
     main=conversation();
-    if(!main||!e||!account||identity(key)!==account||!surface(main,e,key,true)){entry.hidden=true;return}
+    if(!main||!e||dictating(e)||!account||identity(key)!==account||!surface(main,e,key,true)){entry.hidden=true;return}
     const next=collect(main);
     if(!next.length) {
       entry.hidden=true;
@@ -3727,7 +3769,6 @@
         $('.cancel',choice)!.textContent=t('取消','Cancel');
       }
       input.placeholder=t('继续提问…','Ask a follow-up…');
-      if(row.classList.contains('large'))label($<HTMLButtonElement>('.enlarge',row)!,t('收起编辑','Shrink editor'));
     }
     for(const {card,expand} of rows.values()){
       expand.firstChild!.nodeValue=card.classList.contains('full')?t('收起','Less'):t('展开','More');
@@ -3768,6 +3809,8 @@
       }
       const e=editor();
       const m=conversation();
+      // Recording controls must remain accessible until the site finishes.
+      if(e&&dictating(e)){mayResume=false;closeReader(false);entry.hidden=true;return}
       if(zh!==chinese())refreshLanguage();
       const night=dark();
       if(host.hasAttribute('data-dark')!==night) {
@@ -3946,6 +3989,10 @@
         continue;
       }
       if(attr==='hidden'||attr==='aria-hidden'||attr==='class'||attr==='style'){
+        if(node.matches('[data-cancel-dictation],[data-submit-dictation],[data-send-dictation]')||
+          node.closest('form')&&node.querySelector('[data-cancel-dictation],[data-submit-dictation],[data-send-dictation]')){
+          schedule();continue;
+        }
         // Ignore styling churn within Markdown, the composer and native menus.
         if(!active)continue;
         if(attr==='class' && node.classList.contains('hidden')===(record.oldValue||'').split(/\s+/).includes('hidden'))continue;
@@ -3968,7 +4015,7 @@
   });
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
     attributeFilter:[...audienceKeys,'data-accepted-prompt-id','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
-      'aria-label','aria-expanded','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
+      'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
       'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','hidden','aria-hidden','style','class','data-conversation-id','data-conversation']});
   if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
   observer.observe(html,{childList:true,attributes:true,attributeFilter:[...audienceKeys,'class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});

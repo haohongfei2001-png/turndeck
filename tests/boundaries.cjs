@@ -31,7 +31,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
     await root.locator('.dismiss').click();
     if(height===400){
       await pencil.click();await edit.fill('第二十行仍应可读\n'.repeat(20));
-      await root.locator('.enlarge').first().click();
+      assert.ok(await edit.evaluate(n=>n.scrollHeight>n.clientHeight),'Long text should scroll inside its editor');
     }
     await edit.waitFor();
     const send=await root.locator('.send').first().boundingBox();

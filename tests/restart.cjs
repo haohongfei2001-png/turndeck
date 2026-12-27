@@ -52,6 +52,7 @@ async function visit(user,run,temporary=false){
       assert.deepEqual(await values(),['保留甲','保留乙']);
       assert.equal(await root.locator('.turn').nth(1).getAttribute('aria-current'),'true');
       assert.ok(Math.abs(await page.locator('#scroll').evaluate(el=>el.scrollTop)-340)<3);
+      await root.locator('.tools').first().hover();
       await root.locator('.remove').first().click();
       await stored(d=>d[0][1].items.join()==='保留乙');
       await draft.first().press('Enter');await stored(d=>!d.length);

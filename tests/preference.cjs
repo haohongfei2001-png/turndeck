@@ -8,8 +8,12 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await more.click();await root.locator('.collapse-action').click();
   await p.evaluate(path=>{history.pushState({},'',path);fixture.loadThread()},otherUrl);
   await draft.waitFor();assert.equal(await draft.inputValue(),'');
-  await more.click();await root.locator('.native-action').click();
-  await eventually(()=>native.evaluate(el=>document.activeElement===el),'Explicit native focus');
+  // Inspecting the selected original is local to that question. It must
+  // not give the original composer focus or revoke the reader preference.
+  await root.locator('.selected .turn').hover();
+  await root.locator('.selected .source-action').click();
+  await entry.waitFor();
+  assert.equal(await native.evaluate(el=>document.activeElement===el),false);
   await native.fill('在这里继续编辑');await p.waitForTimeout(200);
   assert.equal(await entry.isVisible(),true);
   await p.evaluate(()=>history.pushState({},'','/'));

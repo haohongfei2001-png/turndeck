@@ -16,33 +16,35 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   });
   await entry.click();
   const normal=await width();
-  const row=root.locator('.draft'),height=await row.evaluate(n=>n.offsetHeight);
+  const row=root.locator('.draft');
   await first.fill('如果换成火星呢？');
   await add.click();await last.fill('从月球上看地球呢？');
-  assert.deepEqual(await row.evaluateAll(rs=>rs.map(n=>n.offsetHeight)),[height,height]);
+  assert.ok((await row.evaluateAll(rs=>rs.map(n=>n.offsetHeight))).every(h=>h>0));
+  const short=await row.first().evaluate(n=>n.offsetHeight);
   assert.ok(await root.locator('.material').evaluate(el=>{
     const exp=el.parentElement.querySelector('.expand').getBoundingClientRect();
     return exp.height>0&&exp.bottom<=el.getBoundingClientRect().top;
   }),'Opening a long question and viewing its file must have separate targets');
-  await root.locator('.enlarge').first().click();
-  assert.ok(await width()>normal);
+  const long=Array(20).fill('一段长问题').join('\n');
+  await first.fill(long);
+  await eventually(async()=>await row.first().evaluate(n=>n.offsetHeight)>short,'Draft grows vertically');
+  assert.equal(await width(),normal,'Editing must keep the reply column width');
+  await first.fill('如果换成火星呢？');
   await last.focus();
   assert.equal(await root.locator('textarea:visible').count(),2);
-  await root.locator('.enlarge').first().click();
-  assert.equal(await width(),normal,'Closing the large editor must restore space to the reply');
-  await root.locator('.enlarge').first().click();assert.ok(await width()>normal);
+  await root.locator('.tools').last().hover();
   await root.locator('.remove').last().click();
   await first.fill('');assert.equal(await width(),normal);
-  await first.fill('原稿');await root.locator('.enlarge').click();
+  await first.fill('原稿');
   await root.locator('.remove').click();
   assert.equal(await width(),normal);
   await root.locator('.undo').click();
   assert.deepEqual(await values(),['原稿'],'Undo must not leave an automatic empty editor');
-  assert.ok(await width()>normal);
+  assert.equal(await width(),normal);
   await root.locator('.remove').click();
   await first.fill('删除后写的另一份');await root.locator('.undo').click();
   assert.deepEqual(await values(),['原稿','删除后写的另一份']);
-  await root.locator('.enlarge').first().click();
+
   for(let i=0;i<8;i++){await add.click();await last.fill('第 '+(3+i)+' 稿')}
   const saved=await values();
   assert.ok(await group.evaluate(el=>el.scrollTop>0));
@@ -50,13 +52,26 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     const b=el.getBoundingClientRect();
     return el.getRootNode().elementFromPoint(b.left+b.width/2,b.top+b.height/2)?.closest('button')===el;
   };
-  assert.ok(await add.evaluate(inView),'The new draft action scrolled away');
+  assert.ok(await add.evaluate(inView),'Add draft scrolled away');
   await first.click();
   assert.ok(await group.evaluate(el=>el.scrollTop<el.scrollHeight-el.clientHeight));
-  assert.ok(await add.evaluate(inView),'The new draft action moved out of reach at the top');
+  assert.ok(await add.evaluate(inView),'Add draft moved out of reach at the top');
   await last.click();assert.deepEqual(await values(),saved);
+  await first.click();
+  assert.equal(await width(),normal);
+  assert.deepEqual(await values(),saved);
   console.log('PASS · compact grouped drafts, reachable actions, attached question, precise undo and editor width');
 
+  // System text services use the focused editor. A replacement event must
+  // not change a sibling, the native composer or trigger a submission.
+  await first.evaluate(e=>{
+    e.select();e.setRangeText('听写插入',0,e.value.length,'end');
+    e.dispatchEvent(new InputEvent('input',{inputType:'insertReplacementText',data:e.value,bubbles:true}));
+  });
+  saved[0]='听写插入';
+  assert.deepEqual(await values(),saved);
+  assert.equal(await page.locator('#prompt-textarea').textContent(),'');
+  assert.deepEqual(await page.evaluate(()=>fixture.sent),[]);
   await page.evaluate(()=>{
     window.changes=[];
     for(const [key,text] of [['modelSelector','A'],['reasoningSelector','自动'],['toolMode','工具']]){
@@ -68,6 +83,12 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   });
   const options=root.locator('.settings');
   await eventually(async()=>await options.count()===3,'Missing native configuration');
+  await page.evaluate(()=>{
+    const b=document.querySelector('[data-tool-mode]');b.disabled=true;b.setAttribute('aria-pressed','true');
+  });
+  await eventually(async()=>await options.last().isDisabled()&&await options.last().getAttribute('aria-pressed')==='true','Disabled native setting advertised as available');
+  await page.evaluate(()=>document.querySelector('[data-tool-mode]').disabled=false);
+  await eventually(async()=>await options.last().isEnabled(),'Unblocked native setting not mirrored');
   for(const index of [1,2,0]){
     await drafts.nth(index).focus();
     await options.nth(index).click();

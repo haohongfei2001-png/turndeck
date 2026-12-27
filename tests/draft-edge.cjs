@@ -31,7 +31,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await first.press('Enter');
   await root.locator('.composer-note').waitFor();
   assert.equal(await entry.isVisible(),false);
-  await root.locator('.more').click();await root.locator('.native-action').click();await entry.waitFor();
+  await root.locator('.more').click();await root.locator('.return-action').click();await entry.waitFor();
   assert.deepEqual(await sent(),[]);
   assert.equal(await file.evaluate(f=>f.files[0].name),'late.txt');
   assert.equal(await first.count(),0);
@@ -62,7 +62,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
     await first.press('Enter');
     await root.locator('.composer-note').waitFor();
     assert.equal(await entry.isVisible(),false);
-    await root.locator('.more').click();await root.locator('.native-action').click();await entry.waitFor();
+    await root.locator('.more').click();await root.locator('.return-action').click();await entry.waitFor();
     assert.equal(await page.evaluate(()=>window.fixture.actions),0,'Misleading send ID clicked a voice control');
     assert.equal(await first.count(),0);
     await native.fill('');
@@ -109,8 +109,8 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await root.locator('.remove').last().click();
   await first.fill(message);await check(first);
   await add.click();
-  assert.equal(await drafts.count(),2,'Dismissing the review must not move Add out from under a click');
-  assert.equal(await first.inputValue(),message);
+  assert.deepEqual(await drafts.evaluateAll(rows=>rows.map(el=>el.value)),[message,''],
+    'Clicking Add beside a delivery check must create a fresh editor and preserve the unresolved text');
   await drafts.last().fill(message);
   assert.equal(await root.locator('.check-delivery').count(),0,'An independent draft is not a retry');
   await drafts.last().fill('另一个问题');await drafts.last().press('Enter');
@@ -123,8 +123,8 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   const text=Array.from({length:60},(_,i)=>'B'+i).join('\n');
   await first.fill('A');await add.click();await drafts.last().fill(text);await add.click();await drafts.last().fill('C');
   const long=drafts.nth(1);
-  await root.locator('.enlarge').nth(1).click();
-  const state=e=>[e.selectionStart,e.selectionEnd,e.selectionDirection,e.scrollTop,e.clientHeight,e.closest('.draft').classList.contains('large')];
+  await long.scrollIntoViewIfNeeded();
+  const state=e=>[e.selectionStart,e.selectionEnd,e.selectionDirection,e.scrollTop,e.clientHeight];
   await long.evaluate(e=>{e.focus();e.setSelectionRange(40,49,'backward');e.scrollTop=165});
   const before=await long.evaluate(state);
   await root.locator('.remove').nth(1).click();

@@ -12,6 +12,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     const texts=['傍晚的颜色会变化吗？','哪些条件保持不变？'];
     await draft.fill(texts[0]);await root.locator('[data-td-add]').click();
     await drafts.last().fill(texts[1]);await select(drafts.nth(1-index));
+    await root.locator('.tools').nth(index).hover();
     await root.locator('.remove').nth(index).click();
     assert.deepEqual(await editing(),[true,texts[1-index],2,5,'backward'],'Deleting a draft lost the surviving editor or selection');
   }

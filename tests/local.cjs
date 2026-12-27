@@ -30,6 +30,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
     await setup(next,'account-one');
     const other=next.locator('#turndeck-root textarea');
     await other.first().waitFor();assert.equal(await other.first().inputValue(),'另一个标签');
+    await next.locator('#turndeck-root .tools').hover();
     await next.locator('#turndeck-root .remove').click();
     await next.reload();await other.first().waitFor();assert.equal(await other.first().inputValue(),'');
   }finally{await next.close()}

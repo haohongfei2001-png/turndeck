@@ -77,7 +77,10 @@ async function check(ctx,worker,phase){
         await drafts.first().press('Enter');
         await page.waitForFunction(()=>fixture.sent.length===1);
         await page.evaluate(()=>fixture.finish());
-      }else await root.locator('.remove').first().click();
+      }else{
+        await root.locator('.tools').first().hover();
+        await root.locator('.remove').first().click();
+      }
       await waitFor(async()=>JSON.stringify(await values())===JSON.stringify([long,c])&&!await includes(a),'A must disappear, B stays in the live editor');
       await drafts.last().fill(c+'!');
       await waitFor(()=>includes(c+'!'),'One failing draft blocked a healthy edit');

@@ -10,7 +10,10 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
     await root.locator('[data-td-add]').click();
     await draft.last().fill(text);
   }
-  for(let i=0;i<2;i++)await root.locator('.remove').first().click();
+  for(let i=0;i<2;i++){
+    await root.locator('.tools').first().hover();
+    await root.locator('.remove').first().click();
+  }
   assert.match(await root.locator('.dock .undo').textContent(),/B/);
   await root.locator('.dock .undo').click();
   assert.match(await root.locator('.dock .undo').textContent(),/A/);

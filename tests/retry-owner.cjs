@@ -16,14 +16,14 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await drafts.first().press('Enter');await retry.waitFor();
   const stale=await retry.elementHandle();
   await drafts.last().click();
-  assert.equal(await stale.evaluate(b=>b.isConnected),false,'A review action survived switching editors');
+  assert.equal(await retry.count(),0,'A previous draft cannot offer actions after switching editors');
+  await stale.evaluate(b=>b.click());
+  await page.waitForTimeout(215);
+  assert.deepEqual(await sent(),['甲稿'],'Stale action submitted the wrong draft');
+  assert.equal(await stale.evaluate(b=>b.isConnected),false);
   await drafts.first().press('Enter');await retry.waitFor();
   const oldReview=await retry.elementHandle();
   await ui.locator('.more').click();await ui.locator('.collapse-action').click();
-  assert.ok(await drafts.first().isHidden());
-  if(await retry.isVisible())await retry.click();
-  await page.waitForTimeout(215);
-  assert.deepEqual(await sent(),['甲稿'],'Hidden draft submitted');
   assert.equal(await oldReview.evaluate(b=>b.isConnected),false);
   await ui.locator('.restore').click();
   assert.equal(await retry.count(),0,'Reopening the rail restored an expired action');
@@ -44,5 +44,5 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await entry.waitFor();
   assert.deepEqual(await sent(),['甲稿','乙稿']);
   assert.equal(await ui.locator('.retry').count(),0);
-  console.log('PASS · I61 hidden action, edited text, undo and explicit native review without resubmission');
+  console.log('PASS · I61 stale action, edited text, undo and explicit native review without resubmission');
 };

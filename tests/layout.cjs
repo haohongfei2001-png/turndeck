@@ -42,6 +42,9 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await page.emulateMedia({reducedMotion:'reduce'});
   await more.press('ArrowDown');
   assert.ok(await hasFocus(root.locator('.search-action')));
+  assert.deepEqual(await root.locator('.choices button:visible').evaluateAll(bs=>bs.map(b=>
+    Array.from(b.classList).find(cls=>cls.endsWith('-action')))),
+    ['search-action','collapse-action','return-action']);
   await page.keyboard.press('ArrowUp');
   assert.ok(await hasFocus(root.locator('.return-action')));
   await page.keyboard.press('Escape');
@@ -93,14 +96,14 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await root.locator('.pencil').click();
   const draft=panel.locator('textarea').last();
   await draft.fill('一行较长的内容，换行后继续写下一条提问。\n'.repeat(8));
-  await panel.locator('.draft').last().locator('.enlarge').click();
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
   const available=await panel.evaluate(p=>{
     const last=[...p.querySelectorAll('.draft')].at(-1);
     const send=last.querySelector('.send').getBoundingClientRect();
     const group=last.parentElement.getBoundingClientRect();
     return send.bottom<=group.bottom+1 && send.top>=group.top;
   });
-  assert.ok(available,'The expanded bottom editor must keep the send action visible');
+  assert.ok(available,'The multiline bottom editor must keep the send action visible');
   await root.locator('.pencil').click();
   await more.click();await root.locator('.search-action').click();
   assert.ok(await hasFocus(query));
@@ -119,16 +122,17 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   console.log('PASS · drawer keyboard boundaries, visible dismissal and compact editor');
 
   const drafts=panel.locator('textarea'),add=panel.locator('[data-td-add]');
-  await drafts.last().fill('已清空');
-  await add.click();
-  await drafts.last().fill('海水');
-  await add.click();
-  await drafts.last().fill('气温');
-  await add.click();
+  for(const value of ['已清空','海水','气温']){
+    await drafts.last().fill(value);
+    await add.click();
+    assert.ok(await hasFocus(drafts.last()));
+  }
   await drafts.first().fill('');
+  await add.click();
+  assert.ok(await hasFocus(drafts.last()),'Reuse the trailing empty draft');
   assert.equal(await panel.locator('textarea:visible').count(),4);
   await drafts.last().click();await drafts.first().click();
   assert.ok(await hasFocus(drafts.first()),'Two empty editors must remain independently selectable');
   assert.deepEqual(await drafts.evaluateAll(rows=>rows.map(r=>r.value)),['','海水','气温','']);
-  console.log('PASS · disclosure frames, light placeholders and four independently selectable drafts');
+  console.log('PASS · disclosure frames, light placeholders and four inline drafts');
 };

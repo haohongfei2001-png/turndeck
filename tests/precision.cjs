@@ -41,12 +41,17 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     await viewport(width,height);
     if(await one('.pencil[aria-expanded=false]').isVisible())await click('.pencil');
     assert.equal(await root.locator('textarea:visible').count(),2,'Compact mode must keep both drafts');
-    const send=root.locator('.draft .send').last();
-    assert.ok(await send.evaluate(el=>{
+    const sends=root.locator('.draft .send');
+    const reachable=el=>{
       const box=el.getBoundingClientRect(),group=el.closest('.drafts').getBoundingClientRect();
       const hit=el.getRootNode().elementFromPoint(box.x+box.width/2,box.y+box.height/2);
-      return box.top>=group.top && box.bottom<=group.bottom && box.bottom<=innerHeight && el.contains(hit);
-    }),'Send must remain reachable at '+width+' × '+height);
+      return box.top>=group.top-1 && box.bottom<=group.bottom+1 && box.bottom<=innerHeight && el.contains(hit);
+    };
+    assert.ok(await sends.last().evaluate(reachable),'Keep the active send reachable at '+width+' × '+height);
+    for(const button of await sends.all()){
+      await button.scrollIntoViewIfNeeded();
+      assert.ok(await button.evaluate(reachable),'Each send must remain reachable at '+width+' × '+height);
+    }
   }
   assert.deepEqual(await page.evaluate(()=>fixture.sent),[]);
   console.log('PASS · active multiline draft with a neighbour and search in short and compact windows');
@@ -103,19 +108,20 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
         return b.left>=rail.left&&b.right<=rail.right&&button.scrollWidth<=button.clientWidth+1&&
           button.contains(shadow.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
       };
-      return buttons.length===4&&buttons.every(accessible)
+      const add=shadow.querySelector('[data-td-add]').getBoundingClientRect();
+      const arrowX=shadow.querySelector('.send').getBoundingClientRect().left;
+      return add.bottom<=shadow.querySelector('.drafts').getBoundingClientRect().top+1
+        &&buttons.length===4&&buttons.every(accessible)
         && [...shadow.querySelectorAll('.draft')].every(row=>{
           const input=row.querySelector('textarea').getBoundingClientRect();
           const attach=row.querySelector('.attach'),send=row.querySelector('.send');
-          return input.bottom<=send.getBoundingClientRect().top&&accessible(attach)&&accessible(send);
+          const arrow=send.getBoundingClientRect();
+          return Math.abs(arrow.left-arrowX)<1&&input.bottom<=arrow.top&&accessible(attach)&&accessible(send);
         });
     });
     assert.ok(check,'Clipped configuration label or blocked draft action at '+width);
     await checkOrigins();
   }
-  const enlarge=one('.enlarge'),icon=()=>enlarge.locator('path').getAttribute('d');
-  const small=await icon();await enlarge.click();assert.notEqual(await icon(),small);
-  await enlarge.click();assert.equal(await icon(),small);
   assert.deepEqual(await page.evaluate(()=>fixture.sent),[]);
-  console.log('PASS · shared configuration, aligned draft text, independent actions and reversible editor glyph');
+  console.log('PASS · shared configuration above aligned editors and reachable attachment and send buttons');
 };

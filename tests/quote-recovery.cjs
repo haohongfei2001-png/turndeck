@@ -28,6 +28,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await quote(2);await add.click();await quote(1);
   await drafts.first().focus();
   assert.deepEqual(await chip.allTextContents(),['月球上的白昼','光穿过大气的距离']);
+  assert.equal(await drafts.count(),2);
   assert.equal(await root.locator('.draft:has(.quote)').count(),2,'Keep each excerpt in its own draft');
   await p.reload();await chip.last().waitFor();await install();
   assert.deepEqual(await chip.allTextContents(),['待修复 · 月球上的白昼','待修复 · 光穿过大气的距离']);

@@ -37,8 +37,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
         await pencil.waitFor();
         assert.equal(await pencil.getAttribute('aria-expanded'),'false','Neutral focus opened the writer');
         await pencil.click();
-        assert.deepEqual(await ui.locator('textarea:visible').evaluateAll(xs=>xs.map(n=>n.value)),rest,
-          'Opening the compact writer must keep every unsent draft accessible');
+        assert.deepEqual(await ui.locator('textarea:visible').evaluateAll(xs=>xs.map(n=>n.value)),rest);
         await tab.setViewportSize({width:1440,height:900});
       }
       await tab.reload();await require('./enter.cjs')(ui.locator('.entry'));

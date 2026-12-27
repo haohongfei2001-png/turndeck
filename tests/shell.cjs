@@ -65,9 +65,9 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await root.locator('.send').click();
   await turns.nth(2).waitFor();
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[['照原文提问','有一段可以引用的文字']]);
-  await root.locator('.dock [data-td-add]').waitFor();
+  await root.locator('[data-td-add]').waitFor();
   assert.equal(await root.locator('textarea:visible').count(),0);
-  await root.locator('.dock [data-td-add]').click();
+  await root.locator('[data-td-add]').click();
   await root.locator('textarea:visible').fill('新稿不能丢');
   await p.evaluate(()=>{
     const item=fixture.result.querySelector('[data-transcript-key^="response"]');
@@ -91,10 +91,11 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
       e.append(hint);setTimeout(()=>hint.remove(),80);
     },{once:true});
   });
-  await root.locator('.more').click();await root.locator('.native-action').click();
+  await root.locator('.more').click();await root.locator('.return-action').click();
   await entry.waitFor();
   const native=p.locator('[data-composer-markdown]');
-  await eventually(()=>native.evaluate(el=>document.activeElement===el),'Explicit native focus');
+  assert.equal(await native.evaluate(el=>document.activeElement===el),false);
+  await native.focus();
   assert.equal((await native.innerText()).trim(),'');
   await p.keyboard.insertText('新稿不能丢');
   await p.locator('[data-composer-markdown] [data-cumberbatch]').waitFor({state:'detached'});

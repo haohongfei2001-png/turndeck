@@ -15,6 +15,18 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   assert.equal(await same.count(),8);
   const geometry=()=>turns.evaluateAll(nodes=>nodes.map(n=>[n.offsetTop,n.offsetHeight,n.firstChild.offsetHeight]));
   const initial=await geometry();
+  const source=nav.locator('.selected .source-action');
+  const actionable=()=>source.evaluate(button=>{
+    const b=button.getBoundingClientRect();
+    return Number(getComputedStyle(button).opacity)>0&&
+      button.contains(button.getRootNode().elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+  });
+  await drafts.first().click();
+  assert.equal(await actionable(),false);
+  await turns.first().focus();assert.ok(await actionable(),'Keyboard focus must reveal the original question action');
+  await drafts.first().click();await turns.first().hover();
+  assert.ok(await actionable(),'Hover must reveal the original question action');
+  assert.deepEqual(await geometry(),initial,'Revealing the action must not shift any question');
   for(const i of [2,0,1]){
     await same.nth(i).hover();await same.nth(i).click();
     assert.equal(await root.locator('.selected .turn').getAttribute('data-td-turn'),await same.nth(i).getAttribute('data-td-turn'));
@@ -25,7 +37,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   assert.ok(await turns.nth(2).evaluate(el=>{
     const text=document.createRange();
     text.selectNodeContents(el.firstChild);
-    const button=el.nextElementSibling.getBoundingClientRect();
+    const button=el.closest('.card').querySelector('.expand').getBoundingClientRect();
     return [...text.getClientRects()].every(b=>b.bottom<=button.top||b.left>=button.right||b.right<=button.left);
   }),'RTL text should end before the collapse control');
   await expand.nth(2).click();
@@ -55,5 +67,5 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await root.locator('[data-td-add]').click();
   assert.deepEqual(await drafts.evaluateAll(nodes=>nodes.map(n=>n.value)),['海面的反光','远处的云团','']);
   assert.deepEqual(await page.evaluate(()=>window.fixture.sent),[]);
-  console.log('PASS · hovering a neighbour preserves selection, clicking blank space within an editor focuses only that draft, adding preserves creation order');
+  console.log('PASS · hover keeps the active draft and selection, adding preserves creation order');
 };

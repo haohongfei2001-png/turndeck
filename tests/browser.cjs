@@ -47,8 +47,7 @@ async function run(page) {
   const answer = i => page.locator('[data-turn=assistant] .markdown').nth(i);
   const sent = () => page.evaluate(() => window.fixture.sent);
   async function enable() {
-    await root.locator('.entry:visible, [data-td-turn]:visible').first().waitFor();
-    if (await entry.isVisible()) await entry.click();
+    await require('./enter.cjs')(entry);
     await turns.nth(2).waitFor();
   }
   async function menu(action) {
@@ -56,8 +55,12 @@ async function run(page) {
     await root.locator(action + ':visible').click();
   }
   async function checkLayout() {
-    const sidebar = await page.locator('#ds-sidebar').boundingBox();
-    const pane = await panel.boundingBox(), reading = await answer(0).boundingBox();
+    // viewport units can change before the resize event. Sample the three
+    // edges atomically on the first frame, never across different frames.
+    const [sidebar,pane,reading]=await panel.evaluate(p=>new Promise(done=>requestAnimationFrame(()=>{
+      const elements=[document.querySelector('#ds-sidebar'),p,document.querySelector('[data-turn=assistant] .markdown')];
+      done(elements.map(node=>node.getBoundingClientRect().toJSON()));
+    })));
     assert.ok(pane.x >= sidebar.x + sidebar.width - 1 && pane.x + pane.width <= reading.x + 1,
       'Questions belong between native navigation and the answer');
     assert.ok(reading.width >= 420, 'The answer should still have room for a readable column');
@@ -83,7 +86,9 @@ async function run(page) {
     const action=row.querySelector('.send').getBoundingClientRect();
     return text.height>=24 && action.top>=text.bottom && action.bottom<=innerHeight;
   }), 'An idle composer needs a full writing area and reachable actions');
-  assert.equal(await root.locator('[data-td-add]:visible').count(), 0);
+  const add=root.locator('[data-td-add]');
+  assert.ok(await add.isHidden(),'The empty editor needs only its own attachment and send controls');
+  assert.ok(await root.locator('.draft .attach').isVisible());
   assert.equal(await turns.count(), 3);
   await turns.nth(0).click();
   await answer(0).waitFor();
@@ -203,26 +208,28 @@ async function run(page) {
   await turns.nth(1).waitFor();
   await checkPosition(196);
   assert.equal(await drafts.first().inputValue(), first);
-  console.log('PASS · filtering and reopening the question rail preserve the selected answer, draft and reading position');
+  console.log('PASS · filtering and hiding the question rail preserve the selected answer, draft and reading position');
 
-  await root.locator('[data-td-add]').click();
+  await add.click();
   await drafts.nth(1).fill(second);
   await drafts.first().click();
-  assert.equal(await root.locator('textarea:visible').count(), 2);
+  assert.equal(await root.locator('textarea:visible').count(),2);
   await drafts.nth(1).click();
   assert.deepEqual(await drafts.evaluateAll(ns => ns.map(n => n.value)), [first, second]);
   await checkPosition(196);
+  await root.locator('.tools').nth(1).hover();
   await root.locator('.remove').nth(1).click();
   assert.deepEqual(await drafts.evaluateAll(ns => ns.map(n => n.value)), [first]);
   await root.locator('.undo').click();
   await root.locator('[data-td-add]').click();
   await drafts.nth(2).fill('临时草稿');
+  await root.locator('.tools').nth(1).hover();
   await root.locator('.remove').nth(1).click();
-  await drafts.last().click();
   await root.locator('.undo').click();
   await drafts.nth(1).waitFor();
   assert.equal(await drafts.nth(1).inputValue(), second);
   assert.ok(await drafts.nth(1).evaluate(el => el.getRootNode().activeElement === el));
+  await root.locator('.tools').nth(2).hover();
   await root.locator('.remove').nth(2).click();
   await turns.nth(0).click();
   assert.deepEqual(await drafts.evaluateAll(ns => ns.map(n => n.value)), [first, second]);
@@ -284,9 +291,9 @@ async function run(page) {
   assert.equal(await drafts.first().inputValue(), '草稿中的文字');
   await drafts.first().dispatchEvent('keydown', {key:'Enter',isComposing:true});
   assert.equal((await sent()).length, 2);
-  await menu('.native-action');
+  await menu('.return-action');
   await native.waitFor();
-  await eventually(()=>native.evaluate(el=>document.activeElement===el),'Original composer did not receive explicit focus');
+  assert.equal(await native.evaluate(el=>document.activeElement===el),false,'Leaving the reader must not target the native draft');
   assert.equal(await native.innerText(), '我在原输入框写的文字');
   await native.fill('');
   await enable();

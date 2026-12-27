@@ -1,4 +1,4 @@
-// Offscreen editors keep their selection. The gap between drafts is not an editor.
+// Offscreen editors keep their selection. Adding a draft never selects a populated neighbour.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const root=p.locator('#turndeck-root'),drafts=root.locator('textarea'),group=root.locator('.drafts');
   const sent=()=>p.evaluate(()=>fixture.sent);
@@ -17,7 +17,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await make(lines);
   await select(drafts.last());await group.hover({position:{x:3,y:40}});await p.mouse.wheel(0,-3000);
   await eventually(async()=>await group.evaluate(el=>el.scrollTop===0),'Scroll back to the first draft');
-  assert.ok((await drafts.last().boundingBox()).y>810);
+  const box=await group.boundingBox();
+  assert.ok((await drafts.last().boundingBox()).y>box.y+box.height);
   await p.keyboard.type('abc');await p.keyboard.press('Backspace');await p.keyboard.insertText('贴入');
   await drafts.last().evaluate(el=>{
     const data=new DataTransfer();data.items.add(new File(['X'],'private.png',{type:'image/png'}));
@@ -27,7 +28,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   assert.equal(await root.locator('.draft-file').count(),0);
   assert.deepEqual(await sent(),[]);assert.deepEqual(await values(),lines);
   assert.deepEqual(await drafts.last().evaluate(n=>[n.selectionStart,n.selectionEnd]),[0,lines[5].length]);
-  await root.locator('.more').click();await root.locator('.native-action').click();await settle();
+  await root.locator('.more').click();await root.locator('.return-action').click();await settle();
   assert.equal((await p.locator('#prompt-textarea').innerText()).trim(),'');assert.deepEqual(await sent(),[]);
   await require('./enter.cjs')(root.locator('.entry'));
   assert.deepEqual(await values(),lines);
@@ -41,6 +42,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await p.goto(otherUrl);await require('./enter.cjs')(root.locator('.entry'));
   const samples=['SECRET','PUBLIC','OTHER'];
   await make(samples);await select(drafts.first());
+  const add=root.locator('[data-td-add]');
   const rows=root.locator('.draft');
   for(const target of ['gap','keyboard']){
     await drafts.last().click();
@@ -49,7 +51,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
       assert.ok(b.y>a.y+a.height,'Adjacent drafts need a visible separation');
       await p.mouse.click(a.x+a.width/2,(a.y+a.height+b.y)/2);
     }else{
-      await root.locator('[data-td-add]').press('Enter');
+      await add.press('Enter');
       assert.equal(await drafts.count(),4);
       await rows.last().locator('.remove').press('Enter');
       assert.ok(await group.evaluate(n=>n.getRootNode().activeElement===n));
@@ -60,10 +62,29 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
     assert.deepEqual(await sent(),[],'Neutral focus submitted another draft via '+target);
     assert.deepEqual(await drafts.first().evaluate(n=>[n.selectionStart,n.selectionEnd]),[0,6]);
   }
-  await drafts.nth(1).click();await p.keyboard.press('Enter');
+  const actions=root.locator('.draft-actions');
+  await actions.click({position:{x:3,y:5}});
+  await p.keyboard.type('abc');await p.keyboard.insertText('贴入');await p.keyboard.press('Enter');await settle();
+  assert.deepEqual(await values(),samples);assert.deepEqual(await sent(),[]);
+  await add.click();
+  for(const gesture of ['click','keyboard']){
+    await select(drafts.first());
+    if(gesture==='click')await add.click();
+    else await add.press('Enter');
+    assert.ok(await drafts.last().evaluate(n=>n.getRootNode().activeElement===n));
+    await p.keyboard.press('Enter');await settle();
+    assert.deepEqual(await values(),[...samples,'']);assert.deepEqual(await sent(),[]);
+    assert.deepEqual(await drafts.first().evaluate(n=>[n.selectionStart,n.selectionEnd]),[0,6]);
+  }
+  await root.locator('.draft').last().locator('.remove').click();
+  await p.keyboard.press('Enter');await settle();
+  assert.deepEqual(await values(),samples);assert.deepEqual(await sent(),[]);
+  await drafts.nth(1).click();await p.keyboard.press('End');await p.keyboard.type('!');
+  assert.deepEqual(await values(),['SECRET','PUBLIC!','OTHER']);
+  await p.keyboard.press('Enter');
   await eventually(async()=>(await sent()).length===1,'Only explicit selection can send');
-  assert.deepEqual(await sent(),['PUBLIC']);
-  console.log('PASS · I85 draft spacing and neutral keyboard focus cannot select or submit a neighbour');
+  assert.deepEqual(await sent(),['PUBLIC!']);
+  console.log('PASS · I85 adding and removing the adjacent blank draft never edits or sends a neighbour');
 
   await p.evaluate(()=>{
     fixture.finish();

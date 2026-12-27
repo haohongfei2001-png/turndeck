@@ -17,6 +17,8 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await first.focus();
   for(const value of ['问','下一步呢？','','光学']){
     await first.fill(value);
+    assert.equal(await root.locator('[data-td-add]').isVisible(),!!value,
+      'Offer a new draft only once the first has content');
     assert.deepEqual(await bounds(),blank,'The first glyph or clearing a draft shifted the controls or list');
   }
   await root.locator('[data-td-add]').click();
