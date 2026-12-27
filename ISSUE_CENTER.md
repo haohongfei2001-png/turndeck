@@ -21,8 +21,8 @@
 | <a name="td-i86"></a>[I86](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i86) | 临时标记消失又恢复，期间丢字或落盘 | [temporary](tests/temporary.cjs) | 保住本页内容，未知期间不写持久存储。重开查所有副本和材料。 |
 | <a name="td-i87"></a>[I87](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i87) | 模拟操作已执行，回答失败后仍可重试 | [delivery](tests/delivery.cjs) | 执行结果未知或可能已执行时不开放快捷重试。核对模拟动作次数，不猜测任务含义。 |
 | <a name="td-i90"></a>[I90](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i90) | 配额只余约 200 字节，乙增加 4096 字符后删除或送达甲，刷新甲又出现 | [persistence](tests/persistence.cjs) | 甲的清理独立于乙写入。清理失败不能假报成功。刷新、重开、旧页写回和回车均不复活或重发。 |
-| <a name="td-i91"></a>[I91](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i91) | 第一条引文匹配，表单还夹带第二条 | [quote-integrity](tests/quote-integrity.cjs) · [materials](tests/materials.cjs) · [逐稿附件](#td-i97) | 在真正提交前逐项核对全量引文和附件。漏件、多件、错序或内容变化均停发保稿。 |
-| <a name="td-i92"></a>[I92](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i92) | 代码首行缩进消失，交付后原文不可取回 | [verbatim](tests/verbatim.cjs) | 提交前逐字检查，含空行和行尾空格。交付后回显失真保留可取回原文，禁止直接重发。 |
+| <a name="td-i91"></a>[I91](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i91) | 第一条引文匹配，表单还夹带第二条 | [quote-integrity](tests/quote-integrity.cjs) · [materials](tests/materials.cjs) · [逐稿附件](#td-i97) · [登录页混合输入](tests/desktop-input.cjs) | 在真正提交前逐项核对全量引文和附件。漏件、多件、错序或内容变化均停发保稿。 |
+| <a name="td-i92"></a>[I92](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i92) | 代码首行缩进消失，交付后原文不可取回 | [verbatim](tests/verbatim.cjs) · [正文就绪](#td-i101) | 提交前逐字检查，含空行和行尾空格。交付后回显失真保留可取回原文，禁止直接重发。 |
 | <a name="td-i96"></a>[I96](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i96) | 关闭保存必须同时清掉本机所有账号草稿 | [persistence](tests/persistence.cjs) · [groups](tests/groups.cjs) | 开关与清除分开。关闭期间不持久化新内容，清掉已改变稿的过期副本，保留无关数据。核对设置迟到时的本页输入、恢复、多页和重开。 |
 
 ## 阅读、编辑与连续使用
@@ -47,7 +47,7 @@
 | <a name="td-i79"></a>[I79](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i79) | 换答引发错误的重选提示 | [quote-recovery](tests/quote-recovery.cjs) | 切题本身不使有效引文失效。原生确实无法核实时说明原因，不偷偷切答或造引文。 |
 | <a name="td-i80"></a>[I80](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i80) | 连看 24 个短答挤掉长答读点 | [activity](tests/activity.cjs) | 短答零位不挤掉有意义的阅读位置，手动选原题验证。 |
 | <a name="td-i81"></a>[I81](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i81) | 离开后新增图片没有标记 | [activity](tests/activity.cjs) | 本页观察到的有效图片新增可辨，不靠闪动，不推算离线事件。 |
-| <a name="td-i88"></a>[I88](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i88) | 7499 字符代码分成 500 行，提交卡数秒 | [transfer](tests/transfer.cjs) · [multiline](tests/multiline.cjs) | 交错对照等长单行与多行，箭头和回车均逐字核对提交、反馈、停顿与下一步操作。 |
+| <a name="td-i88"></a>[I88](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i88) | 7499 字符代码分成 500 行，提交卡数秒 | [history-target](tests/history-target.cjs) · [multiline](tests/multiline.cjs) | 多行插入在发送前就可能变慢。核对一次替换、逆向选区撤销和重做，再分别测箭头与回车的逐字交付、反馈与停顿。 |
 | <a name="td-i89"></a>[I89](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i89) | 查找把两个单元格或段落拼成不存在的数 | [viewport](tests/viewport.cjs) | 仅查已加载内容，保留段落、单元格和换行边界。 |
 | <a name="td-i93"></a>[I93](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i93) | 引用把相邻单元格数值拼成一数，跨行代码合并 | [quote-integrity](tests/quote-integrity.cjs) | 对照选段、预览与实收。无法保真时停发，已造成错发按 P0。 |
 | <a name="td-i94"></a>[I94](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i94) | 刷新后第一答归零，或第二答从 477 px 偏到 521 px | [long-answers](tests/long-answers.cjs) | 手动重选两答核对原句，含重排和迟加载。仅恢复非零像素不足以证明正确。 |
@@ -63,6 +63,8 @@
 | 上传区只有文件名，同名材料换序、替换节点或标识改变 | 原生输入不被填入，表单实收为零。访客照片须有本页可识别的原生预览或明确完成状态。 |
 | <a name="td-i98"></a>I98 取消发送后，原生上传占用输入框，原稿也无法继续 | 未提交且现存材料、原稿和对话均匹配时，只允许手动从原稿继续。乙稿不能取用，不重复导入。 |
 | <a name="td-i99"></a>I99 图文提交后回显仅有文字 | 不凭文字清掉原稿。保留待核对状态，原位提供核对入口。按 Enter 也不能二次提交。 |
+| <a name="td-i100"></a>I100 登录页同时存在相机、照片、视频和文件入口。上传进度节点换成预览，多个纯文件问题共用同一页面标记 | [desktop-input](tests/desktop-input.cjs) 检查文件入口、同一上传区内的预览替换和每问的独立标识。不能凭同名认领旧附件。 |
+| <a name="td-i101"></a>I101 文件使发送键先亮，网页只收到附件，文字留在输入框 | 混合粘贴替换乙稿选区。模拟网页延迟接收正文，核对表单只收到一次完整图文，甲稿不变。线上另核对同一问里的正文、文件和回答。遇到残缺回执不自动补发。 |
 
 ## 4 版界面修复
 
@@ -77,10 +79,11 @@
 | 在半句回答旁写长稿，旧放大操作会撑宽问题栏、迫使回答重排 | [editing](tests/editing.cjs)只改变必要高度，长稿在原宽度滚动。核对阅读原句、选区、删除撤销和第一下点击，不再验单独放大模式。 |
 | 长文件名丢后缀，切换语言把元信息和状态改为「待上传」 | [materials](tests/materials.cjs)可辨名称、类型、大小和归属，拖入指向实际目标，上传中切语言不改状态。加引文后，能放下整稿时一并显示引文、正文与工具，别稿选区保留。 |
 | 访客页允许照片、限制文件。原生照片已出现却未被识别，慢预览可能被误判为失败 | [I70](#td-i70) 同时验证两稿任意一稿实收。等待原生照片时允许取消，拒绝的普通文件不能丢件发文字。验照片回显、题卡材料与未发稿。 |
-| 进入分栏可能遮住网页录音操作，控件改作语音时仍可能沿用发送标识 | [materials](tests/materials.cjs) 模拟录音前后状态。保留网页的取消和停止入口，不替用户点击，不改其他稿。 |
+| <a name="td-i102"></a>I102 原生菜单显示已打开，实际落在屏幕外 | [desktop-input](tests/desktop-input.cjs) 检查祖先有位移、菜单异步打开时的锚点，网页上实查菜单位置与点击命中。 |
+| <a name="td-i103"></a>I103 录音控件被挡、启动停留在准备阶段或把语音按钮当成发送 | [dictation](tests/dictation.cjs) 和 [materials](tests/materials.cjs) 复现登录页从启动到听写再直接空闲的过程，分栏不应提前退出。核对取消、迟到转写、撤销及输入冲突。甲发起后继续写乙，结果只进甲，不发任何一稿。 |
 | 网页按钮与「更多」重叠，缩窗导致菜单焦点丢失 | 实点原生引用只执行一次，不触发扩展菜单。可见菜单项变化时键盘仍可继续选择。 |
 | 短窗同时查找、多行输入和用配置时裁切发送键 | 在[precision](tests/precision.cjs)下核对一两稿、三四稿及更长输入。长配置可换行，正文滚动时发送键仍可实点且不遮字。 |
 
 ## 早期回归
 
-[I01–I60 的原始记录](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i60)保留在历史提交。继续使用与现行范围相符的测试。未完的 [I49 长对话拖宽](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i49)由 [TD-007](TASK_CENTER.md#td-007) 跟进实屏与高刷新率证据。新缺陷沿用原编号或从 I100 顺排，不按版本复制。
+[I01–I60 的原始记录](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i60)保留在历史提交。继续使用与现行范围相符的测试。未完的 [I49 长对话拖宽](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i49)由 [TD-007](TASK_CENTER.md#td-007) 跟进实屏与高刷新率证据。新缺陷沿用原编号或从 I104 顺排，不按版本复制。

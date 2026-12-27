@@ -66,7 +66,13 @@ module.exports=async(p,url,other,assert,eventually)=>{
 
   await p.goto(url);await require('./enter.cjs')(root.locator('.entry'));
   for(const login of [false,true]){
-    if(login)await p.locator('button[data-dictation-button]').evaluate(n=>n.remove());
+    // Re-enter the slot after replacing the mock website control. A mouse
+    // already parked at the same coordinates need not emit pointerenter.
+    await p.mouse.move(2,2);
+    if(login){
+      await p.locator('button[data-dictation-button]').evaluate(n=>n.remove());
+      await root.locator('.mic').last().waitFor({state:'hidden'});
+    }
     await p.evaluate(login=>{
       const f=document.querySelector('form'),mic=document.createElement('button');
       mic.type='button';mic.dataset.dictationButton='idle';mic.textContent='听写';
@@ -76,7 +82,7 @@ module.exports=async(p,url,other,assert,eventually)=>{
     await a.fill('甲');
     if(!login)await root.locator('[data-td-add]').click();
     await b.fill('乙');
-    const mic=root.locator('.mic').last();await mic.waitFor();
+    const mic=root.locator('.mic:enabled').last();await mic.waitFor();
     const rect=await mic.boundingBox();await p.mouse.move(rect.x+17,rect.y+17);
     await p.locator('[data-td-mic]').waitFor();await p.mouse.click(rect.x+17,rect.y+17);
     const native=p.locator('button[data-dictation-button]');
