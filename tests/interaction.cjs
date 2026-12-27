@@ -44,7 +44,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await native.fill('');await scroll.evaluate(e=>e.scrollTop=e.scrollHeight);
   await entry.click();assert.equal(await active(),first);assert.equal(await position(),374);
   await drafts.last().focus();await menu('native-action');
-  await native.fill('B 在原框继续');await p.locator('form button').click();
+  await native.press('End');await p.keyboard.insertText(' 在原框继续');await p.locator('form button').click();
   await p.evaluate(()=>fixture.finish());await entry.click();await settle();
   assert.deepEqual(await values(),[long]);
   assert.deepEqual(await p.evaluate(()=>fixture.sent),['B 在原框继续']);
@@ -70,8 +70,13 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await menu('search-action');await q.fill('目标段落');await q.press('Enter');
   const hit=await p.locator('#hit').boundingBox();
   assert.ok(hit.y>45&&hit.y<510);
-  await root.locator('.back').click();assert.equal(await active(),third);
-  assert.equal(await nav.evaluate(n=>n.scrollTop),y);
+  const readAt=await position();
+  assert.equal(await root.locator('.back,button.newest').count(),0);
+  await cards.nth(2).click();assert.equal(await active(),third);
+  await cards.nth(3).click();await settle();
+  assert.equal(await cards.nth(3).getAttribute('aria-current'),'true');
+  await cards.last().click();await settle();
+  assert.ok(Math.abs(await position()-readAt)<=1,'Reselecting question 80 lost its paragraph');
   assert.equal(await cards.evaluateAll(ns=>ns.filter(n=>n.innerText==='继续').length),8);
   await cards.last().click();await cards.nth(2).click();
   const text=p.locator('#hit');
@@ -80,5 +85,5 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await text.evaluate(n=>n.append('新增正文'));
   await root.locator('.turn.new').waitFor();assert.equal(await active(),third);
   await cards.last().click();assert.equal(await root.locator('.turn.new').count(),0);
-  console.log('PASS · answer-only match across inline markup, reversible jump, duplicate prompts and unread growth');
+  console.log('PASS · answer-only match across inline markup, manual reselection, duplicate prompts and unread growth');
 };

@@ -33,12 +33,13 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const search=root.locator('.search input');
   await search.fill('正文 448');await search.press('Enter');
   await p.locator('[data-td-answer]').getByText('示例正文 448',{exact:true}).waitFor();
-  await root.locator('.back').click();
+  assert.equal(await root.locator('.back,button.newest').count(),0);
+  await cards.nth(310).locator('.turn').click();
   await p.locator('[data-td-answer]').getByText('示例正文 310',{exact:true}).waitFor();
   assert.equal(await cards.nth(310).locator('.expand').getAttribute('aria-expanded'),'true');
   assert.ok(await nav.evaluate(el=>{
     const cur=el.querySelector('.selected').getBoundingClientRect(),box=el.getBoundingClientRect();
     return cur.bottom>box.top&&cur.top<box.bottom;
   }),'Lost the question on returning from a filtered long list');
-  console.log('PASS · 450 mounted questions, first-frame direct jumps, find and return to an expanded question');
+  console.log('PASS · 450 mounted questions, first-frame direct jumps, find and manually reselect an expanded question');
 };

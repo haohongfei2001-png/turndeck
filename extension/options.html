@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Turndeck · 本机恢复</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif }
+  body { max-width:36rem; margin:clamp(2rem,12vh,8rem) auto; padding:0 1.4rem }
+  h1 { font-size:1.5rem; font-weight:600; margin:0 0 1rem }
+  h2,label { font-size:1rem; font-weight:600 }
+  section { border-top:1px solid color-mix(in srgb,CanvasText 16%,Canvas); padding:1.4rem 0 }
+  h2,p { margin:0 0 .65rem }
+  p { color:color-mix(in srgb,CanvasText 76%,Canvas) }
+  input { inline-size:1rem; block-size:1rem; vertical-align:middle; margin-inline:0 .45rem }
+  label { display:block; margin-bottom:.65rem }
+  button { font:inherit; background:Canvas; color:CanvasText; padding:.35rem .9rem; border:1px solid color-mix(in srgb,CanvasText 25%,Canvas); border-radius:.6rem; margin:.3rem .6rem 0 0 }
+  button:enabled,label { cursor:pointer }
+  button:enabled:hover { background:color-mix(in srgb,CanvasText 6%,Canvas) }
+  button:disabled { opacity:.6 }
+  #clear { color:light-dark(#a3342b,#ffada3) }
+  output { display:block }
+</style>
+<main>
+  <h1>本机恢复</h1>
+  <section>
+    <label><input type="checkbox" disabled>在此浏览器保留未发草稿</label>
+    <p id="retention">普通对话的草稿从最后编辑起保留 7 天。关闭后会清除已保存的草稿，新稿只在当前标签页内保留。阅读位置与新回答标记仍会保存。</p>
+  </section>
+  <section>
+    <h2>清除恢复数据</h2>
+    <p id="scope">清除此浏览器配置中所有账号的 Turndeck 草稿副本、阅读位置和新回答标记。不会删除 ChatGPT 对话或更改其他设备。</p>
+    <button id="clear" disabled>清除本机数据…</button>
+  </section>
+  <p id="warning">设置变更后，已打开的页面仍保留当前输入，但会暂停保存。请先复制要保留的草稿，再刷新页面。</p>
+  <output role="status"></output>
+</main>
+<script src="options.js"></script>
+</html>

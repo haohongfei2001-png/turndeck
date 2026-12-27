@@ -58,7 +58,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   assert.match(await turns.last().getAttribute('aria-description'),/正在回答/);
   await page.setViewportSize({width:620, height:780});
   await root.locator('.pick.generating.has-unread').click();
-  await root.locator('.dock button[aria-label="停止生成"]').click();
+  await root.locator('aside[role=dialog] > button[aria-label="停止生成"]').click();
   await eventually(async()=>page.evaluate(()=>window.fixture.stopped),'The drawer must offer native Stop');
   await eventually(async()=>await send.isEnabled(),'Re-enable when the answer ends');
   assert.match(await turns.last().getAttribute('aria-description'),/未读回答/);

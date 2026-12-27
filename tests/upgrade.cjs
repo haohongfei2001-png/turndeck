@@ -81,7 +81,7 @@ async function check(context, live, staged) {
   const worker = await installed(context);
   const old = await identity(worker);
   assert.equal(old.version,manifest(previous).version);
-  const migrate=old.version_name==='0'&&old.version==='0.2.0';
+  const migrate=(old.version_name==='0'&&old.version==='0.2.0')||old.version==='1.0.0';
   if(migrate){
     await draft.fill('升级前写的第一份');
     await root.locator('[data-td-add]').click();
@@ -129,7 +129,7 @@ async function check(context, live, staged) {
     await panel.locator('textarea').nth(1).waitFor();
     assert.deepEqual(await panel.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),
       ['升级前写的第一份','另一份未发稿']);
-    console.log('PASS · split preference and both unsent drafts restored from 0');
+    console.log('PASS · split preference and both unsent drafts restored from',old.version_name);
   }else await require('./enter.cjs')(root.locator('.entry'));
   await draft.fill('升级后继续编辑');
   const next = await identity(await installed(context));

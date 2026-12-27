@@ -55,6 +55,7 @@ module.exports = async function verifySession() {
   console.log('PASS · worker ordering, invalid senders, tab isolation, delayed writes, close and removal');
   // Do not use regular local storage for private tabs, even with an identity.
   const persistent=new Map();
+  chrome.runtime.getURL=name=>'chrome-extension://test/'+name;
   const store=map=>({
     async get(k){return Object.fromEntries([...map].filter(([key])=>k===null||[k].flat().includes(key)))},
     async getKeys(){return [...map.keys()]},
@@ -74,15 +75,17 @@ module.exports = async function verifySession() {
   assert.equal((await send('read',{},true)).items[0],'secret');
   assert.equal(persistent.size,0);
   assert.equal((await send('read')).length,0);
-  await send('save',{items:['original'],pending:[0],quotes:[0]});
+  const source={text:'selected fragment',prompt:'question-a',reply:'answer-b',part:0,start:4};
+  await send('save',{items:['original'],pending:[0],quotes:[0],files:[0],sources:[source]});
   await send('stage',{items:['next']});
   const recovered=await send('read');
   assert.equal(recovered.items.join(),'next,original');
   assert.equal(recovered.pending.join(),'1');
-  assert.equal(recovered.quotes.join(),'1');
+  assert.equal(recovered.sources[0],null);assert.equal(recovered.sources[1].text,source.text);
+  assert.equal(recovered.quotes.join(),'1');assert.equal(recovered.files.join(),'1');
   const retry=(op,extra={})=>new Promise(resolve=>
     receive({op,key,scope,...extra},{...sender,tab:{id:42},documentId:'docA'},resolve));
-  await retry('save',{items:['original'],pending:[0],quotes:[0]});
+  await retry('save',{items:['original'],pending:[0],quotes:[0],files:[0]});
   await retry('stage',{items:['editing']});
   await retry('stage',{items:['next']});
   assert.equal((await retry('read',{resume:true})).items.join(),'original');
@@ -98,7 +101,7 @@ module.exports = async function verifySession() {
   const transfer=(tab,op,extra={})=>new Promise(resolve=>
     receive({op,key,scope:alternate,...extra},{...sender,tab:{id:tab}},resolve));
   const expires=[now+50000,now+86400000];
-  await transfer(200,'save',{items:['expire','keep'],expires,quotes:[1],pending:[1]});
+  await transfer(200,'save',{items:['expire','keep'],expires,quotes:[0,1],files:[1],pending:[1],sources:[{...source,text:'expired fragment'},source]});
   const pair=[...persistent.values()].find(r=>r.items.includes('expire'));
   pair.expires[0]=now-100;
   const originalRemove=chrome.storage.session.remove;
@@ -106,7 +109,11 @@ module.exports = async function verifySession() {
   close(200);
   const restored=await transfer(201,'read');
   assert.equal(restored.items.join(),'keep');assert.equal(restored.pending.join(),'0');
-  assert.equal(restored.quotes.join(),'0');assert.equal(restored.expires[0],expires[1]);
+  assert.equal(restored.sources.length,1);
+  assert.equal(restored.sources[0].text,source.text);
+  assert.equal(restored.sources[0].reply,source.reply);
+  assert.ok(!JSON.stringify([...persistent.values()]).includes('expired fragment'));
+  assert.equal(restored.files.join(),'0');assert.equal(restored.quotes.join(),'0');assert.equal(restored.expires[0],expires[1]);
   chrome.storage.session.remove=originalRemove;
   // A blank added in an older tab must not take priority over a newer draft.
   await transfer(202,'save',{items:['older',''],expires:[now+100,now+600]});
@@ -118,6 +125,8 @@ module.exports = async function verifySession() {
   assert.ok(![...persistent.values()].some(r=>r.items.includes('older')),'Remove expired unclaimed drafts on read');
   await transfer(205,'save',{items:[''],quotes:[0],expires:[now+100]});
   assert.equal((await transfer(205,'read')).quotes.join(),'0','A quote without text is meaningful');
+  await transfer(205,'save',{items:[''],files:[0],expires:[now+100]});
+  assert.equal((await transfer(205,'read')).files.join(),'0','Do not drop a file-only draft');
   const place=['question-id','reply-id',234,0,-1,0];
   await transfer(205,'place',{place});
   assert.equal((await transfer(205,'place'))[0][2],234);
@@ -126,8 +135,47 @@ module.exports = async function verifySession() {
   assert.equal((await transfer(205,'place')).length,0);
   assert.equal(persistent.has(bookmark),false,'Remove expired reading information on read');
   console.log('PASS · interrupted edit cancellation, meaningful draft order and in-session expiry');
+  const mark=['question-id','reply-id',28,1];
+  await transfer(205,'activity',{place:mark});
+  await transfer(206,'activity',{place:[...mark.slice(0,3),0]});
+  await transfer(205,'activity',{place:mark});
+  assert.equal((await transfer(205,'context')).activity[0][3],0,'Stale unread must not relight an opened version');
+  await transfer(205,'activity',{place:['question-id','reply-id',39,1]});
+  await transfer(206,'activity',{place:[...mark.slice(0,3),0]});
+  assert.equal((await transfer(206,'context')).activity[0][3],1,'A short stale copy must not clear new content');
+  assert.equal((await send('context')).activity.length,0,'Activity belongs only to its conversation');
+  const current=['question-id','reply-id',39,0,141,0];
+  await transfer(205,'activity',{place:current});
+  const newFile=[...current.slice(0,3),1,141,1];
+  await transfer(206,'activity',{place:newFile,previous:'141.0'});
+  assert.equal((await transfer(205,'context')).activity[0][3],1,'New file, unchanged words');
+  const opened=[...current.slice(0,5),1];
+  await transfer(206,'activity',{place:opened,previous:'141.1'});
+  await transfer(205,'activity',{place:newFile,previous:'141.0'});
+  assert.equal((await transfer(205,'context')).activity[0][3],0,'Late file event cannot relight a cleared dot');
+  const replacement=['question-id','reply-id',39,1,175,1];
+  await transfer(206,'activity',{place:replacement,previous:'141.1'});
+  await transfer(205,'activity',{place:opened,previous:'141.1'});
+  assert.equal((await transfer(206,'context')).activity[0][3],1,'Stale open cannot acknowledge a replacement');
+  console.log('PASS · late cross-page activity events, media, replacements and new reply isolation');
+  const write=chrome.storage.local.set;
   chrome.storage.local.set=async()=>{throw new Error('quota')};
   assert.equal(await send('save',{items:['fail']}),false);
   assert.equal((await send('read')).items.join(),'next,original');
   console.log('PASS · private storage separation, staged quote/receipt indices and quota errors');
+  chrome.storage.local.set=write;
+  const guest=(op,extra={})=>new Promise(resolve=>receive({op,key:'/uc/example123',...extra},sender,resolve));
+  await guest('save',{items:['guest']});
+  assert.equal((await guest('read')).items[0],'guest');
+  const clear=new Promise(resolve=>receive({op:'clear',epoch:''},{id:'test',url:chrome.runtime.getURL('options.html')},resolve));
+  const stale=guest('stage',{items:['stale']});
+  const {epoch}=await clear;
+  assert.ok(epoch);assert.equal(await stale,false);
+  assert.equal(db.size,0);
+  assert.equal((await send('read',{},true)).items.length,0);
+  assert.equal((await guest('read')).items.length,0);
+  assert.equal((await guest('read')).epoch,epoch);
+  assert.equal(await guest('save',{items:['new'],epoch}),true);
+  assert.equal((await guest('read')).items[0],'new');
+  console.log('PASS · clearing guest and private session copies blocks stale writes and allows new edits');
 };

@@ -69,7 +69,7 @@ module.exports = async (page,url,worker,assert,eventually) => {
     assert.equal(await root.locator('.turn').nth(1).getAttribute('aria-current'),'true');
     await first.fill('草稿丙');
     await first.press('Enter');
-    await root.locator('.retry').waitFor({timeout:2500});
+    await root.locator('.check-delivery').waitFor({timeout:2500});
     assert.deepEqual(await page.evaluate(()=>window.fixture.sent),[]);
     await first.fill('正在写');
     await first.evaluate(n=>n.setSelectionRange(1,2));
@@ -81,7 +81,25 @@ module.exports = async (page,url,worker,assert,eventually) => {
   await holdRead(async()=>{assert.deepEqual(await values(),[''])});
   assert.deepEqual(await values(),['正接着写','草稿丙','草稿乙','草稿甲']);
   await root.locator('textarea').nth(1).press('Enter');
-  await root.locator('.retry').waitFor({timeout:2500});
+  await root.locator('.check-delivery').waitFor({timeout:2500});
   assert.deepEqual(await page.evaluate(()=>window.fixture.sent),[]);
   console.log('PASS · pending reads allow editing and protect send, focus, selection and all drafts');
+
+  // Release the native page at the deadline without throwing away the
+  // saved preference when the worker replies later.
+  await worker.evaluate(async()=>{
+    const local=chrome.storage.local;
+    await local.set({split:true});
+    const get=local.get.bind(local);
+    local.get=async key=>{
+      if(key!=='split')return get(key);
+      local.get=get;
+      await new Promise(resolve=>setTimeout(resolve,950));
+      return get(key);
+    };
+  });
+  await page.reload();
+  await first.waitFor();
+  assert.deepEqual(await values(),['正接着写','草稿丙','草稿乙','草稿甲']);
+  console.log('PASS · late split preference restores the drafts without a second click');
 };

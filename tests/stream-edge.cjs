@@ -105,9 +105,8 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await send.first().click();
   await cards.nth(5).waitFor();
   await p.evaluate(()=>window.fixture.part('assistant').innerHTML='<div role="alert">网页出错</div>');
-  await entry.waitFor();
-  await require('./enter.cjs')(entry);
-  assert.deepEqual(await values(),['最后一条']);
+  await eventually(async()=>(await values()).join()===''&&await drafts.count()===1,'Failed reply left a sendable duplicate');
+  assert.equal(await cards.count(),6);
   assert.equal(await root.locator('.new').count(),0);
   assert.deepEqual(await sent(),['第一条','下一条','最后一条']);
   console.log('PASS · active-only progress, tool and empty replies, in-place text, media-only late receipt and failure recovery');
@@ -136,10 +135,9 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await drafts.last().fill('继续写的另一份');
   assert.equal(await send.last().isDisabled(),true);
   await stop.click();
-  await entry.waitFor();await require('./enter.cjs')(entry);
-  assert.deepEqual(await values(),['未收回答时停止','继续写的另一份']);
-  assert.equal(await root.locator('textarea:visible').count(),2);
+  await eventually(async()=>(await values()).join()==='继续写的另一份','Stopping must not recreate a delivered question');
+  assert.equal(await root.locator('textarea:visible').count(),1);
   assert.ok(await send.first().isEnabled());
   assert.deepEqual(await sent(),['第一条','下一条','最后一条','未收回答时停止']);
-  console.log('PASS · stop before content keeps the unconfirmed draft and permits another manual request');
+  console.log('PASS · stop after delivery leaves the original question and the independent draft');
 };

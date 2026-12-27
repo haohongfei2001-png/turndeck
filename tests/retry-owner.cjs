@@ -1,0 +1,43 @@
+module.exports=async(page,url,otherUrl,assert,eventually)=>{
+  await page.goto(url);
+  const ui=page.locator('#turndeck-root'), entry=ui.locator('.entry'),drafts=ui.locator('textarea');
+  const retry=ui.locator('.check-delivery'),sent=()=>page.evaluate(()=>fixture.sent);
+  await require('./enter.cjs')(entry);
+  await drafts.first().fill('甲稿');await ui.locator('[data-td-add]').click();await drafts.last().fill('乙稿');
+  await page.evaluate(()=>{
+    const f=document.querySelector('form'),normal=f.onsubmit;
+    f.onsubmit=event=>{
+      event.preventDefault();const editor=document.querySelector('#prompt-textarea');
+      fixture.sent.push(editor.innerText);editor.replaceChildren();f.onsubmit=normal;
+    };
+  });
+  await drafts.first().press('Enter');await eventually(async()=>(await sent()).length===1,'original click');
+  await drafts.first().press('Escape');await require('./enter.cjs')(entry);
+  await drafts.first().press('Enter');await retry.waitFor();
+  const stale=await retry.elementHandle();
+  await drafts.last().click();await ui.locator('.fold-drafts').click();
+  assert.ok(await drafts.first().isHidden());
+  if(await retry.isVisible())await retry.click();
+  await page.waitForTimeout(215);
+  assert.deepEqual(await sent(),['甲稿'],'Hidden draft submitted');
+  assert.equal(await stale.evaluate(b=>b.isConnected),false);
+  await ui.locator('.draft-preview').click();
+  await drafts.first().press('Enter');await retry.waitFor();
+  assert.ok(await ui.locator('.draft').first().locator('.check-delivery').isVisible());
+  await drafts.first().press('End');await drafts.first().press('x');await drafts.first().press('Backspace');
+  assert.equal(await retry.count(),0);
+  await drafts.first().press('Enter');await retry.waitFor();
+  await ui.locator('.remove').first().click();await ui.locator('.undo').click();
+  assert.equal(await retry.count(),0);
+  await drafts.last().press('Enter');
+  await eventually(async()=>(await sent()).length===2,'Explicit send of second draft');
+  await page.evaluate(()=>fixture.finish());
+  await eventually(async()=>await drafts.count()===1,'Only the second draft disappears');
+  assert.equal(await drafts.first().inputValue(),'甲稿');
+  await eventually(async()=>await ui.locator('.send').first().isEnabled(),'Still waiting for the second answer');
+  await drafts.first().press('Enter');await retry.press('Enter');
+  await entry.waitFor();
+  assert.deepEqual(await sent(),['甲稿','乙稿']);
+  assert.equal(await ui.locator('.retry').count(),0);
+  console.log('PASS · I61 hidden action, edited text, undo and explicit native review without resubmission');
+};

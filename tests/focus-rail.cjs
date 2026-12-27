@@ -45,11 +45,13 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await append(60);await eventually(async()=>await turns.count()===64,'Populate the question list');
   await nav.evaluate(el=>el.scrollTop=el.scrollHeight);
   const newest=root.locator('.newest');
-  await eventually(async()=>await newest.isVisible()&&/↑/.test(await newest.textContent()),'Reach an earlier unread reply');
+  await eventually(async()=>await newest.isVisible()&&/上方/.test(await newest.textContent()),'Reach an earlier unread reply');
   const last=await turns.last().boundingBox();
   await page.mouse.click(last.x+last.width/2,last.y+last.height/2);
   assert.equal(await turns.last().getAttribute('aria-current'),'true','The unread action intercepted the last question');
   await newest.click();
+  assert.equal(await turns.last().getAttribute('aria-current'),'true','Unread text changed the selected answer');
+  await nav.locator('.turn.new').first().click();
 
   const drag=async delta=>{
     const handle=await root.locator('.resize-handle').boundingBox(),x=handle.x+handle.width/2;

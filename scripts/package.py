@@ -14,7 +14,7 @@ if build.split(".")[0] != version or build != json.loads((root / "package.json")
     raise ValueError("Version name, browser update number and package metadata disagree.")
 
 # Explicit allowlist. Never ship profiles, test data, local logs or stale files.
-files = ["manifest.json", "session.js", "page.css", "content.js"]
+files = ["manifest.json", "session.js", "page.css", "content.js", "options.html", "options.js"]
 target = root / ".local" / f"Turndeck-{version}.zip"
 target.parent.mkdir(exist_ok=True)
 temporary = target.with_suffix(".zip.tmp")

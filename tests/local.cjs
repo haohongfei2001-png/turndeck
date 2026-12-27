@@ -37,8 +37,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await p.goto(url);await fields.first().waitFor();assert.deepEqual(await values(),['初稿','乙']);
   await fields.first().press('Enter');await eventually(async()=>(await values()).join()==='乙','Confirmed draft was retained');
   await p.reload();await fields.first().waitFor();assert.deepEqual(await values(),['乙']);
-  await change('');await eventually(async()=>await fields.count()===1&&(await values())[0]==='','Unknown identity exposed old drafts');
-  await fields.first().fill('页面临时输入');await p.reload();await fields.first().waitFor();
+  await change('');await eventually(async()=>await fields.count()===0&&await root.locator('.entry').isHidden(),'Unknown identity exposed old drafts');
+  await p.reload();await fields.first().waitFor();
   assert.deepEqual(await values(),['乙']);
   console.log('PASS · isolated accounts, same-chat tabs, close/reopen, explicit removal, unknown identity and sent drafts');
 

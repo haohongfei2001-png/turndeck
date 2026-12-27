@@ -2,9 +2,8 @@
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const root=p.locator('#turndeck-root'),cards=root.locator('.turn'),nav=root.locator('nav');
   const query=root.locator('.search input'),next=root.getByRole('button',{name:'下一处匹配'});
-  const prev=root.getByRole('button',{name:'上一处匹配'}),back=root.locator('.back');
+  const prev=root.getByRole('button',{name:'上一处匹配'});
   const scroll=p.locator('#scroll'),y=()=>scroll.evaluate(n=>n.scrollTop);
-  const top=()=>nav.evaluate(n=>n.scrollTop);
   const settle=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
   const search=async(term='波长 λ')=>{
     await root.locator('.more').click();await root.locator('.search-action').click();
@@ -31,11 +30,13 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await require('./enter.cjs')(root.locator('.entry'));
   await cards.first().click();await scroll.evaluate(n=>n.scrollTop=280);
   await nav.evaluate(n=>n.scrollTop=96);await settle();
-  const origin=await y(),list=await top();
-  const returned=async()=>{
-    await back.click();await settle();
+  const origin=await y();
+  const reselect=async()=>{
+    assert.equal(await root.locator('.back,button.newest').count(),0);
+    if(await query.isVisible())await root.locator('.clear-search').click();
+    await cards.first().click();await settle();
     assert.equal(await cards.first().getAttribute('aria-current'),'true');
-    assert.ok(Math.abs(await y()-origin)<=1);assert.equal(await top(),list);
+    assert.ok(Math.abs(await y()-origin)<=1,[await y(),origin].join(' vs '));
     assert.equal(await root.locator('.passages').count(),0);
     assert.equal(await p.evaluate(()=>CSS.highlights.has('turndeck-passage')),false);
   };
@@ -51,18 +52,20 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await prev.click();await checkHit('third','3 / 3');
   await p.locator('#third').evaluate(n=>n.insertAdjacentHTML('afterend','<p id="fourth">波长 λ</p>'));
   await next.click();await checkHit('fourth','4 / 4');
-  await returned();
+  await reselect();
   await search('光在空气');await query.press('Enter');
-  assert.equal(await y(),0);await returned();
+  assert.equal(await y(),0);
+  await cards.last().click();await cards.first().click();assert.equal(await y(),0);
+  await scroll.evaluate((n,y)=>n.scrollTop=y,origin);await settle();
   await search();await root.locator('.turn:visible').first().click();
   await root.locator('.turn:visible').last().click();
   assert.ok((await p.locator('#only').boundingBox()).y<400);
   assert.equal(await root.locator('.passages').count(),0);
-  await returned();
+  await reselect();
   await p.setViewportSize({width:458,height:780});await root.locator('.pick').waitFor();
   await search();await query.press('Enter');
   await next.click();await checkHit('second','2 / 4');
   await p.setViewportSize({width:1240,height:760});
   await root.locator('.dock .passages').waitFor();await next.click();await checkHit('third','3 / 4');
-  console.log('PASS · multi-hit reading, keyboard navigation, live markup, reversible search and narrow layout');
+  console.log('PASS · multi-hit reading, keyboard navigation, live markup, direct selection and narrow layout');
 };

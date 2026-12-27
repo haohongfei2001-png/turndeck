@@ -18,17 +18,28 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   console.log('PASS · 600px image loading and collapsing above a paragraph, including a question round trip');
   await p.setViewportSize({width:700,height:400});await more.click();await root.locator('.search-action').click();
   await root.locator('.search input').fill('日落');await root.locator('.expand:visible').click();
-  await edit.fill('第二十行仍应可读\n'.repeat(20)); await root.locator('.enlarge').first().click();
+  const pencil=root.locator('.pencil'),pick=root.locator('.pick');
   for(const height of [400,340,500]){
-   await p.setViewportSize({width:700,height});await nav.evaluate(el=>el.scrollTop=45);await p.waitForTimeout(200);
-   const metrics=await panel.evaluate(el=>{
-    const box=sel=>el.querySelector(sel).getBoundingClientRect();
-    const nav=box('nav'),line=box('.card.full span'),toggle=box('.card.full .expand'),send=box('.send'),group=box('.drafts');
-    return {text:Math.min(toggle.top+7,nav.bottom,line.bottom)-Math.max(nav.top,line.top),right:toggle.right,button:toggle.bottom<=nav.bottom+2,send:send.bottom<=group.bottom+1&&send.top>=group.top};
-   });
-   assert.ok(metrics.text>21&&metrics.button&&metrics.send);
+    await p.setViewportSize({width:700,height});await nav.evaluate(el=>el.scrollTop=45);await p.waitForTimeout(200);
+    const metrics=await panel.evaluate(el=>{
+      const box=sel=>el.querySelector(sel).getBoundingClientRect();
+      const nav=box('nav'),line=box('.card.full span'),toggle=box('.card.full .expand');
+      return {text:Math.min(toggle.top+7,nav.bottom,line.bottom)-Math.max(nav.top,line.top),button:toggle.bottom<=nav.bottom+2};
+    });
+    assert.ok(metrics.text>21&&metrics.button);
+    assert.ok(await edit.isHidden(),'Question drawer and editor must be separate');
+    await root.locator('.dismiss').click();
+    if(height===400){
+      await pencil.click();await edit.fill('第二十行仍应可读\n'.repeat(20));
+      await root.locator('.enlarge').first().click();
+    }
+    await edit.waitFor();
+    const send=await root.locator('.send').first().boundingBox();
+    assert.ok(send.y>=0&&send.y+send.height<=height-59,JSON.stringify({height,send}));
+    await pick.click();
+    assert.equal(await root.locator('.search input').inputValue(),'日落');
   }
-  console.log('PASS · short windows with search, expanded card, enlarged editor and send button');
+  console.log('PASS · short windows preserve search, expanded card, editor and send across drawer changes');
   await root.locator('.dismiss').click();await p.setViewportSize({width:1260,height:760});
   await root.locator('.clear-search').click();await edit.fill('尚未确认的文字');
   await p.evaluate(()=>{document.querySelector('form').onsubmit=e=>{e.preventDefault();document.querySelector('#prompt-textarea').replaceChildren()}});
@@ -36,9 +47,10 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await eventually(async()=>(await root.locator('.dock').innerText()).includes('确认'),'Waiting for a receipt');
   assert.match(await root.locator('.dock').innerText(),/确认/);
   await root.locator('.send-notice:not(:empty)').waitFor({timeout:28000});
-  assert.equal(await edit.inputValue(),'尚未确认的文字');
+  assert.equal(await edit.count(),0);
   assert.match(await root.locator('.send-notice').innerText(),/未确认/);
   assert.equal(await root.locator('.send-notice').getAttribute('role'),'status');
   assert.deepEqual(await p.evaluate(()=>window.fixture.sent),[]);
+  await root.locator('.entry').click();assert.equal(await edit.inputValue(),'尚未确认的文字');
   console.log('PASS · unacknowledged timeout and visible accessible feedback');
 };

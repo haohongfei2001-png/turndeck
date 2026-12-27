@@ -11,7 +11,9 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
     await draft.last().fill(text);
   }
   for(let i=0;i<2;i++)await root.locator('.remove').first().click();
+  assert.match(await root.locator('.dock .undo').textContent(),/B/);
   await root.locator('.dock .undo').click();
+  assert.match(await root.locator('.dock .undo').textContent(),/A/);
   await root.locator('.dock .undo').click();
   assert.deepEqual(await texts(),['A','B','C']);
   await draft.first().evaluate((el,path)=>{

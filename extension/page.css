@@ -1,6 +1,7 @@
 /* Only affect elements tagged by a running reader. Never move or replace a message. */
 /* A moving divider must not invalidate inherited styles throughout the transcript. */
 @property --td-space { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@media screen {
 html[data-td-active] [data-td-hidden] { display: none !important; }
 html[data-td-active] [data-td-answer] {
   min-height: 0 !important;
@@ -99,4 +100,46 @@ html[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-td-answe
 html[data-td-active] [data-td-answer] ::highlight(turndeck-passage) { background-color: rgb(232 179 47 / 38%); }
 html[data-td-active] [data-app-shell-main-surface] [data-td-scroll] :is([data-thread-user-message-nav], [data-thread-user-message-nav] > *, div:has(> [data-thread-user-message-nav])) {
   min-height: 0 !important;
+}
+}
+
+@media print {
+  #turndeck-root { display:none !important }
+  /* Deny everything outside the selected question and its native response.
+     Release every intermediate scroll/virtualization box for pagination. */
+  html[data-td-active] body *:not([data-td-paper], [data-td-paper] *, :has([data-td-paper])),
+  html[data-td-active] [data-td-paper] :is(button, input, textarea, select, form, [contenteditable=true],
+    [role=button], [role=toolbar], [role=menu], [role=status], [hidden], .hidden, .sr-only) {
+    display:none !important;
+  }
+  html[data-td-active], html[data-td-active] body,
+  html[data-td-active] body :is(:has([data-td-paper]), [data-td-paper]) {
+    display:block !important;
+    width:auto !important; min-width:0 !important; max-width:none !important;
+    margin:0 !important; padding:0 !important;
+    background:white !important; color:black !important; color-scheme:light !important;
+  }
+  html[data-td-active] body { visibility:hidden !important }
+  html[data-td-active] [data-td-paper], html[data-td-active] body:not(:has([data-td-paper]))::before { visibility:visible !important }
+  html[data-td-active] body [data-td-paper=question] {
+    margin-bottom:1.5em !important; font-weight:600; text-align:start !important;
+  }
+  html[data-td-active], html[data-td-active] body,
+  html[data-td-active] body :is(:has([data-td-paper]), [data-td-paper], [data-td-paper] *) {
+    position:static !important; transform:none !important; contain:none !important;
+    content-visibility:visible !important; overflow:visible !important;
+    height:auto !important; min-height:0 !important; max-height:none !important;
+    overflow-wrap:anywhere !important; -webkit-line-clamp:unset !important;
+    clip-path:none !important; mask:none !important; box-shadow:none !important;
+  }
+  html[data-td-active] [data-td-paper] :is(pre, code, .whitespace-pre-wrap) {
+    white-space:pre-wrap !important;
+  }
+  html[data-td-active] [data-td-paper] :is(img, svg, table, canvas) { max-width:100% !important }
+  html[data-td-active] body:not(:has([data-td-paper]))::before {
+    content:"The complete answer is unavailable. Check the original chat before printing.";
+  }
+  html[data-td-active]:lang(zh) body:not(:has([data-td-paper]))::before {
+    content:"暂时无法确认完整回答，请回到原对话核对后再打印。";
+  }
 }

@@ -32,11 +32,12 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await entry.waitFor();
   assert.deepEqual(await sent(),[]);
   assert.equal(await file.evaluate(f=>f.files[0].name),'late.txt');
-  assert.equal(await first.inputValue(),'text-only');
+  assert.equal(await first.count(),0);
   await editor.fill('');
   await file.evaluate(f=>f.setAttribute('form','other'));
   await page.locator('#compose button').evaluate(b=>b.ariaLabel='Send prompt');
   await require('./enter.cjs')(entry);
+  assert.equal(await first.inputValue(),'text-only');
   await first.press('Enter');
   await eventually(async()=>await first.inputValue()==='','An unrelated form must not block sending');
   assert.deepEqual(await sent(),['text-only']);
@@ -59,9 +60,10 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
     await first.press('Enter');
     await entry.waitFor();
     assert.equal(await page.evaluate(()=>window.fixture.actions),0,'Misleading send ID clicked a voice control');
-    assert.equal(await first.inputValue(),'只发文字');
+    assert.equal(await first.count(),0);
     await native.fill('');
     await require('./enter.cjs')(entry);
+    assert.equal(await first.inputValue(),'只发文字');
   }
   assert.deepEqual(await sent(),[]);
   console.log('PASS · preserved native whitespace and rejected conflicting voice and recording controls');
@@ -85,7 +87,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   const check=async d=>{
     assert.equal(await d.inputValue(),message);
     await d.press('Enter');
-    await root.locator('.retry').waitFor({timeout:2000});
+    await root.locator('.check-delivery').waitFor({timeout:2000});
     assert.deepEqual(await sent(),[message]);
   };
   await first.press('End');await first.press('x');await first.press('Backspace');
@@ -102,12 +104,13 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await add.click();await drafts.last().fill('一份无关的草稿');
   await root.locator('.remove').last().click();
   await first.fill(message);await check(first);
-  await add.click();await drafts.last().fill(message);await check(drafts.last());
+  await add.click();await drafts.last().fill(message);
+  assert.equal(await root.locator('.check-delivery').count(),0,'An independent draft is not a retry');
   await drafts.last().fill('另一个问题');await drafts.last().press('Enter');
   await eventually(async()=>await drafts.count()===1,'A different question should not require confirmation');
   assert.equal(await first.inputValue(),message);
   assert.deepEqual(await sent(),[message,'另一个问题']);
-  console.log('PASS · unconfirmed retry survives backspace, undo, paste and a second matching draft');
+  console.log('PASS · unconfirmed owner survives backspace, undo, paste and a second matching draft');
 
   await start(url);
   const text=Array.from({length:60},(_,i)=>'B'+i).join('\n');

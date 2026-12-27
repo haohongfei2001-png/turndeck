@@ -44,6 +44,8 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   console.log('PASS · exact mixed-script highlights, long search hits, focus and reading position');
 
   await more.click();await page.keyboard.press('Shift+Tab');await page.keyboard.press('Shift+Tab');
+  assert.ok(await focus(panel.locator('.attach').first()),'Keyboard access to the file picker');
+  await page.keyboard.press('Shift+Tab');
   assert.ok(await focus(draft));
   await page.keyboard.type('your question');
   assert.equal(await draft.inputValue(),'your question');
@@ -88,18 +90,21 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
       if(!i)assert.ok(await newest.isHidden(),'All unread questions are visible');
     }
     assert.ok(await turns.last().evaluate(el=>getComputedStyle(el,'::before').backgroundColor!==getComputedStyle(el.closest('.card')).backgroundColor));
-    assert.match(await newest.textContent(),/↓/);
+    assert.match(await newest.textContent(),/下方/);
     await nav.evaluate(el=>el.scrollTop=el.scrollHeight);
-    await eventually(async()=>/↑/.test(await newest.textContent()),'Earlier unread answers must be reachable from the bottom');
+    await eventually(async()=>/上方/.test(await newest.textContent()),'Earlier unread answers must be reachable from the bottom');
     assert.equal(await selected.getAttribute('data-td-turn'),'turn-1');
     const above=await nav.evaluate(el=>[...el.querySelectorAll('.turn.new')].filter(t=>t.getBoundingClientRect().bottom<=el.getBoundingClientRect().top+22).map(t=>t.dataset.tdTurn));
     assert.ok(above.length);
-    await newest.focus();await page.keyboard.press('Enter');
+    assert.equal(await newest.evaluate(el=>el.tabIndex),-1);
+    await newest.click();
+    assert.equal(await selected.getAttribute('data-td-turn'),'turn-1');
+    await root.locator('[data-td-turn="'+above[0]+'"]').click();
     assert.ok(above.includes(await selected.getAttribute('data-td-turn')));
     assert.ok(await focus(selected));
     await nav.evaluate(el=>el.scrollTop=(el.scrollHeight-el.clientHeight)/2);
-    await eventually(async()=>/↓/.test(await newest.textContent()),'Find the latest offscreen reply');
-    await newest.click();
+    await eventually(async()=>/下方/.test(await newest.textContent()),'Find the latest offscreen reply');
+    await turns.last().click();
     assert.equal(await turns.last().getAttribute('aria-current'),'true');
     assert.ok(await focus(selected));
   }finally{await page.emulateMedia({forcedColors:'none'})}

@@ -29,7 +29,11 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     const side=await page.locator('#ds-sidebar').boundingBox(),rail=await panel.boundingBox();
     const answer=await page.locator('#scroll').boundingBox();
     assert.ok(Math.abs(rail.x-side.x-side.width)<1.5);
-    if(width===700)assert.equal(await panel.getAttribute('role'),'dialog');
+    if(width===700){
+      assert.equal(await panel.getAttribute('role'),null);
+      assert.ok(await root.locator('.shade').isHidden());
+      assert.ok(answer.y+answer.height<=rail.y+1);
+    }
     else{
       assert.ok(Math.abs(answer.x-rail.x-rail.width)<1.5);
       assert.ok(answer.width>=width-side.width-width/4-1,'A default rail must leave room for reading');
@@ -40,6 +44,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
       return [row.offsetHeight,text.right<=tools.left,Math.abs((text.top+text.bottom-tools.top-tools.bottom)/2)];
     }));
     assert.ok(positions.every(([h,separate,dy])=>h===blank[1]&&separate&&dy<1),'Short drafts should fit a single aligned row');
+    if(width===700)continue;
     const heading=turns.nth(1).locator('span');
     assert.equal(await heading.evaluate(el=>Math.round(el.clientHeight/parseFloat(getComputedStyle(el).lineHeight))),3);
     const expand=root.locator('.expand').nth(1);

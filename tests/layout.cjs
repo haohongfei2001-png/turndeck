@@ -94,17 +94,18 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   const draft=panel.locator('textarea').last();
   await draft.fill('一行较长的内容，换行后继续写下一条提问。\n'.repeat(8));
   await panel.locator('.draft').last().locator('.enlarge').click();
-  await dismiss.click();
-  await more.click();await root.locator('.search-action').click();
-  assert.ok(await hasFocus(query));
   const available=await panel.evaluate(p=>{
-    const nav=p.querySelector('nav').getBoundingClientRect();
     const last=[...p.querySelectorAll('.draft')].at(-1);
     const send=last.querySelector('.send').getBoundingClientRect();
     const group=last.parentElement.getBoundingClientRect();
-    return nav.height>=90 && nav.bottom<=group.top+6 && send.bottom<=group.bottom+1 && send.top>=group.top;
+    return send.bottom<=group.bottom+1 && send.top>=group.top;
   });
-  assert.ok(available,'Narrow search + enlarged drafting must leave space for the questions and the send action');
+  assert.ok(available,'The expanded bottom editor must keep the send action visible');
+  await root.locator('.pencil').click();
+  await more.click();await root.locator('.search-action').click();
+  assert.ok(await hasFocus(query));
+  assert.ok((await nav.boundingBox()).height>=90);
+  assert.ok(await draft.isHidden(),'The question drawer should not duplicate the editor');
   await page.keyboard.press('Escape');
   await nav.evaluate(n=>n.scrollTop=86);
   await disclosure.click();
@@ -131,7 +132,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   assert.match(await preview.locator('small').textContent(),/3/);
   assert.match(await preview.locator('span').textContent(),/海水.*气温/);
   await preview.click();
-  assert.ok(await hasFocus(drafts.nth(1)));
+  assert.ok(await hasFocus(panel.locator('.drafts')),'Unfolding must not select an editor');
   assert.deepEqual(await drafts.evaluateAll(rows=>rows.map(r=>r.value)),['','海水','气温','']);
   console.log('PASS · disclosure frames, light placeholders and folded draft previews');
 };

@@ -324,8 +324,12 @@ async function run(page) {
   await root.locator('.mobile-bar .pencil').click();
   await panel.waitFor();
   await eventually(async () => drafts.first().evaluate(el => el.getRootNode().activeElement === el),
-    'Opening the draft drawer should place the caret in the draft');
+    'Opening the bottom editor should place the caret in the draft');
   assert.equal(await drafts.first().inputValue(), '草稿中的文字\nabc');
+  assert.ok(await root.locator('.shade').isHidden());
+  assert.ok(await root.locator('nav').isHidden());
+  await root.locator('.pencil').click();
+  await pick.click();
   await turns.nth(1).click();
   await panel.waitFor({state: 'hidden'});
   await answer(1).waitFor();
@@ -413,7 +417,8 @@ async function run(page) {
   await page.evaluate(()=>window.fixture.finish());
   await menu('.collapse-action');
   await root.locator('.restore.has-unread').click();
-  await root.locator('.newest').click();
+  await root.locator('.newest').waitFor();
+  await turns.last().click();
   assert.equal(await turns.last().getAttribute('aria-current'),'true');
   assert.equal(await root.locator('.restore.has-unread').count(), 0);
   await drafts.first().fill('下一条草稿');
@@ -432,7 +437,8 @@ async function run(page) {
   await panel.waitFor({state:'hidden'});
   assert.equal(await native.innerText(), '下一条草稿');
   assert.deepEqual(await sent(), [multiline], 'Must not send text restored by the site itself');
-  assert.equal(await drafts.first().inputValue(), '下一条草稿');
+  assert.equal(await drafts.count(),0);
+  await entry.click();assert.equal(await drafts.first().inputValue(), '下一条草稿');
 
   // Guest pages can use the document instead of a nested scroller and a native textarea.
   await page.goto(guestUrl);
@@ -500,7 +506,7 @@ async function run(page) {
     const recovery=await context.newPage();
     try { await require('./recovery.cjs')(recovery,url,worker,assert,eventually); }
     finally { await recovery.close(); }
-    for(const name of ['orient','question-surface','find-reading','editing','complex','shell','interaction','preference','local','quotes','boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','theme-motion','resize-motion','deep-list','continuity','focus-rail','composition']){
+    for(const name of ['retry-owner','focus-send','quote-recovery','history-target','viewport','destination','temporary','transfer','delivery','parallel','native-return','reading','orient','question-surface','find-reading','editing','complex','shell','interaction','preference','local','quotes','materials','boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','theme-motion','resize-motion','deep-list','continuity','focus-rail','composition']){
       // Each independent scenario starts in the ordinary ChatGPT view.
       await context.serviceWorkers()[0].evaluate(()=>chrome.storage.local.remove('split'));
       const page = await context.newPage();

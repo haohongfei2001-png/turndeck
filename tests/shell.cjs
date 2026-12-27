@@ -92,7 +92,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
     },{once:true});
   });
   await root.locator('.more').click();await root.locator('.native-action').click();
-  await entry.waitFor();await p.waitForTimeout(150);
+  await entry.waitFor();
+  await p.locator('[data-composer-markdown] [data-cumberbatch]').waitFor({state:'detached'});
   assert.equal(await p.locator('[data-composer-markdown]').innerText(),'新稿不能丢');
   await p.locator('[data-composer-primary-action]').click();
   await p.evaluate(()=>{

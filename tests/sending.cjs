@@ -37,7 +37,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
     await send.click();
     await entry.waitFor({timeout:5000});
     assert.equal(await count(), 0, 'Do not press an unrelated native control');
-    assert.equal(await draft.inputValue(), code);
+    assert.equal(await draft.count(),0);
     await native.fill('');
     await tab.evaluate(() => {
       const form = document.querySelector('form');
@@ -73,6 +73,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
       };
     });
     await require('./enter.cjs')(entry);
+    assert.equal(await draft.inputValue(),code);
     await draft.press('Enter');
     await eventually(async () => await count() === 1, 'Send via the native label');
     await root.locator('.turn').nth(4).waitFor();
@@ -84,7 +85,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
     await tab.evaluate(() => { window.fixture.late(); window.fixture.restore(); });
     await require('./enter.cjs')(entry);
     await draft.press('Enter');
-    await root.locator('.retry').waitFor({timeout:3000});
+    await root.locator('.check-delivery').waitFor({timeout:3000});
     assert.equal(await count(), 1, 'No blind resend after an unconfirmed click');
     await draft.fill('另一份追问');
     await draft.press('Enter');
@@ -129,7 +130,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
     await tab.reload();await require('./enter.cjs')(entry);
     await eventually(async () => await draft.inputValue() === "切换前的待确认问题", "An uncertain draft must survive a reload");
     await draft.press("Enter");
-    await root.locator(".retry").waitFor({timeout:3000});
+    await root.locator(".check-delivery").waitFor({timeout:3000});
     assert.equal(await count(),0,"Do not resend silently on reload");
     assert.deepEqual(errors, []);
     console.log('PASS · offline, voice control, same-text history, code indentation and late acknowledgement');
