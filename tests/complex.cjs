@@ -18,7 +18,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await eventually(()=>send.isEnabled(),'Confirmed first answer');
   await root.locator('[data-td-add]').click();await draft.last().fill('第三稿');
   await draft.first().focus();await root.locator('.settings').click();
-  await entry.click();assert.equal(await root.locator('.settings').innerText(),'Model B');
+  assert.equal(await entry.isVisible(),false,'Shared setting must keep the split view open');
+  await eventually(async()=>await root.locator('.settings').innerText()==='Model B','Shared setting update');
   assert.deepEqual(await draft.evaluateAll(ns=>ns.map(n=>n.value)),['第二稿','第三稿']);
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
   await p.evaluate(()=>{

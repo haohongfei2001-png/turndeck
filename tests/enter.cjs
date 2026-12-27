@@ -3,6 +3,10 @@
 module.exports = async entry => {
   const page=entry.page(), root=page.locator('#turndeck-root');
   await root.locator('.entry:visible,.utilities:visible').first().waitFor();
-  if(await entry.isVisible())await entry.click();
+  if(await entry.isVisible()){
+    // Preference resolution may open the reader between isVisible and click.
+    try {await entry.click({timeout:5200})}
+    catch(error){if(!await root.locator('.utilities').isVisible()||await entry.isVisible())throw error}
+  }
   await root.locator('.utilities').waitFor();
 };

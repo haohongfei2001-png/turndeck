@@ -14,7 +14,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
       editor.textContent=editor.innerText.trim();
     },{once:true});
   });
-  await field.press('Enter');await root.locator('.entry').waitFor();
+  await field.press('Enter');await root.locator('.composer-note').waitFor();
   assert.deepEqual(await sent(),[]);
   await p.reload();await enter();
   assert.equal(await field.inputValue(),sample);

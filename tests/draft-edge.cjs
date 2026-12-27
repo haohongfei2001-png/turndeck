@@ -29,7 +29,9 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
     document.querySelector('#associated-file').files=dt.files;
   },{once:true}));
   await first.press('Enter');
-  await entry.waitFor();
+  await root.locator('.composer-note').waitFor();
+  assert.equal(await entry.isVisible(),false);
+  await root.locator('.more').click();await root.locator('.native-action').click();await entry.waitFor();
   assert.deepEqual(await sent(),[]);
   assert.equal(await file.evaluate(f=>f.files[0].name),'late.txt');
   assert.equal(await first.count(),0);
@@ -58,7 +60,9 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
       b.onclick=()=>window.fixture.actions++;
     },[name,caption]);
     await first.press('Enter');
-    await entry.waitFor();
+    await root.locator('.composer-note').waitFor();
+    assert.equal(await entry.isVisible(),false);
+    await root.locator('.more').click();await root.locator('.native-action').click();await entry.waitFor();
     assert.equal(await page.evaluate(()=>window.fixture.actions),0,'Misleading send ID clicked a voice control');
     assert.equal(await first.count(),0);
     await native.fill('');

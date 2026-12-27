@@ -60,7 +60,10 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await draft.fill('只看这段');
   const table=await quote('cells');
   assert.match(table,/^0\.23\t17\n?$/);
-  const reload=async()=>{await p.reload();await chips.waitFor();await ui.locator('.repair').waitFor({state:'detached'})};
+  const reload=async(id='cells')=>{
+    await p.reload();await chips.waitFor();await ui.locator('.repair').click();
+    await quote(id);await ui.locator('.repair').waitFor({state:'detached'});
+  };
   await reload();assert.equal(await chips.textContent(),table);
   for(const mode of ['after','before','same','wrong','version','nested','distorted','file','late','replace','missing']){
     await p.evaluate(mode=>{fixture.mode=mode;fixture.attached=false},mode);
@@ -83,7 +86,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
     if(id==='inline')assert.equal(expected,'你看到的是同一句话。');
     if(id==='steps'||id==='paragraphs')assert.match(expected,/\n/);
     if(id!=='cells'){
-      await draft.fill('只看这段');await reload();
+      await draft.fill('只看这段');await reload(id);
       assert.equal(await chips.textContent(),expected);
     }
     await draft.press('Enter');

@@ -7,7 +7,7 @@ if(!zh){
   document.querySelector('label').lastChild.textContent='Keep unsent drafts in this browser';
   document.querySelector('#retention').textContent='Regular chat drafts are kept for 7 days after the last edit. Turning this off keeps unchanged drafts. New or edited drafts stay on this page only until reload or close. Editing removes the older copy. Turning this on again saves only newly created drafts.';
   document.querySelector('h2').textContent='Clear recovery data';
-  document.querySelector('#scope').textContent='Remove Turndeck drafts, reading positions and new reply indicators for all accounts in this browser profile. ChatGPT conversations and other devices are unaffected.';
+  document.querySelector('#scope').textContent='Remove Turndeck drafts and reading positions for all accounts in this browser profile. ChatGPT conversations and other devices are unaffected.';
   clear.textContent='Clear local data…';
   document.querySelector('#warning').textContent='After clearing, open pages keep your input but stop saving. Copy anything you need before reloading.';
 }

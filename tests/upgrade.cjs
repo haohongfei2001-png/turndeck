@@ -81,16 +81,14 @@ async function check(context, live, staged) {
   const worker = await installed(context);
   const old = await identity(worker);
   assert.equal(old.version,manifest(previous).version);
-  const migrate=(old.version_name==='0'&&old.version==='0.2.0')||['1.0.0','2.0.0'].includes(old.version);
-  if(migrate){
-    await draft.fill('升级前写的第一份');
-    await root.locator('[data-td-add]').click();
-    await panel.locator('textarea').last().fill('另一份未发稿');
-    const saved=()=>worker.evaluate(async()=>Object.entries(await chrome.storage.local.get(null))
-      .some(([key,v])=>key.startsWith('draft.')&&v.items?.[1]==='另一份未发稿'));
-    for(let i=0;i<80&&!await saved();i++)await page.waitForTimeout(40);
-    assert.ok(await saved(),'The old build must persist both drafts before upgrade');
-  }
+  // Test the actual predecessor, including a same-number unpacked rebuild.
+  await draft.fill('升级前写的第一份');
+  await root.locator('[data-td-add]').click();
+  await panel.locator('textarea').last().fill('另一份未发稿');
+  const saved=()=>worker.evaluate(async()=>Object.entries(await chrome.storage.local.get(null))
+    .some(([key,v])=>key.startsWith('draft.')&&v.items?.[1]==='另一份未发稿'));
+  for(let i=0;i<80&&!await saved();i++)await page.waitForTimeout(40);
+  assert.ok(await saved(),'The old build must persist both drafts before upgrade');
   console.log('Loaded previous reader',old.version);
 
   // A stable unpacked path keeps the extension identity. Replace only our temporary copy.
@@ -124,20 +122,27 @@ async function check(context, live, staged) {
   console.log('Replacement worker ready',ready.version_name,ready.version);
   await page.reload();
   assert.equal(loads,2);
-  if(migrate){
-    await panel.waitFor();
-    await panel.locator('textarea').nth(1).waitFor();
-    assert.deepEqual(await panel.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),
-      ['升级前写的第一份','另一份未发稿']);
-    console.log('PASS · split preference and both unsent drafts restored from',old.version_name);
-  }else await require('./enter.cjs')(root.locator('.entry'));
+  await panel.waitFor();
+  await panel.locator('textarea').nth(1).waitFor();
+  assert.deepEqual(await panel.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),
+    ['升级前写的第一份','另一份未发稿']);
+  console.log('PASS · split preference and both unsent drafts restored from',old.version_name);
   await draft.fill('升级后继续编辑');
   const next = await identity(await installed(context));
   assert.equal(next.id,old.id);
   assert.equal(next.version,manifest(current).version);
   assert.equal(next.version_name,manifest(current).version_name);
   assert.equal(next.version_name,next.version.split('.')[0]);
-  assert.ok(versionNumber(next.version)>versionNumber(old.version),'Chrome version must increase');
+  if(next.version===old.version){
+    const different=['content.js','session.js','page.css','options.html','options.js','manifest.json'].find(name=>
+      !fs.existsSync(path.join(previous,name))||!fs.readFileSync(path.join(previous,name)).equals(fs.readFileSync(path.join(current,name))));
+    assert.ok(different,'Use a distinct earlier build, not the same code twice');
+    const matches=await (await installed(context)).evaluate(async ([name,expected])=>{
+      const res=await fetch(chrome.runtime.getURL(name),{cache:'no-store'});
+      return res.ok&&await res.text()===expected;
+    },[different,fs.readFileSync(path.join(current,different),'utf8')]);
+    assert.ok(matches,'The reloaded extension must serve the replacement build');
+  }else assert.ok(versionNumber(next.version)>versionNumber(old.version),'Do not downgrade Chrome versions');
   await panel.locator('.turn').nth(1).click();
   assert.equal(await draft.inputValue(),'升级后继续编辑');
   await root.locator('.more').click();
@@ -155,7 +160,8 @@ async function check(context, live, staged) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(),'turndeck-upgrade-'));
   const live = path.join(scratch,'extension'), staged = path.join(scratch,'next');
   try {
-    fs.cpSync(previous,live,{recursive:true});
+    // Copy the real directory so Chrome will reload the staged path even when the source is a link.
+    fs.cpSync(fs.realpathSync(previous),live,{recursive:true});
     fs.cpSync(current,staged,{recursive:true});
     const context = await chromium.launchPersistentContext(path.join(scratch,'profile'), {
       channel:'chromium', executablePath:process.env.CHROMIUM_PATH, ignoreDefaultArgs:['--disable-extensions'], headless:true, locale:'zh-CN',

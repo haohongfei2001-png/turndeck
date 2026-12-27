@@ -284,6 +284,7 @@ async function run(page) {
   assert.equal((await sent()).length, 2);
   await menu('.native-action');
   await native.waitFor();
+  await eventually(()=>native.evaluate(el=>document.activeElement===el),'Original composer did not receive explicit focus');
   assert.equal(await native.innerText(), '我在原输入框写的文字');
   await native.fill('');
   await enable();
@@ -434,11 +435,11 @@ async function run(page) {
     el.dispatchEvent(new Event('input', {bubbles:true}));
   }, {once:true}));
   await buttons.first().click();
-  await panel.waitFor({state:'hidden'});
+  await root.locator('.composer-note').waitFor();
+  assert.ok(await panel.isVisible());
   assert.equal(await native.innerText(), '下一条草稿');
   assert.deepEqual(await sent(), [multiline], 'Must not send text restored by the site itself');
-  assert.equal(await drafts.count(),0);
-  await entry.click();assert.equal(await drafts.first().inputValue(), '下一条草稿');
+  assert.equal(await drafts.first().inputValue(), '下一条草稿');
 
   // Guest pages can use the document instead of a nested scroller and a native textarea.
   await page.goto(guestUrl);

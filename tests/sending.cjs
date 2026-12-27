@@ -35,10 +35,11 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
       b.ariaLabel = '打开语音模式';
     });
     await send.click();
-    await entry.waitFor({timeout:5000});
+    await root.locator('.composer-note').waitFor({timeout:5000});
     assert.equal(await count(), 0, 'Do not press an unrelated native control');
-    assert.equal(await draft.count(),0);
-    await native.fill('');
+    assert.equal(await draft.inputValue(),code);
+    await root.locator('.more').click();await root.locator('.native-action').click();
+    await entry.waitFor();await native.fill('');
     await tab.evaluate(() => {
       const form = document.querySelector('form');
       const b = form.querySelector('button');

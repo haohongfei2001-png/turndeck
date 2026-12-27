@@ -58,7 +58,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await ui.locator('.scope-notice').waitFor();
   assert.equal(await field.count(),0);
   await ui.locator('.turn').first().click();
-  await ui.locator('.more').click();await ui.locator('.native-action').click();
+  await ui.locator('.more').click();await ui.locator('.native-action').click();await entry.waitFor();
   assert.equal((await page.locator('#prompt-textarea').innerText()).trim(),'');
   assert.deepEqual(await sent(),[]);
   await page.goto(url);

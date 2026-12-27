@@ -9,6 +9,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await p.evaluate(path=>{history.pushState({},'',path);fixture.loadThread()},otherUrl);
   await draft.waitFor();assert.equal(await draft.inputValue(),'');
   await more.click();await root.locator('.native-action').click();
+  await eventually(()=>native.evaluate(el=>document.activeElement===el),'Explicit native focus');
   await native.fill('在这里继续编辑');await p.waitForTimeout(200);
   assert.equal(await entry.isVisible(),true);
   await p.evaluate(()=>history.pushState({},'','/'));

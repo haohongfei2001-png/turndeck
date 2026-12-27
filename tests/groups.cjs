@@ -10,8 +10,7 @@ async function check(ctx,worker){
     const page=await ctx.newPage();page.setDefaultTimeout(10500);
     await page.goto(url);
     const root=page.locator('#turndeck-root'),field=root.locator('textarea').first(),cards=root.locator('.turn');
-    await root.locator('.entry:visible,textarea:visible').first().waitFor();
-    if(await root.locator('.entry').isVisible())await root.locator('.entry').click();
+    await require('./enter.cjs')(root.locator('.entry'));
     await field.waitFor();
     const place=async(index,top)=>{
       await cards.nth(index).click();
@@ -36,13 +35,15 @@ async function check(ctx,worker){
   await a.root.locator('.more').click();await a.page.waitForTimeout(150);
   assert.equal(await a.root.locator('.recover-group').count(),0,'Must not offer a leased group');
   await a.root.locator('.more').click();await a.place(0,340);
-  await b.page.close();await a.page.close();
-  const c=await create();await c.expect('second group',1,430);
+  await b.page.close();await a.place(0,340);await a.page.close();
+  const c=await create();await c.expect('second group',0,340);
   const swap=async()=>{await c.root.locator('.more').click();await c.root.locator('.recover-group').click()};
   await swap();await c.expect('first group',0,340);
-  await c.field.fill('edited first');await swap();await c.expect('second group',1,430);
+  await c.field.fill('edited first');await swap();await c.expect('second group',0,340);
   await swap();await c.expect('edited first',0,340);
-  console.log('PASS · closed groups, last actual edit, paired reading and writing, same-page retrieval');
+  await c.cards.nth(1).click();await c.expect('edited first',1,430);
+  await c.cards.first().click();await c.expect('edited first',0,340);
+  console.log('PASS · draft retrieval preserves the selected answer and both reading positions');
   // Recreate the same received message identifiers on the next document.
   const append=()=>{
     const list=document.querySelector('section[data-turn]').parentElement;
@@ -58,24 +59,51 @@ async function check(ctx,worker){
   await c.root.locator('.turn.new').waitFor();
   await c.page.addInitScript('document.addEventListener("DOMContentLoaded",'+append.toString()+')');
   await c.page.reload();await c.expect('edited first',0,340);
-  await c.root.locator('.turn.new').waitFor();
+  assert.equal(await c.root.locator('.turn.new').count(),0,'No unread inference across reload');
   await c.cards.last().click();await c.place(0,340);
   await c.page.reload();await c.expect('edited first',0,340);
   assert.equal(await c.root.locator('.turn.new').count(),0);
-  console.log('PASS · unseen reply survives reload, explicit open clears it without moving the reading position');
+  console.log('PASS · new reply is local to this page, reading position survives reload');
   const options=await ctx.newPage();
   await options.goto(new URL('options.html',worker.url()).href);
-  options.on('dialog',d=>d.accept());
-  await options.locator('#clear').click();await options.locator('output').waitFor();
+  const stored=()=>worker.evaluate(async()=>Object.entries(await chrome.storage.local.get(null))
+    .filter(([key])=>key.startsWith('draft.')).flatMap(([,r])=>r.items.map((text,i)=>[text,r.expires[i]])));
+  const toggle=async enabled=>{
+    await options.locator('input').setChecked(enabled);
+    await options.waitForFunction(()=>!document.querySelector('input').disabled);
+  };
+  const before=await stored();
+  assert.equal(before.length,2);
+  await toggle(false);
+  assert.deepEqual(await stored(),before);
+  await c.field.fill('private edit');
+  await c.root.locator('[data-td-add]').click();
+  await c.root.locator('textarea').last().fill('private new');
+  const untouched=before.filter(([text])=>text!=='edited first');
+  assert.deepEqual(await stored(),untouched);
+  await toggle(true);
+  await c.field.fill('private edit!');
+  await c.root.locator('textarea').last().fill('private new!');
+  await c.root.locator('[data-td-add]').click();
+  await c.root.locator('textarea').last().fill('after');
+  await c.page.reload();await c.field.waitFor();
+  assert.deepEqual(await c.root.locator('textarea').evaluateAll(es=>es.map(e=>e.value)),['after']);
+  assert.deepEqual((await stored()).filter(([text])=>text!=='after'),untouched);
+  console.log('PASS · I96 toggling does not clear other drafts, backfill protected edits or renew deadlines');
+  options.once('dialog',d=>d.dismiss());
+  await options.locator('#clear').click();
+  assert.equal((await stored()).length,2);
+  options.once('dialog',d=>d.accept());
+  await options.locator('#clear').click();await options.waitForFunction(()=>!document.querySelector('input').disabled);
   await c.field.fill('stale');
   await c.page.reload();await c.field.waitFor();assert.equal(await c.field.inputValue(),'');
-  await options.locator('input').uncheck();
-  await options.waitForFunction(()=>!document.querySelector('input').disabled);
-  await c.page.reload();await c.field.waitFor();await c.field.fill('session draft');
+  await toggle(false);
+  await c.page.reload();await c.field.waitFor();await c.field.fill('page draft');
   await c.page.reload();await c.field.waitFor();assert.equal(await c.field.inputValue(),'');
-  assert.ok(!await worker.evaluate(async()=>Object.keys(await chrome.storage.local.get(null)).some(k=>k.startsWith('draft.'))));
+  assert.deepEqual(await stored(),[]);
   await c.page.close();const d=await create();assert.equal(await d.field.inputValue(),'');
-  console.log('PASS · independent clear blocks stale writes, disabled persistence keeps new drafts only in the current document');
+  await toggle(true);
+  console.log('PASS · independent clear blocks stale writes, off-period drafts never survive reload');
 }
 async function run(){
   const ctx=await chromium.launchPersistentContext('',{channel:'chromium',executablePath:process.env.CHROMIUM_PATH,

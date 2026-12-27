@@ -70,6 +70,10 @@ html[data-td-active] [data-td-form] {
   pointer-events: none !important;
   opacity: 0 !important;
 }
+html[data-td-active] [data-td-form] [data-td-anchor] {
+  position: fixed !important;
+  inset: var(--td-y) auto auto var(--td-x) !important;
+}
 /* The off-screen composer must never receive a Tab stop during reading. */
 html[data-td-active] [data-td-form]:not([data-td-insert]) {
   interactivity: inert !important;

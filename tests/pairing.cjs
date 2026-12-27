@@ -77,4 +77,42 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   assert.equal(await draft.inputValue(),'分支切换时保留这条');
   assert.equal(await list.locator('[data-turn=tool]').isVisible(),true);
   console.log('PASS · native rich content, tool grouping, branch switches, edited and regenerated messages, unknown turns and remount');
+  // A shared answer requires explicit stable links. Preserve both question
+  // texts, one active card, one passage, one reading position, one new reply.
+  await page.goto(url);await require("./enter.cjs")(entry);
+  await questions.first().click();
+  await page.evaluate(()=>{
+    const a=append('user','补充条件甲'),b=append('user','补充条件乙');
+    window.shared=append('assistant','only-shared-match');
+    shared.insertAdjacentHTML('beforeend','<p>段落</p>'.repeat(95));
+    shared.parentElement.parentElement.dataset.responseFor=[a,b].map(x=>x.parentElement.dataset.messageId).join(' ');
+  });
+  const marks=root.locator('.turn.new'),a=questions.nth(3),b=questions.nth(4);
+  await eventually(async()=>await marks.count()===2,'Both explicit participants reflect the same new reply');
+  await a.click();assert.equal(await marks.count(),0);
+  for(const [y,target] of [[665,b],[1178,a]]){
+    await scroll.evaluate((el,y)=>el.scrollTop=y,y);await target.click();
+    assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-y)<2);
+    assert.equal(await target.getAttribute('aria-current'),'true');
+  }
+  await page.evaluate(()=>shared.classList.add('result-streaming'));
+  await eventually(async()=>await root.locator('.turn.busy').count()===2,'Shared generation reflects on both cards');
+  await page.evaluate(()=>shared.classList.remove('result-streaming'));
+  await questions.first().click();await page.evaluate(()=>shared.append('新结果'));
+  await eventually(async()=>await marks.count()===2,'Shared growth reflects on both cards');
+  await root.locator('.more').click();await root.locator('.search-action').click();
+  const filter=root.locator('.search input');await filter.fill('only-shared-match');
+  await eventually(async()=>await root.locator('.turn:visible').count()===1,'One shared match only');
+  assert.equal(await root.locator('.outside').textContent(),'');
+  await filter.fill('补充条件');
+  await eventually(async()=>await root.locator('.turn:visible').count()===2,'Keep both matching prompts');
+  await b.click();assert.equal(await marks.count(),0);
+  await root.locator('.clear-search').click();
+  await page.evaluate(()=>{
+    append('user','相同问题');append('user','相同问题');append('assistant','没有共同标识');
+  });
+  await questions.nth(5).click();
+  assert.equal(await page.locator('[data-td-answer]').count(),0);
+  assert.deepEqual(await page.evaluate(()=>fixture.sent),[]);
+  console.log('PASS · I95 explicit shared reading, unread, streaming and search; unrelated inputs stay separate');
 };

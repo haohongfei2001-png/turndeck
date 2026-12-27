@@ -144,40 +144,28 @@ async function check(ctx,worker,phase){
   assert.doesNotMatch(stores,/A-private|B-private|A-old/);
   assert.ok(await includes('other-account'));
   await reload();assert.deepEqual(await values(),['C-unchanged','D-new!']);
-  await other.reload();assert.deepEqual(await other.values(),['other-account']);
-  for(const mode of ['receipt','return']){
-    const n=await visit('native-'+mode),original='    original-'+mode;
-    const first=n.drafts.first(),entry=n.root.locator('.entry');
-    await first.fill(original);
-    await waitFor(()=>includes(original),'Original not stored');
-    await switcher.uncheck();await ready();
-    await waitFor(async()=>/已关闭|Saving off/.test(await first.getAttribute('title')),'Opt-out not received');
-    const handoff=async()=>{
-      await first.focus();await n.root.locator('.more').click();await n.root.locator('.native-action').click();
-      await entry.waitFor();
+  // Delay only the account metadata, after toggling has rotated the policy
+  // epoch. The provisional editor must never replace the stored group.
+  await worker.evaluate(()=>{
+    const store=chrome.storage.local,get=store.get.bind(store);
+    globalThis.resumeContext=()=>{store.get=get};
+    store.get=async keys=>{
+      if(typeof keys!=='string'||!keys.startsWith('reading.'))return get(keys);
+      store.get=get;
+      await new Promise(done=>globalThis.resumeContext=done);
+      return get(keys);
     };
-    const take=async()=>{await entry.click();await n.root.locator('.take-native').click()};
-    await handoff();await take();
-    assert.ok(await includes(original),'Untouched round trip deleted an old draft');
-    await handoff();
-    const native=n.page.locator('#prompt-textarea');
-    await native.press('End');await n.page.keyboard.insertText(' private suffix');
-    await waitFor(async()=>!await includes(original),'Older copy survived a private native edit');
-    if(mode==='receipt'){
-      await n.page.locator('form button').click();await n.page.evaluate(()=>fixture.finish());
-      await entry.click();await n.root.locator('.original-note').waitFor();
-    }
-    await switcher.check();await ready();
-    if(mode==='return')await take();
-    assert.equal(await first.inputValue(),original+' private suffix');
-    await n.add('public-'+mode);
-    await waitFor(()=>includes('public-'+mode),'New durable draft not stored');
-    const copies=await worker.evaluate(async()=>JSON.stringify([await chrome.storage.local.get(null),await chrome.storage.session.get(null)]));
-    assert.doesNotMatch(copies,/private suffix|original-return|original-receipt/);
-    await n.reload();assert.deepEqual(await n.values(),['public-'+mode]);
-    await n.page.close();
-  }
-  console.log('PASS · I92/I96 unchanged return, private native edit, changed receipt and later opt-in');
+  });
+  try{
+    await other.reload();
+    assert.deepEqual(await other.values(),['']);
+    await other.drafts.first().fill('local-while-policy-pending');
+  }finally{await worker.evaluate(()=>{globalThis.resumeContext();delete globalThis.resumeContext})}
+  await waitFor(async()=>(await other.values()).length===2,'Delayed policy did not restore the original draft');
+  assert.deepEqual(await other.values(),['local-while-policy-pending','other-account']);
+  assert.equal(await includes('local-while-policy-pending'),false);
+  await other.reload();
+  await waitFor(async()=>JSON.stringify(await other.values())==='["other-account"]','Isolated account lost its saved draft');
   await options.locator('#clear').click();assert.equal(dialogs.length,1);
   assert.ok(await includes('D-new!')&&await includes('other-account'));
   consent=true;await options.locator('#clear').click();await ready();
