@@ -2,9 +2,299 @@
 
 这里维护已经复现的产品缺陷。按[设计中心](DESIGN_CENTER.md#验收与收敛)核对应该发生什么，按[审美中心](AESTHETIC_CENTER.md#判断设计品质的能力)检查实际看到的内容、动作和反馈。尚未证实的风险、专项进度及既有回归见[任务中心](TASK_CENTER.md)。
 
-## 0.1.4 复验结果
+## 0.1.4 第二轮审查
 
-2026-12-27，[0.1.4 开发预览 832ad92](https://github.com/haohongfei2001-png/turndeck/commit/832ad92db79b6277b6cd1cea1b3a7bd3313053fd) 集中修复首轮 20 项问题。按下列复现场景复验，P0 两项、P1 九项、P2 九项均通过。本轮清单中没有待修项。
+2026-12-27，新增 **18 项**，补充反例后重开 **I01、I06**。本轮结束时共 20 项待修。各条状态以相应编号为准。
+
+| 优先级 | 处理范围 | 对照条件 |
+| --- | --- | --- |
+| P0 · 2 项 | [I01 切换后错配表单](#td-i01) · [I21 关联附件](#td-i21) | 先核对接收对话和实际提交内容，检查是否带入了用户没有选择的内容。 |
+| P1 · 9 项 | [I06 空回答与未读](#td-i06) · [I22–24 发送与生成](#td-i22) · [I25–29 连续阅读](#td-i25) | 同时看原生页面、用户正在进行的操作和分栏结果。 |
+| P2 · 9 项 | [I30–33 撤销、未读和查找](#td-i30) · [I34–38 布局、焦点与显示](#td-i34) | 连续操作、跨尺寸往返、系统偏好改变后，检查是否还能直接辨认和继续操作。 |
+
+**本轮证据范围**　基于 [6abd425](https://github.com/haohongfei2001-png/turndeck/commit/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b) 隔离构建。Mac 上 Chrome for Testing 153 加载完整 MV3 扩展，云端与 Mac 的编译产物哈希一致。[原套件](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/tests/browser.cjs) 28 项通过。补充测试在[合成对话](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/tests/fixture.html)上改变触发条件并与正常路径对照。脚本名对应开发机 `.local/issue-audit-6abd425/tests/` 下的本地复核脚本，坐标为 CSS 像素。
+
+P0 按本地测试中已经发生的跨表单提交或带入额外文件判定。全部请求在隔离测试页处理，没有向真实服务发送消息、上传文件或打开麦克风。不能由此推断当前登录态网站采用这些结构、用户已经遭受损失或线上发生频率。系统配色和语言切换也仅覆盖列明条件。
+
+## P0 对话和附件归属
+
+<a name="td-i01"></a>
+
+### TD-I01 切换后重新进入分栏，B 的草稿交给了 A 的表单
+
+**待修（重开）**　·　TD-002、TD-003、TD-005、TD-011　·　`transcript.cjs`
+
+同一标签页先在 B 保存 `B only`，再到 A 保存 `A only`。从 A 用 `pushState` 切到 B，延迟替换问题、回答和原生表单。旧分栏确实立刻关闭，但 320 ms 后入口已经重新出现。此时重新进入，左边是 B 的草稿，题目与回答仍是 A。手动按 Enter，A 的本地表单收到 `B only`。地址与页面同步更新时，四者均为 B。
+
+[导航处理](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1536-L1545)关闭旧面板后，[刷新](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1408-L1432)已按新地址开放入口。[重新进入](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1311-L1350)与[点击前检查](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L973-L985)无法证明当前网页内容和表单已经完成换会话。旧框立即关闭的原回归仍通过。
+
+**复验**　分别测试地址先变、页面先变、原生表单复用及快速前进后退。让 A、B 的问题、草稿和接收器各有不同标记。切换期间不得混显、跨表单填入或提交，确认归属后可以自然恢复。保留原有旧框不可继续输入的断言。
+
+<details>
+<summary>查看首轮复现与已通过的 0.1.4 路径</summary>
+
+**原场景已验证**　·　TD-002、TD-005、TD-011　·　复核脚本 `add.cjs`、`transactions.cjs`
+
+**0.1.4 原路径**　网址先变、页面节点未更新时旧编辑区立即关闭，旧控件不能把输入和新增操作写回。返回和刷新后原对话保留最后一次有效编辑，另一标签页为空。另验连续删除两次再撤销。 [lifetime.cjs](tests/lifetime.cjs)
+
+在 A 保存一份草稿。用 `pushState` 切到 B，暂不更新网页节点。120 ms 后旧框仍能编辑。此时改写文字，再让网页更新，B 为空，A 仍是旧内容，新输入消失。若改写后先点「＋」，B 仍为空，返回 A 并刷新，读到的却是切换后输入的文字。两条路径均未发送。
+
+[输入监听](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L535-L549)发现路径不同就返回，界面却仍可操作。[新增草稿](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L217-L219)触发的[整组保存](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L459-L470)还在用旧会话键。在这个窗口期，单独的地址变化未触发[页面检查](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L1070-L1100)。
+
+**复验**　切换开始就隔离旧编辑区。分别在路径先变、页面先变和快速往返时测试输入、新增、删除及撤销。刷新两边核对原稿和新文字的归属，不吞字、不跨会话写入。
+
+</details>
+
+<a name="td-i21"></a>
+
+### TD-I21 从草稿只发文字时带入关联在表单外的原生附件
+
+**待修**　·　TD-003、TD-011　·　`guards.cjs`
+
+给原生表单设 `id=compose`，在同一输入区、表单标签之前放一个带 `form=compose` 的文件控件，选入合成的 `offline.txt`。从扩展发送 `text-only`，本地提交事件触发一次，`FormData(form)` 含该文件，草稿清空。只把控件移到表单内，发送被正确阻止。两种位置的 `input.form` 都指向同一表单。
+
+[附件检查](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L839-L846)只查表单后代，漏掉在外部关联的控件。[提交前复查](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L974-L985)复用同一判断。
+
+**复验**　插入文字前和点击前分别检查实际表单关联的附件，包括外置文件控件。发现附件时原生输入、附件、扩展草稿均不变，提交次数为零。无文件和无关表单不误拦。
+
+## P1 提交状态与连续阅读
+
+<a name="td-i06"></a>
+
+### TD-I06 空回答或过程节点提前触发未读，下一稿也过早解锁
+
+**待修（重开）**　·　TD-003、TD-004、TD-006、TD-008　·　`variants.cjs`、`stale.cjs`
+
+仅追加问题时未读数为 0，下一稿被锁定，回答到达后提示正确。若网页同时先放一个空的 assistant 节点或只有 tool 过程节点，未读提前变成 1。打开再离开，真正答复到达后未读为 0。另一次从扩展手动提交 A，只出现空回答壳或思考节点时，A 稿已经清空，下一稿可以发送。再手动按 Enter，本地记录变成 `[A,B]`，没有自动发送。
+
+[收集轮次](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L504-L507)把工具、思考区与回复放在同一数组。[等待](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L774-L787)、[提交确认](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L990-L1001)及[未读](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1445-L1454)均用该数组的长度推断进展。仅有占位节点的路径仍有误。
+
+**复验**　区分原生已接收、确实正在生成、有可读回答和可以发送下一条。覆盖空节点原地填充、先工具后正文、取消、报错及无需正文的有效结果。用户提前离开时不能漏掉真正的新答。
+
+<details>
+<summary>查看首轮复现与已通过的 0.1.4 路径</summary>
+
+**原场景已验证**　·　TD-006、TD-008　·　复核脚本 `waiting.cjs`、`load.cjs`
+
+**0.1.4 原路径**　只出现问题时等待超过五秒，重进仍有等待提示，尚无未读标记。离开该题后回答到达，收栏和窄窗仍能看到提示。停止生成后可手动发送下一条，查看回答后清除未读。 [waiting.cjs](tests/waiting.cjs)
+
+在 83 轮中读第 36 问，仅追加第 84 问。仍只有 83 个回答，却出现「新回答 ↓」。点进去，等待提示约 4.8 秒后消失，回答区仍为空。若在回复到达前回到旧题，第 84 答到达时未读为 0，入口也不再出现。同帧追加一问一答能正常提示。
+
+[新增判断](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L1037-L1055)绑定问题出现，[选题](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L822-L829)立即清除未读。[等待状态](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L817-L820)使用了[短时通知](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L454-L458)。
+
+**复验**　等待时持续显示真实状态，收栏和窄窗也有解释。只有实际到达且未读的内容才提示。分别检查先问后答、同步到达、守在当前题、提前离开和停止生成，不抢走旧回答。
+
+</details>
+
+<a name="td-i22"></a>
+
+### TD-I22 控件标记互相冲突时发送操作会误点语音按钮
+
+**待修**　·　TD-003、TD-011　·　`conflicts.cjs`
+
+在访客测试页保留 `data-composer-submit`，把按钮改为普通按钮，可见文字「语音」、名称「开始语音」，点击只做本地计数。`data-testid=voice` 时正确拦截。仅把测试标记换成残留的 `send-button`，按 Enter 触发语音按钮一次，文字提交为零。
+
+[原生按钮识别](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L435-L446)允许单个发送标记盖过明确相反的控件语义。
+
+**复验**　语音、录音、停止和混合过渡状态均不被代点。标记冲突时保留两边文字并回到可辨认的原生路径。正常中英文发送仍只触发一次。
+
+<a name="td-i23"></a>
+
+### TD-I23 短暂改字再还原会绕过未确认消息的重发提示
+
+**待修**　·　TD-003　·　`conflicts.cjs`
+
+让本地表单收到 A 并清空输入，暂不回显。Esc 退出再进入，直接按 Enter 会显示「仍要发送」，提交数保持 1。在相同条件下，给 A 追加 x 再退格还原为 A，再按 Enter，未出现确认，提交记录变为 `[A,A]`。第二次有手动按键。
+
+[编辑处理](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L742-L746)在中间文字变化时[删除未确认记录](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L855-L860)，还原原文后[重发检查](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L943-L954)失去依据。与 I04 的区别在于本例重进后保护仍在，直到编辑。
+
+**复验**　覆盖退格、撤销、粘贴回原文和多稿同文。原发送结果仍不明时，还原原文应能看见提示。真正改成新问题或已确认后主动再问不被无端阻塞。
+
+<a name="td-i24"></a>
+
+### TD-I24 未激活分支残留的生成标记锁住当前对话
+
+**待修**　·　TD-003、TD-004　·　`stale.cjs`
+
+先写好下一问。把另一份带新 ID 和 `.result-streaming` 的回答以 `hidden` 方式留在末尾。列表仍只有原来三问，却显示「正在回答」，按 Enter 无提交。移除该隐藏节点，原样再按一次即提交。隐藏且与回答无关的 `data-is-streaming=true` 节点也可触发。
+
+[收集问答](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L478-L493)排除了隐藏分支，[生成判断](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L450-L454)却扫描整个 main。
+
+**复验**　当前原生分支空闲时不能被其他分支或无关区域锁死。对照正在后台生成、仅被 Turndeck 暂时隐藏的当前分支回答，发送仍须锁定。
+
+<a name="td-i25"></a>
+
+### TD-I25 发送确认到达时清掉用户正在复制的回答选区
+
+**待修**　·　TD-006、TD-008　·　`selection.cjs`
+
+写好两稿，发送第一份，延后表单回显。此时用鼠标拖选旧答标题「光在空气中的散射」。回显前选区完整，回显后选区变空，焦点被移到剩余草稿。若在回显结束后才选字，选区保持。
+
+[确认后的焦点判断](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L998-L1001)将 `document.body` 获得焦点解释为没有新操作，但用户可能正选中普通正文。
+
+**复验**　确认前后直接复制得到同一段选文，用户在读、选字或写另一稿时均不抢焦点。用户确实停在已发送的草稿上时仍可接着写。
+
+<a name="td-i26"></a>
+
+### TD-I26 首次打开分栏时长回答倒退十余段
+
+**待修**　·　TD-006、TD-010　·　`readmore.cjs`
+
+940 × 800，首答 80 段，每段重复「蓝色天空」42 次。把第 30 段对齐原生阅读区顶部 y=52，打开分栏。列宽从 792 缩至 502，首个完整段落变成第 19 段，第 30 段移到 y=2488。立刻返回原生，第 30 段仍在 y=1564。1400 × 800 对照全程 y=52。
+
+[首次进入](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1331-L1356)在重排前只记像素差，[文字锚点](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L556-L598)在变窄后才取得。I09 处理的是分栏内媒体变化。
+
+**复验**　首次进入前记住眼前的文字。用中英文长答在发生与不发生换行变化的宽度下进入、退出，仍能直接看到刚才那一句。
+
+<a name="td-i27"></a>
+
+### TD-I27 首屏只有长问题时打开分栏跳到最后一问
+
+**待修**　·　TD-006、TD-010　·　`initial.cjs`
+
+1280 × 800，三轮对话，第一问改为 60 行。原页滚动值为 0，视口中只有第一问。点分栏入口却选中第三问，显示月球上的白昼。第一问缩至一行、同位置同时看见第一答时选择正确。
+
+[初始选择](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1331-L1334)只寻找上半屏回答，找不到就选末题，没有考虑正在看的问题。
+
+**复验**　首次进入以视野中的问题或回答确定轮次。分别检查长问题占满首屏、相邻问答交界和真正处于末尾的情况。保留已有明确选题时的返回行为。
+
+<a name="td-i28"></a>
+
+### TD-I28 横向滚动串到另一回答，正文移出可视区
+
+**待修**　·　TD-004、TD-006　·　`surface.cjs`、`readmore.cjs`
+
+1100 × 780，在两条回答中各放一张让外层阅读区溢出的 1800 px 宽表。首答横滚 700 px 后第一次选择第二题，仍从 700 开始。标题右缘 x=350，阅读区左缘 x=438，标题完全不可见。第二答移回最左再返首答，也丢掉了原来的 700。窄表无此问题。
+
+[阅读位置](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L547-L598)只保存纵向位置，[切题](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1178-L1205)复用同一个横向滚动容器。
+
+**复验**　新回答从正常行首可读位置开始，每答独立恢复。对照宽表、代码块自身横滚、短回答和调整宽度，不能把正文一起推走。
+
+<a name="td-i29"></a>
+
+### TD-I29 重新生成时多出思考区会沿用旧回答的阅读位置
+
+**待修**　·　TD-004、TD-006　·　`variants.cjs`
+
+把首答读到 1200 px，切到第二问。保持首问不变，替换首答节点和消息 ID，返回后从新答第 1 段开始。若替换时在新答前多插入一个 `reasoning` 节点，同样操作却从 1200 px、第 27 段开始。
+
+[分支替换判断](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L514-L531)仅在新旧节点数相同时，才按回复 ID 的变化清除旧位置。
+
+**复验**　回答身份变了时不能套用旧文进度，不论思考、工具节点增加还是减少。相反，同一回答增量输出和图片加载不应重置读点。
+
+## P2 编辑、导航与视觉反馈
+
+<a name="td-i30"></a>
+
+### TD-I30 撤销删除只恢复文字，草稿顺序和编辑位置会变
+
+**待修**　·　TD-002、TD-008　·　`guards.cjs`、`undo.cjs`
+
+建 A、B、C 三稿，删 B 后直接撤销可恢复原顺序。若先成功发 A 再撤销，剩余稿变成 C、B。另在放大的 204 字符长稿选中第 5–15 位，删除再撤销，选区移到末尾，框高从 365 降到 146 px，滚动仍在顶部。输入 X 后跳到 836 px，X 追加在文末。
+
+[撤销记录](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L693-L708)只保存旧下标、文字和待确认标记，[重建](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L710-L728)时没有恢复相对次序与编辑现场。
+
+**复验**　删除前后有其他草稿发出、新增或连续撤销时，幸存稿相对次序不变。长稿恢复后光标或选区可见，继续输入落在预期位置。
+
+<a name="td-i31"></a>
+
+### TD-I31 最新的未读卡片可见时，上方其他未读没有入口
+
+**待修**　·　TD-006、TD-010　·　`initial.cjs`
+
+停在旧题，逐轮追加 13 组同帧到达的完整问答。列表滚到底，7 个未读可见、6 个完全在上方，却没有向上入口。滚回顶部，向下入口正常出现。
+
+[提示判定](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1106-L1112)和[点击目标](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L235-L240)只考虑最后一条未读。
+
+**复验**　对照未读全可见、上方、下方及两端均有未读。存在离屏未读时，提示方向和点按结果对应同一条可达的问题。不能自动拉走当前阅读。
+
+<a name="td-i32"></a>
+
+### TD-I32 展开长问题或再次查找时，唯一命中消失在几屏之外
+
+**待修**　·　TD-006、TD-010　·　`hit.cjs`
+
+1240 × 880，第二问首行含「日落」，中间重复 200 次「光的折射和反射在计算时有什么区别？」，末行含「天气」。搜「天气」时折叠摘录命中 y=137。展开后命中移到 y=5183，列表可见范围为 y=107–806。保持展开，先搜「日落」再搜「天气」，唯一命中仍在 y=5190。
+
+[关键词变化](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L323-L327)会回到列表顶部，[展开处理](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1039-L1051)只对齐卡片边缘。
+
+**复验**　折叠摘录、完整原文及换词之间保持目标词和上下文可见。展开不切换回答，光标仍可留在查询框继续输入。
+
+<a name="td-i33"></a>
+
+### TD-I33 混排原文中的查找高亮向后错了一位
+
+**待修**　·　TD-004、TD-009　·　`readmore.cjs`、`surface.cjs`
+
+在 `İstanbul 蓝天和大海` 中查「蓝天」，高亮成了「天和」。另一问题中查 `İ` 之后的 `term`，命中的是 `erm` 和尾随空格。查 `İ` 之前的 Ω 正常。
+
+[查找和绘制](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L290-L315)把小写字符串中的偏移量直接用于原文。`İ` 在本例转小写后长度增加。
+
+**复验**　同文中交错出现大小写、中文、组合字符和表情，标记范围对应原文，不能吞掉紧邻的字。
+
+<a name="td-i34"></a>
+
+### TD-I34 主动收起的问题栏在窄窗往返后自行展开
+
+**待修**　·　TD-006、TD-010　·　`surface.cjs`
+
+1200 × 760 手动收起问题栏，变到 960 px 仍收起。继续缩到 800 px 进入紧凑布局，未点抽屉或编辑器，直接回 1200 px 却自动展开，正文重新换行。
+
+[模式切换](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1242-L1250)把回到宽窗直接解释为显示问题栏。
+
+**复验**　在同一阅读过程中尊重最后一次主动的宽窗选择。分别从展开、收起和编辑中缩窗返回，保证选区、读点和编辑入口，不要求跨会话永久记忆。
+
+<a name="td-i35"></a>
+
+### TD-I35 键盘已经回到草稿，更多菜单仍浮在正文上
+
+**待修**　·　TD-008、TD-010　·　`surface.cjs`
+
+在 1200 px 宽窗点「更多选项」，连续两次 Shift+Tab 回到草稿。输入 `your question` 后文字已进入编辑器，菜单仍展开。用鼠标点同一编辑器则立即关闭。
+
+[菜单关闭监听](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1586-L1590)设在文档上，同一个 Shadow DOM 内的焦点移动没有带来预期的关闭事件。
+
+**复验**　键盘离开菜单进入草稿或选题时菜单收起。菜单内部方向键、Tab、Esc 和焦点返回仍正常，不能吞掉第一个输入字符。
+
+<a name="td-i36"></a>
+
+### TD-I36 跟随系统切换深色时问题栏滞留在浅色
+
+**待修**　·　TD-005、TD-009　·　`surface.cjs`
+
+测试页只用 `prefers-color-scheme` 切换背景。浏览器切为深色 600 ms 后，原页已为 `#202020`，问题栏仍为 `#f5f6f8`。向网页添加无关元素才变为 `#16181d`。
+
+[主题计算](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1215-L1219)能读取系统偏好，但[刷新](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1420-L1424)依赖其他事件触发。
+
+**复验**　网页静止时切换系统明暗也能同步。网页明确指定外观时仍优先遵循网页，不能重置读点或草稿。
+
+<a name="td-i37"></a>
+
+### TD-I37 网页原地切换语言后扩展仍沿用旧语言
+
+**待修**　·　TD-005、TD-009　·　`surface.cjs`
+
+不刷新页面，把 `html.lang` 从 `zh-CN` 改为 `en-US`。关闭再进入分栏，草稿占位仍为「继续提问…」。这里模拟网页已切换语言标记的情况，未验证真实站点是否整页重载。
+
+[语言判断](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L24-L26)只在脚本启动时执行，[监听](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L1531-L1534)语言属性并未重算已创建控件的文字。
+
+**复验**　中英文来回切换后，占位符、菜单、提示和可访问名称一致。保留问题原文、草稿文字及选区，不对用户内容做翻译。
+
+<a name="td-i38"></a>
+
+### TD-I38 浏览器强制颜色模式下选中题失去可见标识
+
+**待修**　·　TD-008、TD-009　·　`colors.cjs`
+
+选第二题再点草稿移走焦点。普通模式下选中卡底色 `#edf0ff`，左侧标记 `#485de0`。模拟 `forced-colors: active` 后，首题和第二题均黑字白底，3 × 17 px 的选中标记也变白，两者均无阴影或轮廓。`aria-current` 仍正确。
+
+[选中样式](https://github.com/haohongfei2001-png/turndeck/blob/6abd425f8f548a67bca4ef16e6e7a0ec90707b5b/src/content.ts#L101-L112)的背景、阴影和色条在该强制配色下都失去区分能力。
+
+**复验**　在强制颜色模拟中，焦点离开卡片后仍可辨认选中题。焦点、未读和生成标识各有含义。实际系统高对比环境另验。
+
+## 0.1.4 首轮问题复验
+
+2026-12-27，[0.1.4 开发预览 832ad92](https://github.com/haohongfei2001-png/turndeck/commit/832ad92db79b6277b6cd1cea1b3a7bd3313053fd) 集中修复首轮 20 项问题。首轮列出的 20 条原始路径均已通过。第二轮改变条件后，[I01](#td-i01) 和 [I06](#td-i06) 已重开，原记录折叠保留在各自编号下。其余 18 项在首轮验证范围内维持已验证。
 
 各条「已验证」指 Mac 上 Chrome for Testing 153 在临时配置中加载完整扩展，用合成对话验证列出的故障和反例。可用 `npm test` 运行[回归套件](tests/browser.cjs)。真实 ChatGPT 访客页另验了手动发送、读写并行、返回原对话、查找、收栏与窄窗往返。登录后页面、具体设备和长时间使用的覆盖范围见[任务中心](TASK_CENTER.md#当前基线)。
 
@@ -26,20 +316,6 @@
 - 复核脚本名对应开发机仓库内 `.local/issue-audit-d83c0ab/tests/`，从该隔离构建根目录执行，例如 `node tests/frames.cjs`。这些是定位用的本地探针，公开复现以条目中的条件和固定版本链接为准。0.1.4 已将回归用例纳入仓库。
 
 ## P0 草稿丢失与对话隔离
-
-<a name="td-i01"></a>
-
-### TD-I01 切换对话时新输入可能丢失或写回旧对话
-
-**已验证**　·　TD-002、TD-005、TD-011　·　复核脚本 `add.cjs`、`transactions.cjs`
-
-**0.1.4 结果**　网址先变、页面节点未更新时旧编辑区立即关闭，旧控件不能把输入和新增操作写回。返回和刷新后原对话保留最后一次有效编辑，另一标签页为空。另验连续删除两次再撤销。 [lifetime.cjs](tests/lifetime.cjs)
-
-在 A 保存一份草稿。用 `pushState` 切到 B，暂不更新网页节点。120 ms 后旧框仍能编辑。此时改写文字，再让网页更新，B 为空，A 仍是旧内容，新输入消失。若改写后先点「＋」，B 仍为空，返回 A 并刷新，读到的却是切换后输入的文字。两条路径均未发送。
-
-[输入监听](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L535-L549)发现路径不同就返回，界面却仍可操作。[新增草稿](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L217-L219)触发的[整组保存](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L459-L470)还在用旧会话键。在这个窗口期，单独的地址变化未触发[页面检查](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L1070-L1100)。
-
-**复验**　切换开始就隔离旧编辑区。分别在路径先变、页面先变和快速往返时测试输入、新增、删除及撤销。刷新两边核对原稿和新文字的归属，不吞字、不跨会话写入。
 
 <a name="td-i02"></a>
 
@@ -98,20 +374,6 @@
 [状态栏](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L557-L590)把提交、等待和生成合用一种文案。[超时处理](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L670-L674)只改悬停说明。
 
 **复验**　清楚区分提交中、等待回复、生成中和结果未知。鼠标不悬停、仅用键盘也能获知未确认、草稿保留及检查原对话的办法。成功路径不增加确认步骤。
-
-<a name="td-i06"></a>
-
-### TD-I06 回答还没到就提醒未读，真正到达后反而漏报
-
-**已验证**　·　TD-006、TD-008　·　复核脚本 `waiting.cjs`、`load.cjs`
-
-**0.1.4 结果**　只出现问题时等待超过五秒，重进仍有等待提示，尚无未读标记。离开该题后回答到达，收栏和窄窗仍能看到提示。停止生成后可手动发送下一条，查看回答后清除未读。 [waiting.cjs](tests/waiting.cjs)
-
-在 83 轮中读第 36 问，仅追加第 84 问。仍只有 83 个回答，却出现「新回答 ↓」。点进去，等待提示约 4.8 秒后消失，回答区仍为空。若在回复到达前回到旧题，第 84 答到达时未读为 0，入口也不再出现。同帧追加一问一答能正常提示。
-
-[新增判断](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L1037-L1055)绑定问题出现，[选题](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L822-L829)立即清除未读。[等待状态](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L817-L820)使用了[短时通知](https://github.com/haohongfei2001-png/turndeck/blob/d83c0ab93489364043babf447b11ac4ebe882ab4/src/content.ts#L454-L458)。
-
-**复验**　等待时持续显示真实状态，收栏和窄窗也有解释。只有实际到达且未读的内容才提示。分别检查先问后答、同步到达、守在当前题、提前离开和停止生成，不抢走旧回答。
 
 <a name="td-i07"></a>
 
@@ -313,5 +575,5 @@
 
 ## 维护与结案
 
-- 同一根因出现更多触发路径，在原编号下补证。按[任务中心的优先级定义](TASK_CENTER.md#当前基线)调整影响级别，任务行只关联编号。换版本保留未结项，开头统计保留为首轮审查快照。
+- 同一根因出现更多触发路径，在原编号下补证。按[任务中心的优先级定义](TASK_CENTER.md#当前基线)调整影响级别，任务行只关联编号。换版本保留未结项，每轮统计保留为当时快照。
 - 待修 → 已修待验 → 已验证。标注修复提交、实际环境、原路径和反例结果。若仍缺直接相关的实测，写明缺口。误报或重复项注明依据和去向。
