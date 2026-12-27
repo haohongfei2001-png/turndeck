@@ -21,7 +21,7 @@ module.exports = async (p,url,otherUrl,assert,eventually)=>{
       return marker.getBoundingClientRect().top;
     });
     const y=()=>p.evaluate(()=>fixture.line.getBoundingClientRect().top);
-    await entry.click();await settle();
+    await require('./enter.cjs')(entry);await settle();
     assert.ok(Math.abs(await y()-point)<3,'Opening the reader lost the current line');
     await root.locator('.more').click();await root.locator('.return-action').click();await settle();
     assert.ok(Math.abs(await y()-point)<3,'Restoring the conversation lost the original line');
@@ -30,7 +30,7 @@ module.exports = async (p,url,otherUrl,assert,eventually)=>{
 
   await p.setViewportSize({width:1100,height:780});await p.goto(url);
   await p.locator('section .whitespace-pre-wrap').first().evaluate(el=>el.textContent='长问题\n'.repeat(60));
-  await entry.click();assert.equal(await cards.first().getAttribute('aria-current'),'true');
+  await require('./enter.cjs')(entry);assert.equal(await cards.first().getAttribute('aria-current'),'true');
   await p.evaluate(()=>{
     for(const block of document.querySelectorAll('section .markdown')){
       block.insertAdjacentHTML('beforeend','<table style="width:1800px;height:700px"><tr><td>宽表</td></tr></table>');
@@ -54,7 +54,7 @@ module.exports = async (p,url,otherUrl,assert,eventually)=>{
   await settle();await cards.first().click();assert.deepEqual(await pos(),[0,0]);
   console.log('PASS · initial long question, independent horizontal and vertical reading, changed reply plus reasoning');
 
-  await p.goto(url);await entry.click();
+  await p.goto(url);await require('./enter.cjs')(entry);
   await drafts.first().fill('延后确认');await root.locator('[data-td-add]').click();
   await drafts.nth(1).fill('继续写');
   await p.evaluate(()=>{

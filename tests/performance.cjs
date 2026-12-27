@@ -311,6 +311,12 @@ async function run(enabled) {
           }
         }</script>`)}):route.abort());
     for(count of rounds) {
+      // Each measured first open starts in the site's ordinary view.
+      // Isolate the prior run's remembered preference before navigation.
+      if(enabled&&count!==rounds[0]){
+        const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
+        await worker.evaluate(()=>chrome.storage.local.remove('split'));
+      }
       const page=await bounded(()=>context.newPage(),15000,()=> 'new page');
       let phase='load fixture';
       try {

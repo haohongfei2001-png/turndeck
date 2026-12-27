@@ -1,0 +1,66 @@
+// Synthetic page controls exercise the native selection path and receipt.
+// No ChatGPT request, clipboard access or private API is involved.
+module.exports=async(p,url,otherUrl,assert,eventually)=>{
+  const root=p.locator('#turndeck-root'),draft=root.locator('textarea');
+  const chip=root.locator('.quote'),add=root.locator('[data-td-add]');
+  const quote=p.locator('[data-testid=ask-chatgpt-button]');
+  await p.goto(url);
+  await p.evaluate(()=>{
+    const f=document.querySelector('form'),normal=f.onsubmit,button=document.createElement('button');
+    button.dataset.testid='ask-chatgpt-button';button.textContent='询问 ChatGPT';
+    button.style='position:fixed;right:100px;top:8px;z-index:100';
+    document.body.append(button);fixture.actual=[];
+    document.addEventListener('selectionchange',()=>button.hidden=!getSelection()?.toString());
+    button.onmousedown=event=>event.preventDefault();
+    button.onclick=()=>{
+      const box=document.createElement('div');
+      box.dataset.testid='composer-quote';box.textContent=getSelection().toString();
+      f.prepend(box);getSelection().removeAllRanges();
+    };
+    f.onsubmit=e=>{
+      const box=f.querySelector('[data-testid=composer-quote]');
+      fixture.actual.push(box?.textContent||'');
+      box?.remove();normal(e);
+    };
+    for(let i=4;i<=20;i++){append('user','Q'+i);append('assistant','A'+i)}
+  });
+  await root.locator('.entry').click();await root.locator('.turn').nth(2).click();
+  const select=async()=>{
+    await p.locator('[data-td-answer] h2').evaluate(el=>{const r=new Range();r.selectNodeContents(el);getSelection().removeAllRanges();getSelection().addRange(r)});
+    await quote.click();
+  };
+  await draft.first().fill('A');await add.click();await draft.last().fill('B');
+  await draft.first().fill('这一步是怎么推导出来的？');
+  await select();
+  assert.equal(await draft.last().locator('..').locator('.quote span').textContent(),'月球上的白昼');
+  assert.equal(await chip.count(),1);
+  assert.equal(await p.locator('[data-testid=composer-quote]').count(),0);
+  await draft.first().press('Enter');
+  await eventually(async()=>await draft.count()===1,'A not sent');
+  await p.evaluate(()=>fixture.finish());
+  assert.equal(await draft.first().inputValue(),'B');
+  assert.equal(await root.locator('.turn[aria-current=true]').innerText(),'从月球表面看，白天的天空也会亮吗？');
+  await add.click();await draft.last().fill('C');
+  assert.equal(await draft.last().locator('..').locator('.quote').count(),0);
+  await draft.first().press('Enter');
+  await eventually(async()=>await draft.count()===1,'B not sent with quote');
+  assert.deepEqual(await p.evaluate(()=>[fixture.sent,fixture.actual]),[['这一步是怎么推导出来的？','B'],['','月球上的白昼']]);
+  assert.equal(await draft.first().inputValue(),'C');
+  await p.evaluate(()=>fixture.finish());await select();
+  await chip.locator('button').click();
+  assert.equal(await chip.count(),0);
+  await select();
+  await quote.evaluate(b=>b.remove());
+  await draft.first().press('Enter');await root.locator('.status:not(:empty)').waitFor();
+  assert.equal(await chip.count(),1);assert.equal(await p.evaluate(()=>fixture.sent.length),2);
+  await p.reload();await chip.waitFor();
+  assert.equal(await chip.locator('span').innerText(),'请重新选择引文');
+  await draft.first().press('Enter');await root.locator('.status:not(:empty)').waitFor();
+  assert.equal(await p.evaluate(()=>fixture.sent.length),0);
+  await chip.locator('button').click();
+  await p.evaluate(()=>document.querySelector('form').insertAdjacentHTML('afterbegin','<div data-composer-quote>已有原生引用</div>'));
+  await draft.first().press('Enter');
+  assert.equal(await p.evaluate(()=>fixture.sent.length),0);
+  assert.equal(await p.locator('[data-composer-quote]').textContent(),'已有原生引用');
+  console.log('PASS · turn 3 of 20, direct follow-up, quote ownership, removal, unavailable toolbar and native quote safety');
+};

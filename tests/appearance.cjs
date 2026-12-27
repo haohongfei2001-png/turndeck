@@ -20,7 +20,8 @@ module.exports = async (p,url,otherUrl,assert,eventually)=>{
     await p.evaluate(v=>document.documentElement.lang=v,lang);
     const en=lang==='en-US';
     await eventually(async()=>await draft.getAttribute('placeholder')===(en?'Ask a follow-up…':'继续提问…'),'Draft prompt language');
-    assert.equal(await root.locator('.search-action').textContent(),en?'Find a question':'查找问题');
+    assert.equal(await draft.getAttribute('aria-description'),en?'Drafts stay in this tab only':'草稿仅在当前标签页内保留');
+    assert.equal(await root.locator('.search-action').textContent(),en?'Find questions and answers':'查找问题和回答');
     assert.equal(await root.locator('.return-action').getAttribute('aria-label'),en?'Restore conversation':'返回原对话');
     assert.equal(await root.locator('.turn').first().innerText(),original);
     assert.equal(await root.locator('.expand').first().textContent(),en?'More':'展开');

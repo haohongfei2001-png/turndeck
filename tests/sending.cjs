@@ -14,7 +14,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   try {
     await tab.setViewportSize({width:1280, height:800});
     await tab.goto(url);
-    await entry.click();
+    await require('./enter.cjs')(entry);
     await draft.fill(code);
     await context.setOffline(true);
     try {
@@ -25,6 +25,8 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
       assert.equal(await count(), 0);
     } finally { await context.setOffline(false); }
     await eventually(async () => tab.evaluate(() => navigator.onLine), 'Reconnect');
+    await eventually(async () => await root.locator('.status').textContent() === '', 'Clear stale offline notice');
+    assert.equal(await count(), 0, 'Reconnecting should not retry a draft');
     await tab.evaluate(() => {
       const b = document.querySelector('form button');
       b.removeAttribute('data-testid');
@@ -70,7 +72,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
         window.fixture.late = () => { echo.querySelector('.whitespace-pre-wrap').textContent = question; };
       };
     });
-    await entry.click();
+    await require('./enter.cjs')(entry);
     await draft.press('Enter');
     await eventually(async () => await count() === 1, 'Send via the native label');
     await root.locator('.turn').nth(4).waitFor();
@@ -80,7 +82,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
     await draft.press('Escape');
     await root.locator('.send-notice:not(:empty)').waitFor({timeout:3000});
     await tab.evaluate(() => { window.fixture.late(); window.fixture.restore(); });
-    await entry.click();
+    await require('./enter.cjs')(entry);
     await draft.press('Enter');
     await root.locator('.retry').waitFor({timeout:3000});
     assert.equal(await count(), 1, 'No blind resend after an unconfirmed click');
@@ -106,7 +108,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
       history.pushState({}, '', path);window.fixture.loadThread();
       document.querySelector('main').append(document.createElement('div'));
     }, otherUrl);
-    await entry.click();
+    await require('./enter.cjs')(entry);
     await draft.fill('新对话未发送');
     await tab.evaluate(() => {
       const list = document.querySelector('#thread-list');
@@ -121,10 +123,10 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
     assert.equal(await draft.inputValue(), '新对话未发送');
     await tab.goBack();
     await tab.evaluate(()=>window.fixture.loadThread());
-    await entry.click();
+    await require('./enter.cjs')(entry);
     await eventually(async () => await draft.inputValue() === '切换前的待确认问题', 'Retain the original draft');
     assert.equal(await count(), 3, 'No automatic retry on history navigation');
-    await tab.reload();await entry.click();
+    await tab.reload();await require('./enter.cjs')(entry);
     await eventually(async () => await draft.inputValue() === "切换前的待确认问题", "An uncertain draft must survive a reload");
     await draft.press("Enter");
     await root.locator(".retry").waitFor({timeout:3000});

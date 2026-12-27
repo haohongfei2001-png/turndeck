@@ -16,7 +16,7 @@
   type El = HTMLElement;
   type Turn = {id: string; question: string; user: El; answers: El[]; promptId?: string; replyId?: string;
     assistant?: El; response?: 'waiting'|'ready'|'failed'};
-  type Draft = {order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
+  type Draft = {expires:number; quote?:Quote|null; order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
   type Session = {id?:string; sendMessage(message: unknown): Promise<unknown>};
   const runtime = (globalThis as typeof globalThis & {chrome?: {runtime?: Session}}).chrome?.runtime;
   const extensionId=runtime?.id;
@@ -60,180 +60,233 @@
   const shadow = host.attachShadow({mode:'open'});
   const style = create('style');
   style.textContent = `
-    :host { all:initial; color-scheme:light; --bg:#f5f6f8; --ink:#20232b; --muted:#616979; --sub:#646d7d;
-      --rule:#e7e9ef; --edge:#dfe2eb; --surface:#fff; --hover:#1019350c; --body:#30323a;
-      --sel:#edf0ff; --accent:#354bc7; --dot:#485de0; --on:#fff; --pad:clamp(13px,1.22vw,20px);
-      --shadow:0 1px 3px #17224906,0 3px 12px #17224905;
+    :host { all:initial; color-scheme:light;
+      --bg:#fff; --ink:#202229; --body:#40434b; --muted:#59616f; --sub:#636b79;
+      --rule:#ebebed; --edge:#dcdde1; --surface:#fff; --shade:#f5f6f8; --hover:#17223b0e;
+      --sel:#edf2fd; --accent:#36589f; --dot:#526fb7; --on:#fff; --danger:#ad352b;
+      --shadow:0 1px 2px #17223b08,0 4px 14px #17223b06;
+      --float:0 1px 4px #17223b0b,0 10px 36px #17223b1c;
+      --pad:clamp(12px,1vw,18px); --inset:16px;
       font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif;
       color:var(--ink); -webkit-font-smoothing:antialiased; text-align:start; }
-    :host([data-dark]) { color-scheme:dark; --bg:#16181d; --ink:#f2f3f8; --muted:#b5bbca;
-      --sub:#9ca4b4; --rule:#30333b; --edge:#393d49; --surface:#282b33; --hover:#eff2ff0c;
-      --sel:#2b3254; --accent:#bfcbff; --dot:#a7b4ff; --on:#181d32; --body:#d9dce5; --shadow:none }
+    :host([data-dark]) { color-scheme:dark;
+      --bg:#202020; --ink:#f5f6f8; --body:#d2d2d6; --muted:#b3b9c7; --sub:#a8afbe;
+      --rule:#353538; --edge:#48484c; --surface:#2c2c2f; --shade:#2b2b2e; --hover:#eaf0ff10;
+      --sel:#2c3851; --accent:#b2c9ff; --dot:#99b8fc; --on:#1d294c; --danger:#ffaba4;
+      --shadow:0 2px 6px #0002; --float:0 1px 4px #0002,0 8px 32px #0005 }
     * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:transparent transparent }
     *:hover { scrollbar-color:color-mix(in srgb,var(--muted) 26%,transparent) transparent }
     [hidden] { display:none!important }
     button,input,textarea { appearance:none; font:inherit; border:none; background:none; color:inherit;
       padding:0; margin:0; min-width:0 }
-    button { cursor:pointer; border-radius:9px; transition:background-color .14s,color .14s; touch-action:manipulation }
-    button:hover { background:var(--hover) }
+    button { cursor:pointer; border-radius:8px; transition:background-color .13s,color .13s,opacity .13s; touch-action:manipulation }
+    button:enabled:hover { background:var(--hover); color:var(--ink) }
+    button:enabled:active { background-color:color-mix(in srgb,var(--muted) 15%,transparent); transition:none }
     button:focus-visible,.resize-handle:focus-visible { outline:2px solid var(--dot); outline-offset:-2px }
-    button:disabled { cursor:default; opacity:.36 }
+    button:disabled { cursor:default; opacity:.4 }
     svg { display:block; width:18px; height:18px; fill:none; stroke:currentColor;
       stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none }
-    .icon { width:30px; height:30px; flex:none; display:grid; place-items:center; color:var(--muted) }
-    .entry { position:fixed; right:12px; top:calc(45% - 18px); width:34px; height:36px;
-      z-index:30; background:var(--surface); border:1px solid var(--rule); border-radius:11px;
-      box-shadow:0 2px 9px #0000000a; color:var(--muted) }
-    .entry:hover { background:var(--bg); color:var(--accent) }
+    .icon { width:32px; height:32px; flex:none; display:grid; place-items:center; color:var(--muted) }
+    .entry { position:fixed; right:12px; top:calc(45% - 18px); width:36px; height:36px;
+      z-index:30; background:var(--surface); border:1px solid var(--edge); border-radius:12px;
+      box-shadow:var(--shadow); color:var(--muted) }
+    .entry:enabled:hover { background:var(--sel); color:var(--accent) }
+    .entry:after { content:attr(aria-label); position:absolute; right:calc(100% + 8px);
+      background:var(--ink); color:var(--surface); font-size:13px; line-height:20px; padding:5px 10px;
+      border-radius:9px; white-space:nowrap; opacity:0; pointer-events:none; transition:opacity .12s }
+    .entry:is(:focus-visible,:hover):after { opacity:1 }
     .send-notice:not(:empty) { position:fixed; z-index:31; right:14px; top:calc(45% + 26px);
       width:min(280px,90vw); padding:10px 13px; background:var(--surface); color:var(--ink);
       border:1px solid var(--edge); border-radius:12px; box-shadow:var(--shadow); pointer-events:none }
     aside { position:fixed; z-index:34; top:var(--td-top); left:var(--td-left); bottom:0; display:flex;
-      flex-direction:column; background:var(--bg); border-right:1px solid var(--rule); isolation:isolate }
+      flex-direction:column; background:var(--bg); border-right:1px solid var(--rule);
+      isolation:isolate; container-type:inline-size }
     .resize-handle { position:absolute; top:0; right:-4px; bottom:0; width:8px; touch-action:none; cursor:col-resize }
-    .resize-handle:after { content:""; position:absolute; inset:0 3px; transition:background .16s .1s }
-    .resize-handle:hover:after,.resize-handle:active:after { background:color-mix(in srgb,var(--accent) 50%,transparent) }
+    .resize-handle:after { content:""; position:absolute; inset:0 3px; transition:background .14s .08s }
+    .resize-handle:hover:after,.resize-handle:active:after { background:color-mix(in srgb,var(--dot) 60%,transparent) }
     .tools,.dock,.search,.mobile-bar { display:flex; align-items:center; gap:4px }
-    .search { background:var(--surface); margin:var(--pad) var(--pad) 0; padding:0 5px 0 12px; height:40px;
-      border-radius:13px; flex:none; color:var(--sub); box-shadow:0 0 0 1px var(--edge) }
-    .search:focus-within { box-shadow:0 0 0 1px var(--dot) }
-    .search input { outline:none; flex:1; margin-left:5px; color:var(--ink) }
-    .search svg { width:16px; height:16px }
-    .empty { padding:18px 12px; color:var(--muted) }
+    .search { background:var(--surface); margin:var(--pad) var(--pad) 0; padding:0 4px 0 13px; height:40px;
+      border-radius:12px; flex:none; color:var(--sub); box-shadow:0 0 0 1px var(--edge) }
+    .search:focus-within { box-shadow:0 0 0 1px var(--dot),0 0 0 4px color-mix(in srgb,var(--dot) 8%,transparent) }
+    .search:focus-within>svg { color:var(--accent) }
+    .search input { outline:none; flex:1; margin-left:4px; color:var(--ink) }
+    .search svg { width:17px; height:17px }
+    .empty { padding:20px 12px; color:var(--muted); text-align:center }
     nav,.drafts { overflow:auto; overscroll-behavior:contain; scroll-padding-block:6px }
-    nav { padding:var(--pad) var(--pad) 11px; flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
-    .card { position:relative; --card:var(--surface); background:var(--card); --inset:16px; --vertical:12px;
-      --outline:color-mix(in srgb,var(--edge) 53%,var(--surface)); border-radius:15px; margin:0 0 10px;
-      box-shadow:inset 0 0 0 1px var(--outline),0 1px 2px #202b4a06; transition:background .16s,box-shadow .16s }
+    nav { padding:var(--pad); flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
+    /* Resting cards share the reading surface. Keep the same hit area in every state. */
+    .card { position:relative; --card:var(--bg); background:var(--card); --vertical:10px;
+      border-radius:11px; margin:0 0 8px; transition:background-color .12s }
     .card:has(+ .empty) { margin-bottom:0 }
-    .card:hover { --outline:color-mix(in srgb,var(--muted) 30%,var(--card)) }
-    .card.selected { --card:var(--sel); --outline:color-mix(in srgb,var(--dot) 38%,var(--card)) }
-    .card.selected:before { content:""; position:absolute; left:4px; top:13px; width:3px; height:17px;
-      border-radius:3px; background:var(--dot); pointer-events:none }
-    .turn,.turn:hover { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
-      color:var(--body); background:none; font-size:14.5px; letter-spacing:.008em; line-height:23.5px;
-      overflow-wrap:anywhere; border-radius:inherit; line-break:strict }
-    .selected .turn { color:color-mix(in srgb,var(--ink) 74%,var(--accent)) }
+    @media (hover:hover) {
+      .card:hover { --card:var(--shade) }
+      .card.selected:hover { --card:color-mix(in srgb,var(--dot) 6%,var(--sel)) }
+    }
+    .card.selected { --card:var(--sel) }
+    .card:has(.turn:active) { --card:color-mix(in srgb,var(--muted) 13%,var(--bg)); transition:none }
+    .card.selected:before { content:""; position:absolute; left:0; top:0; bottom:0; margin:auto;
+      width:3px; height:50%; max-height:38px; border-radius:4px; background:var(--dot); pointer-events:none }
+    .card.selected.full:before { top:var(--vertical); bottom:auto }
+    .turn,.turn:enabled:is(:hover,:active) { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
+      color:var(--body); background:none; font-size:15px; line-height:24px; overflow-wrap:anywhere;
+      border-radius:inherit; line-break:strict; text-wrap:pretty }
+    .card:is(:hover,.selected) .turn { color:var(--ink) }
     .turn span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
       white-space:pre-wrap; overflow:hidden }
-    /* Reserve only the end of the third line for the disclosure. */
-    .clipped:not(.full) span:before { content:""; float:right; width:54px; height:calc(3lh - 1px);
+    /* Only the last line yields space to the independent disclosure. */
+    .clipped:not(.full) span:before { content:""; float:right; width:60px; height:calc(3lh - 1px);
       shape-outside:inset(2lh 0 0 0) }
     .card.full span { display:block }
-    .card.full:not(.tall) span:after { content:""; display:inline-block; width:54px; height:1px }
-    .expand { position:absolute; right:calc(var(--inset) - 6px); bottom:calc(var(--vertical) - 5px);
-      font-size:13px; height:33px; display:flex; align-items:center; gap:2px; color:var(--muted); padding:0 5px }
-    mark { background:color-mix(in srgb,#f3be38 36%,transparent); color:inherit; border-radius:3px }
+    .card.full:not(.tall) span:after { content:""; display:inline-block; width:60px; height:1px }
+    .expand { position:absolute; right:calc(var(--inset) - 6px); bottom:calc(var(--vertical) - 4px);
+      font-size:13px; height:32px; display:flex; align-items:center; gap:2px; color:var(--muted); padding:0 5px }
+    mark { background:color-mix(in srgb,#efb928 40%,transparent); color:inherit; border-radius:3px }
     .card.full { display:grid; grid-template-columns:minmax(0,1fr) }
     .card.full .turn,.card.full .expand { grid-area:1 / 1 }
-    .card.full .expand { position:static; align-self:end; justify-self:end; margin:0 calc(var(--inset) - 6px) calc(var(--vertical) - 5px) 0;
-      background:var(--card); box-shadow:0 0 0 2px var(--card); bottom:5px }
-    .card.full.tall .turn { padding-bottom:43px }
-    /* A card just entering the list must show its first line before the sticky control. */
-    .card.full.tall .expand { position:sticky; justify-self:stretch; justify-content:flex-end; padding:10px var(--inset) 9px;
-      margin:36px 1px 1px; height:45px; border-radius:0 0 14px 14px; bottom:-1px; box-shadow:none;
-      background:linear-gradient(transparent,var(--card) 10px) }
-    .card.full.tall .expand:after { content:""; position:absolute; inset:auto 0 -11px; height:12px;
-      background:var(--card); pointer-events:none }
+    .card.full .expand { position:static; align-self:end; justify-self:end;
+      margin:0 calc(var(--inset) - 6px) calc(var(--vertical) - 4px) 0 }
+    .card.full:not(.tall) .turn:dir(rtl)+.expand { justify-self:start; margin-inline:calc(var(--inset) - 6px) 0 }
+    .card.full.tall .turn { padding-bottom:46px }
+    .card.full.tall .expand { position:sticky; bottom:4px; height:36px; min-width:56px;
+      justify-content:center; margin-top:32px; isolation:isolate }
+    /* The fade can cover the column. Only the visible control may collapse it. */
+    .card.full.tall .expand:before { content:""; position:absolute; inset:-9px -24px -16px -100vw;
+      background:linear-gradient(transparent,var(--card) 10px); pointer-events:none; z-index:-1 }
     .card.full.tall { overflow:clip }
-    .expand:hover,.selected .expand { color:var(--accent); background:none }
+    .selected .expand,.expand:enabled:hover { color:var(--accent) }
+    .expand:enabled:hover { text-decoration:underline; text-underline-offset:3px }
     .expand svg { width:14px; height:14px; transition:transform .15s }
     .full .expand svg { transform:rotate(180deg) }
-    .turn.new:before,.turn.busy:before { content:""; position:absolute; right:-3px; top:11px;
-      width:7px; height:7px; border:2px solid var(--bg); background:var(--dot); border-radius:50% }
+    .turn.new:before,.turn.busy:before { content:""; position:absolute; right:4px; top:calc(var(--vertical) + 8px);
+      box-sizing:border-box; width:8px; height:8px; background:var(--dot); border-radius:50% }
     .awaiting { position:fixed; z-index:28; top:calc(var(--td-top) + 58px); right:30px;
       color:var(--muted); text-align:center }
     .has-progress:before { content:""; position:absolute; left:1px; top:2px;
       box-sizing:border-box; width:8px; height:8px; border-radius:50%; border:2px solid var(--dot);
-      background:var(--surface); animation:breathe 1.45s ease-in-out infinite }
-    .turn.busy:before { animation:breathe 1.45s ease-in-out infinite; box-shadow:inset 0 0 0 2px var(--dot);
-      background:var(--card) }
-    @keyframes breathe { 50% { opacity:.28 } }
-    .write { position:relative; max-height:55%; display:flex; flex-direction:column; min-height:0; padding:0 var(--pad) var(--pad) }
-    .drafts { padding:4px; margin:0 -4px -4px; display:flex; flex-direction:column; gap:10px }
-    .draft { background:var(--surface); border:1px solid var(--edge); border-radius:19px;
-      padding:12px 10px 9px; flex:none; box-shadow:var(--shadow); transition:border-color .16s,box-shadow .16s }
-    .draft:focus-within { border-color:color-mix(in srgb,var(--dot) 58%,var(--edge));
-      box-shadow:0 0 0 3px color-mix(in srgb,var(--dot) 7%,transparent),var(--shadow) }
+      background:var(--surface); animation:breathe 1.6s ease-in-out infinite }
+    .turn.busy:before { animation:breathe 1.6s ease-in-out infinite; border:2px solid var(--dot); background:var(--card) }
+    @keyframes breathe { 50% { opacity:.54 } }
+    .write { position:relative; max-height:55%; display:flex; flex-direction:column; min-height:0;
+      padding:6px var(--pad) var(--pad) }
+    .write:before { content:""; position:absolute; bottom:100%; left:1px; right:0; height:12px;
+      pointer-events:none; background:linear-gradient(transparent,var(--bg)) }
+    .drafts { padding:4px; margin:0 -4px -4px; display:flex; flex-direction:column; gap:8px; overflow-anchor:none }
+    .draft { display:flex; align-items:center; flex-wrap:wrap; gap:6px 4px;
+      background:var(--surface); border:1px solid var(--edge); border-radius:16px;
+      padding:9px; flex:none; box-shadow:var(--shadow); transition:border-color .14s,box-shadow .14s }
+    .draft:not(:only-child,:focus-within) { background:var(--shade); border-color:transparent; box-shadow:none }
+    .draft:focus-within { border-color:var(--dot); box-shadow:var(--shadow) }
+    .draft,.tools { cursor:text }
     textarea { outline:none; resize:none; display:block; width:100%; line-height:24px; font-size:15px;
-      padding:0 5px; min-height:24px; max-height:18vh; caret-color:var(--accent) }
+      padding:0 calc(var(--inset) - 10px); min-height:24px; max-height:18vh; caret-color:var(--accent) }
     textarea::placeholder,input::placeholder { color:var(--sub); opacity:1 }
-    .draft.blank { display:flex; align-items:center; padding:10px; gap:5px }
-    .blank textarea { flex:1 }
-    .blank .tools { margin:0; flex:none }
-    .tools { margin-top:7px }
-    .tools .send { margin-left:auto; background:var(--ink); color:var(--surface); border-radius:50%; width:33px; height:33px }
+    .quote { display:flex; flex:1 0 100%; min-width:0; align-items:center; gap:6px; margin:0 0 2px; padding-left:10px;
+      border-left:2px solid var(--dot); color:var(--muted); font-size:13px; line-height:19px }
+    .quote span { flex:1; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+      overflow:hidden; overflow-wrap:anywhere; white-space:pre-wrap }
+    .quote svg { width:15px; height:15px }
+    .tools { flex:1 0 auto; gap:0; justify-content:flex-end }
+    .tools .enlarge { margin-right:auto }
+    .tools [data-td-add] { color:var(--ink) }
+    .tools .icon { width:29px }
+    .tools .icon:not(.send) svg { width:17px; height:17px }
+    .tools .remove:enabled:hover { color:var(--danger) }
+    .tools .send { margin-left:4px; background:var(--ink); color:var(--surface); border-radius:50%; width:34px; height:34px }
     .tools .send:enabled:hover { background:var(--accent); color:var(--on) }
-    .tools .send svg { stroke-width:2.05 }
-    .tools .send:disabled { background:var(--edge); color:var(--sub); opacity:1 }
-    .draft-preview { display:flex; align-items:baseline; gap:12px; width:100%; text-align:start; padding:9px 11px;
-      color:var(--body); border-radius:11px; margin-bottom:6px; flex:none }
-    .draft-preview small { font-size:12px; color:var(--muted); flex:none }
+    .tools .send svg { stroke-width:2.15 }
+    .tools .send:disabled { background:var(--rule); color:var(--sub); opacity:1 }
+    /* Let the browser keep short drafts on one line. When the text no longer fits,
+       the whole control group moves below, leaving the full line for writing. */
+    @supports (field-sizing:content) {
+      textarea { field-sizing:content; width:max-content; max-width:100%; flex:1000 0 auto }
+      .draft:is(.large,.multiline) textarea { flex-basis:100% }
+    }
+    @supports not (field-sizing:content) {
+      .draft:has(textarea:placeholder-shown) textarea { flex:1 }
+    }
+    @media (hover:hover) and (pointer:fine) {
+      .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:0 }
+      .draft:is(:hover,:focus-within) :is(.remove,.enlarge) { transition:none }
+      .draft:not(:only-child,:hover,:focus-within) .send:enabled { background:var(--sel); color:var(--accent) }
+    }
+    .draft-preview { display:flex; align-items:baseline; gap:10px; width:100%; text-align:start;
+      padding:8px var(--inset); color:var(--body); border-radius:10px; margin-bottom:4px; flex:none }
+    .draft-preview small { font-size:12px; color:var(--accent); flex:none }
     .draft-preview span,.pick span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-    .write:has(.draft-preview:not([hidden])):before { content:""; height:1px; background:var(--rule); margin-bottom:4px }
-    .status { color:var(--muted); margin:0 4px 6px; font-size:12px; overflow-wrap:anywhere }
+    .status { color:var(--muted); margin:0 4px 6px; font-size:13px; overflow-wrap:anywhere }
     .status:empty { display:none }
-    .dock { color:var(--muted); font-size:12px; flex:none; flex-wrap:wrap; margin-bottom:6px }
+    .dock { color:var(--muted); font-size:12px; flex:none; flex-wrap:wrap; margin-bottom:5px; gap:2px 6px }
+    .settings,.need,.material,.older { display:flex; align-items:center; color:var(--accent);
+      font-size:13px; max-width:100%; min-height:30px; padding:4px 8px; gap:6px; overflow-wrap:anywhere }
+    .settings { margin-right:auto; color:var(--muted) }
+    .need { font-weight:550; background:var(--sel) }
+    .material { margin:2px 6px 6px 8px }
+    .material canvas { height:32px; width:38px; object-fit:cover; border-radius:6px }
+    .turn.needs:after { content:'!';position:absolute;top:6px;right:6px;color:var(--accent);font-weight:bold }
     .dock:not(:has(> :not([hidden]))) { display:none }
     .has-unread:after { content:""; width:7px; height:7px; position:absolute; top:4px; right:4px;
       background:var(--dot); border-radius:50%; box-shadow:0 0 0 2px var(--bg) }
-    .dock:not(:has(> :not(.newest):not([hidden]))) { margin:0 }
-    .newest { color:var(--accent); font-weight:550; position:absolute; bottom:calc(100% + 8px); left:50%; transform:translateX(-50%);
-      border-radius:18px; background:var(--surface); box-shadow:0 0 0 1px var(--edge),0 3px 14px #18205015;
-      padding:7px 13px; white-space:nowrap }
-    .newest:hover { background:var(--sel) }
-    .undo,.retry { font-weight:550; padding:4px; color:var(--accent) }
-    .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:12px; z-index:32 }
-    .restore { left:calc(var(--td-left) + 12px); right:auto }
-    .more,.restore { width:34px; height:34px; border-radius:11px; background:var(--td-bg) }
-    .more:hover,.restore:hover,.more[aria-expanded=true] { background:var(--bg); color:var(--ink) }
-    .choices { position:absolute; top:40px; right:0; width:max-content; min-width:178px; padding:6px;
-      background:var(--surface); border:1px solid var(--rule); border-radius:15px;
-      box-shadow:0 2px 6px #181a2709,0 10px 36px #181a2716 }
-    .choices button { display:flex; width:100%; height:41px; justify-content:flex-start; gap:11px;
-      padding:10px; color:var(--body); align-items:center }
-    .choices button:last-child { margin-top:5px; position:relative }
-    .choices button:last-child:before { content:""; position:absolute; left:10px; right:10px; top:-3px; height:1px; background:var(--rule) }
-    .dismiss { position:absolute; top:10px; left:calc(100% + 6px); width:34px; height:34px;
+    .newest { color:var(--accent); font-weight:550; border-radius:10px; background:var(--sel);
+      padding:5px 10px; white-space:nowrap; margin-right:auto }
+    .undo,.retry { font-weight:550; padding:5px 6px; color:var(--accent) }
+    .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:10px; z-index:32 }
+    .restore { left:calc(var(--td-left) + 6px); right:auto }
+    .more,.restore { width:34px; height:34px; border-radius:10px; background:var(--td-bg) }
+    .more[aria-expanded=true] { background:var(--shade); color:var(--ink) }
+    .choices { max-height:calc(100dvh - var(--td-top) - 64px); overflow-y:auto; position:absolute; top:40px; right:0; width:max-content; min-width:182px; padding:5px;
+      background:var(--surface); border:1px solid var(--edge); border-radius:14px; box-shadow:var(--float) }
+    .choices button { display:flex; width:100%; height:40px; justify-content:flex-start; gap:11px;
+      padding:10px; color:var(--ink); align-items:center; border-radius:9px }
+    .choices svg { color:var(--muted) }
+    .choices button:last-child { margin-top:7px; position:relative }
+    .choices button:last-child:before { content:""; position:absolute; left:10px; right:10px; top:-4px; height:1px; background:var(--rule) }
+    .dismiss { position:absolute; top:10px; left:calc(100% + 5px); width:34px; height:34px;
       color:var(--ink); border-radius:50%; background:var(--surface); box-shadow:var(--shadow) }
-    .dismiss:hover { background:var(--bg); color:var(--accent) }
-    .shade { position:fixed; inset:0; background:#121b383f; z-index:33 }
-    .mobile-bar { position:fixed; bottom:0; left:var(--td-left); right:0; z-index:31; padding:8px 54px 8px 12px;
-      border-top:1px solid var(--rule); background:var(--surface); gap:8px; height:60px }
-    .mobile-bar button { height:40px; border-radius:12px; gap:7px; padding:0 12px }
-    .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--bg) }
-    .pick svg,.pencil { color:var(--accent) }
-    .pencil { width:40px; background:var(--sel) }
+    .dismiss:enabled:hover { background:var(--bg); color:var(--accent) }
+    .shade { position:fixed; inset:0; background:#0d122052; z-index:33 }
+    .mobile-bar { position:fixed; bottom:0; left:var(--td-left); right:0; z-index:31; padding:8px 54px 8px 10px;
+      border-top:1px solid var(--rule); background:var(--surface); gap:6px; height:60px }
+    .mobile-bar button { height:40px; border-radius:12px; gap:9px; padding:0 12px }
+    .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--shade); color:var(--ink) }
+    .pick svg { color:var(--accent) }
+    .pencil { width:40px; background:var(--sel); color:var(--accent) }
     :host([data-narrow]) .utilities { top:auto; bottom:13px }
     :host([data-narrow]) .choices { top:auto; bottom:42px }
-    :host([data-narrow]) aside { box-shadow:4px 0 22px #10193518 }
-    /* Keep a complete card and the enlarged editor's controls, even with search open. */
+    :host([data-narrow]) aside { box-shadow:var(--float) }
     aside { --room:calc(100dvh - var(--td-top)) }
     aside:has(.search:not([hidden])) { --room:calc(100dvh - var(--td-top) - var(--pad) - 40px) }
-    .draft.large textarea { --limit:max(42px,calc(var(--room) - 197px));
+    .draft.large textarea { --limit:max(42px,calc(var(--room) - 205px));
       max-height:min(45vh,var(--limit)); min-height:min(32vh,var(--limit)) }
     .write:has(.large:not([hidden])) { max-height:min(80%, max(135px, calc(var(--room) - 111px))) }
-    @media(max-height:800px) {
-      .card { --vertical:10px; --inset:14px; margin-bottom:9px }
-      .turn,.turn:hover { font-size:14px; line-height:22px }
-      .expand { height:32px }
+    @container (max-width:300px) {
+      nav,.write,.search { --pad:10px; --inset:14px }
+      .draft { padding-inline:7px; column-gap:2px }
+      textarea { padding:0 0 0 6px }
+      .tools .icon:not(.send) { width:24px }
+    }
+    @media(max-height:660px) {
+      .card { --vertical:9px }
+      .write { padding-top:3px; padding-bottom:10px }
     }
     @media (forced-colors:active) {
+      .draft:not(:hover,:focus-within) :is(.remove,.enlarge) { opacity:1 }
       .card.selected:before { forced-color-adjust:none; background:Highlight }
       .turn.new:before,.has-unread:after { forced-color-adjust:none; background:CanvasText; border-color:Canvas }
       .turn.busy:before,.has-progress:before { forced-color-adjust:none; background:Canvas; border-color:CanvasText;
         box-shadow:none; animation:none }
       button:focus-visible { outline:2px dashed Highlight }
+      textarea:focus-visible,input:focus-visible { outline:1px solid Highlight }
     }
     :host([data-theme-change]) :is(button,.card,.draft), :host([data-theme-change]) .resize-handle::after {
       transition:none!important }
     @media (prefers-reduced-motion:reduce) { *,*::before,*::after {transition:none!important;animation:none!important} }
   `;
-  const openPath='M4 5h16v14H4z M11 5v14 M7 9h1 M7 12h1';
+  const openPath='M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M10 4v16 M6 9h1 M6 12h1';
   const penPath='M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7 M10 14l1-4 8-8 3 3-8 8z';
   const searchPath='M21 21l-5.5-5.5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0';
-  const entry = button(['按问题阅读 · Turndeck','Read by question · Turndeck'],openPath,open);
+  const entry = button(['按问题阅读','Read by question'],openPath,()=>open());
   entry.classList.add('entry');
+  entry.removeAttribute('title');
   entry.dataset.tdToggle = '';
   const aside = create('aside');
   aside.setAttribute('part','panel');
@@ -251,12 +304,15 @@
   newest.onclick=()=>{
     const id=unreadTarget;
     if(!unseen.has(id)||!rows.has(id))return;
-    resetSearch();choose(id);revealSelected();
+    jump(id);resetSearch();revealSelected();
     if(narrow)setPanel(false);
     else rows.get(id)?.row.focus({preventScroll:true});
   };
+  let editing:Draft|undefined;
+  const currentDraft=()=>editing&&drafts.includes(editing)&&editing!==pending?editing:
+    drafts.slice().reverse().find(d=>d!==pending)??drafts.at(-1);
   const fold=button(['收起其他草稿','Fold other drafts'],'M6 9l6 6 6-6',()=>{
-    folded=true;updateControls();focusDraft(drafts[drafts.length-1]);
+    editing=currentDraft();folded=true;updateControls();if(editing)focusDraft(editing);
   });
   fold.classList.add('fold-drafts');
   const preview=create('button','draft-preview');
@@ -264,11 +320,11 @@
   const previewCount=create('small');
   preview.append(previewCount,previewText);
   preview.onclick=()=>{
-    const target=drafts.slice(0,-1).find(d=>d.input.value.trim())||drafts[0];
+    const target=drafts.find(d=>d.row.hidden&&d!==pending&&d.input.value.trim())||currentDraft()!;
     folded=false;updateControls();focusDraft(target);
   };
   const add = button(['再写一个问题','Add a draft'],'M5 12h14 M12 5v14',()=>{
-    if(!active||key!==route())return;
+    if(!active||key!==route()||identity(key)!==account)return;
     folded=false;makeDraft('',true);
   });
   add.dataset.tdAdd = '';
@@ -277,15 +333,16 @@
 
   const search=create('div','search');
   const query=create('input');
-  query.placeholder=t('查找问题','Find a question');
+  query.placeholder=t('查找问题和回答','Find questions and answers');
   query.setAttribute('aria-label',query.placeholder);
   query.autocomplete='off';
   let beforeSearch:{id:string;top:number}|undefined;
   const clearSearch=button(['关闭查找','Close search'],'M6 6l12 12M6 18L18 6',()=>{
-    const origin=beforeSearch;
+    const origin=beforeSearch,editing=group.contains(shadow.activeElement);
     resetSearch();
     if(origin?.id===selected){
       nav.scrollTop=origin.top;
+      if(editing)return;
       const box=nav.getBoundingClientRect();
       // Return keyboard focus to a visible item without dragging an old selection into view.
       for(const {row} of rows.values()){
@@ -295,11 +352,12 @@
         }
       }
     }
-    revealSelected();rows.get(selected)?.row.focus({preventScroll:true});
+    revealSelected();
+    if(!editing)rows.get(selected)?.row.focus({preventScroll:true});
   });
   clearSearch.classList.add('clear-search');
   search.append(glyph(searchPath),query,clearSearch);
-  const empty=create('div','empty',t('没有匹配的问题','No matching questions'));
+  const empty=create('div','empty',t('已加载内容中未找到','Not found in loaded messages'));
   empty.setAttribute('role','status');
   nav.append(empty);
   // Keep the original prompt in the card. Only show a local excerpt during a search
@@ -313,26 +371,60 @@
     const [start,end]=hit;
     const excerpt=card.classList.contains('clipped')&&!card.classList.contains('full')
       && (start>23||question.slice(0,start).includes('\n'));
-    const context=question.slice(Math.max(0,start-28),start).split(/[，。！？：；、,.!?;:\n]/u).pop()!.trimStart();
-    const prefix=excerpt?'…'+Array.from(context).slice(-12).join(''):question.slice(0,start);
+    // A shared closing phrase can follow a full stop or a newline. Keep the
+    // preceding words in the excerpt, leaving the expanded original untouched.
+    const prefix=excerpt?'…'+Array.from(question.slice(Math.max(0,start-28),start)
+      .replace(/\s+/gu,' ')).slice(-12).join('').trimStart():question.slice(0,start);
     heading.replaceChildren(prefix,create('mark','',question.slice(start,end)),question.slice(end));
   }
   // Match the original string directly. Lowercasing can add code units (e.g. İ).
+  // Search is entirely opt-in. Keep ranges only for the current query
+  // and never clone answer markup or insert highlights in the site's DOM.
+  const answerHits=new Map<string,Range>();
+  const answerBody='.markdown,[data-dil-response]';
+  function findPassage(turn:Turn,term:RegExp){
+    const body=turn.assistant;
+    if(!body)return;
+    const parts=all(answerBody,body);
+    for(const block of parts.length?parts:[body]){
+      const walker=document.createTreeWalker(block,NodeFilter.SHOW_TEXT);
+      const nodes:Text[]=[];
+      let text='';
+      for(let node=walker.nextNode() as Text|null;node;node=walker.nextNode() as Text|null){
+        if(node.parentElement?.closest(inactive+',script,style,button,svg,.sr-only,[role="status"]'))continue;
+        nodes.push(node);text+=node.data;
+      }
+      const matched=term.exec(text);
+      if(!matched)continue;
+      const range=new Range(),end=matched.index+matched[0].length;
+      let offset=0;
+      for(const node of nodes){
+        if(offset<=matched.index&&matched.index<offset+node.length)range.setStart(node,matched.index-offset);
+        if(end<=offset+node.length){range.setEnd(node,end-offset);return range}
+        offset+=node.length;
+      }
+    }
+  }
   function filterQuestions(){
     const term=query.value.trim();
     const literal=term?new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'iu'):null;
     let count=0;
-    for(const item of rows.values()){
+    answerHits.clear();
+    const lookup=literal?new Map(turns.map(t=>[t.id,t])):undefined;
+    for(const [id,item] of rows){
       const {card,question}=item;
       const hit=literal?.exec(question);
-      card.hidden=!!term&&!hit;
+      const turn=lookup?.get(id);
+      const passage=literal&&!hit&&turn&&findPassage(turn,literal);
+      if(passage)answerHits.set(id,passage);
+      card.hidden=!!term&&!hit&&!passage;
       if(!card.hidden)count++;
       if(item.hit||hit){
         item.hit=hit?[hit.index,hit.index+hit[0].length]:null;
         paintMatch(item);
       }
     }
-    empty.hidden=count>0||!term;
+    empty.hidden=count>0||!term;syncHistory();
     updateUnread();
   }
   function revealHit(container:El){
@@ -360,7 +452,7 @@
     e.preventDefault();e.stopPropagation();
     const match=$<HTMLButtonElement>('.card:not([hidden]) .turn',nav);
     if(match&&query.value.trim()){
-      resetSearch();match.click();revealSelected();
+      match.click();resetSearch();revealSelected();
       if(!aside.hidden)match.focus({preventScroll:true});
     }
   };
@@ -388,15 +480,23 @@
     const item=button(name,path,()=>{menu(false);fn()});
     item.classList.add(cls);item.append(t(...name));choices.append(item);return item;
   }
-  action('search-action',['查找问题','Find a question'],searchPath,()=>{
+  action('search-action',['查找问题和回答','Find questions and answers'],searchPath,()=>{
     if(!panelOpen)setPanel(true);
     if(!active)return;
     if(search.hidden)beforeSearch={id:selected,top:nav.scrollTop};
     search.hidden=false;query.focus();query.select();
   });
   const collapse=action('collapse-action',['收起问题栏','Hide questions'],openPath,()=>setPanel(false));
+  const original=action('source-action',['查看原问题','View original question'],'M7 4h10v16H7z M10 9h4 M10 13h4',()=>{
+    const turn=turns.find(t=>t.id===selected);if(turn)revealNative(turn.user);
+  });
+  function revealNative(target:El){
+    if(!active||!target.isConnected||key!==route())return;
+    closeReader(false);
+    target.scrollIntoView({block:'center',behavior:'instant'});
+  }
   action('native-action',['使用原输入框','Use original composer'],penPath,()=>{
-    closeReader(false);editor()?.focus();
+    continueNative();
   });
   const close=action('return-action',['返回原对话','Restore conversation'],
     'M10 5l-7 7 7 7M3 12h13a5 5 0 0 1 5 5v2',()=>closeReader(true));
@@ -465,8 +565,8 @@
   };
   function adjustWidth(width:number){
     rememberPosition();
-    customWidth=width?Math.max(254,Math.min(width,480)):0;geometry();measureCards();
-    for(const d of drafts)size(d.input);
+    customWidth=width?Math.max(254,Math.min(width,480)):0;
+    reflowColumns();
   }
   const shade=create('div','shade');
   const dismiss=button(['关闭问题栏','Close questions'],'M6 6l12 12M6 18L18 6',()=>setPanel(false));
@@ -486,7 +586,7 @@
   const pickText=create('span');
   pick.append(pickText);
   const pencil=button(['写草稿','Write draft'],penPath,()=>{
-    setPanel(true);if(drafts.length)focusDraft(drafts[drafts.length-1]);
+    setPanel(true);const d=currentDraft();if(d&&d!==pending)focusDraft(d);else if(pending)makeDraft('',true);
   });
   pencil.classList.add('pencil');
   bar.append(pick,pencil);
@@ -495,15 +595,38 @@
   shadow.append(style,entry,aside,utility,restore,bar,shade);
   document.body.append(host);
 
-  const editor = () => $<El>('#mobile-composer-prompt, #prompt-textarea[contenteditable=true], textarea#prompt-textarea, form[data-type="unified-composer"] [contenteditable="true"]');
-  const content = (e:El) => (e instanceof HTMLTextAreaElement ? e.value : e.innerText).replace(/\r\n/g,'\n').trim();
+  const shellEditor='form[data-thread-find-composer] [data-composer-markdown][contenteditable="true"]';
+  // The app shell retains previous pages, including their forms and
+  // duplicate ids. Never bind a new URL to the first cached conversation.
+  const pageMarker='[data-app-shell-active-page]';
+  function currentElement(selector:string){
+    const first=$(selector);
+    if(!first||!first.closest('[data-app-shell-active-page="false"]'))return first;
+    return all(selector).find(el=>!el.closest('[data-app-shell-active-page="false"]'))??null;
+  }
+  const conversation=()=>currentElement('main[data-slot="conversation"],main#main,main');
+  const editor = () => currentElement(shellEditor+', #mobile-composer-prompt, #prompt-textarea[contenteditable=true], textarea#prompt-textarea, form[data-type="unified-composer"] [contenteditable="true"]');
+  // A non-editable suggestion can still be in the editor during the
+  // input event. Ignore only that widget, without touching the native DOM.
+  const suggestion='[data-cumberbatch][contenteditable="false"]';
+  function withoutSuggestion(e:El){
+    if(!e.matches(shellEditor)||!$(suggestion,e))return;
+    const copy=e.cloneNode(true) as El;
+    for(const node of all(suggestion,copy))node.remove();
+    if(!$('img:not(.ProseMirror-separator),[contenteditable="false"]',copy))return copy;
+  }
+  function onlySuggestion(e:El){
+    if(e.children.length!==1||!e.firstElementChild?.matches('p[data-empty-paragraph="true"]'))return false;
+    return withoutSuggestion(e)?.textContent==='';
+  }
+  const content = (e:El) => onlySuggestion(e)?'': (e instanceof HTMLTextAreaElement ? e.value : e.innerText).replace(/\r\n/g,'\n').trim();
   const form = (e:El) => e.closest('form') || e.closest('#thread-bottom-container') || e.parentElement!;
   const visible = (el: El | null) => !!el && !!el.getClientRects().length && !el.hidden;
   // An old submit ID can survive a control changing to recording or voice mode.
   const otherAction=(b:HTMLButtonElement)=>/voice|dictat|microphone|record|audio|stop|语音|語音|听写|聽寫|麦克风|麥克風|录音|錄音|停止|中止/i
     .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
   function nativeSubmit(e:El) {
-    const b=$<HTMLButtonElement>('button[data-testid="send-button"], button[data-composer-submit]',form(e));
+    const b=$<HTMLButtonElement>('button[data-testid="send-button"], button[data-composer-submit],button[data-composer-primary-action]:not([data-composer-voice-start])',form(e));
     // The site reuses the same submit control for voice, send and stop.
     if(b && visible(b)) {
       if(otherAction(b))return null;
@@ -520,7 +643,7 @@
     || /^(stop|停止|中止)/i.test(b.ariaLabel || '') || (b.hasAttribute('data-stop-label') && b.ariaLabel===b.getAttribute('data-stop-label'));
   const stopButton = () => {
     const e = editor();
-    return e && all('button[data-composer-submit],button[data-testid="stop-button"],button#composer-submit-button,button[data-stop-generating]',form(e)).find(b=>visible(b)&&isStop(b));
+    return e && all('button[data-composer-primary-action],button[data-composer-submit],button[data-testid="stop-button"],button#composer-submit-button,button[data-stop-generating]',form(e)).find(b=>visible(b)&&isStop(b));
   };
   const streamMarker='.result-streaming,[data-is-streaming="true"],[data-message-role="assistant"][data-streaming]:not([data-streaming="false"])';
   // Only native branch visibility matters. The reader itself hides the active
@@ -548,10 +671,15 @@
     return text;
   }
   const textOf = (el:El) => {
-    const body = $('[data-user-message-copy]',el) || $('.whitespace-pre-wrap',el) || el;
-    return promptText(body).trim() || t('附件','Attachment');
+    const body = $('[data-user-message-copy]',el) ||
+      (el.matches('[data-user-message-bubble]')?all('.whitespace-pre-wrap',el).find(n=>!n.closest('[data-annotation-attachment]')):
+        $('.whitespace-pre-wrap',el)) || el;
+    const file=$('[data-file-name],a[download],[data-testid="file-name"]',el);
+    const name=file?.dataset.fileName||file?.getAttribute('download')||file?.innerText;
+    const image=$<HTMLImageElement>('img[src]',body);
+    return promptText(body).trim()||name||image?.alt||t('附件','Attachment');
   };
-  const selector = '[data-conversation-transcript] > [data-message-role], [data-testid^="conversation-turn-"], section[data-turn], article[data-turn]';
+  const selector = '[data-turn-transcript] [data-transcript-key], [data-conversation-transcript] > [data-message-role], [data-testid^="conversation-turn-"], section[data-turn], article[data-turn]';
   // Native branch selectors can keep inactive alternatives mounted. Never use
   // offsetHeight here: our own CSS also hides every unselected turn.
   const inactive = '[hidden], [aria-hidden="true"], .hidden, [style*="display: none"], [style*="display:none"]';
@@ -570,7 +698,8 @@
   function responseOf(turn:Turn){
     if(turn.answers.some(el=>el.matches(failure)||all(failure,el).some(node=>!node.closest(inactive))))return 'failed';
     if(!turn.assistant)return 'waiting';
-    const bodies=all('.markdown',turn.assistant);
+    const bodies=all('.markdown,[data-dil-response]',turn.assistant);
+    if(turn.assistant.matches('[data-chatgpt-assistant-response]')&&!bodies.length)return 'waiting';
     const ready=bodies.length?bodies.some(el=>!el.closest(inactive)&&hasResult(el)):hasResult(turn.assistant);
     return ready?'ready':'waiting';
   }
@@ -587,24 +716,47 @@
         msg=all('[data-message-author-role]',el).find(node=>!node.closest(inactive))||null;
         if(!msg)continue;
       }
-      const role = el.dataset.messageRole || el.dataset.turn || msg?.dataset.messageAuthorRole;
+      // New app-shell markup groups multiple transcript items inside a
+      // virtualized turn. Only a user bubble starts a new question.
+      const shell=el.hasAttribute('data-transcript-key');
+      const user=shell?$('[data-user-message-bubble]',el):null;
+      const answer=shell?$('[data-chatgpt-assistant-response]',el):null;
+      // A pending response can have a transient key, or no response body
+      // at all. In a known group only a real answer can confirm a send.
+      const sameGroup=shell&&current&&current.user.closest('[data-turn-transcript]')===el.closest('[data-turn-transcript]');
+      if(shell&&((!user&&!sameGroup)||(user&&sameGroup)))return [];
+      const role = el.dataset.messageRole || el.dataset.turn || msg?.dataset.messageAuthorRole ||
+        (user?'user':answer?'assistant':sameGroup?'tool':'');
       if(role==='user') {
         // Native editing needs its own controls and must not become a card.
         if($('textarea,[contenteditable="true"]',el) || (msg && msg.dataset.messageAuthorRole!=='user'))return [];
-        const promptId=msg?.dataset.messageId || el.dataset.messageId;
-        const id = el.dataset.turnId || promptId || el.id || el.dataset.testid;
+        const promptId=msg?.dataset.messageId || el.dataset.messageId ||
+          user?.closest<El>('[data-accepted-prompt-id]')?.dataset.acceptedPromptId || el.dataset.transcriptKey;
+        const id = el.dataset.turnId || el.dataset.transcriptKey || promptId || el.id || el.dataset.testid;
         if(!id||ids.has(id)) return [];
         ids.add(id);
-        current = {user:el, question:textOf(msg||el), id, answers:[], promptId};
+        current = {user:el, question:textOf(user||msg||el), id, answers:[], promptId};
         turns.push(current);
       } else if(current && (role==='assistant'||role==='tool'||role==='reasoning'||role==='analysis')){
         if(msg?.dataset.messageAuthorRole==='user')return [];
         current.answers.push(el);
         if(role==='assistant'){
-          current.replyId=msg?.dataset.messageId || el.dataset.messageId || el.dataset.turnId;
-          current.assistant=msg||el;
+          current.replyId=msg?.dataset.messageId || el.dataset.messageId || el.dataset.turnId ||
+            (shell?current.id+'/' + el.dataset.transcriptKey:undefined);
+          current.assistant=answer||msg||el;
         }
       } else return []; // Unknown or incomplete transcript: leave the original usable.
+    }
+    // Only explicit native links can attach one result to several inputs.
+    // Never infer this from adjacency, duplicate questions or timestamps.
+    for(const turn of turns){
+      const refs=turn.answers.find(n=>n.dataset.responseFor)?.dataset.responseFor?.split(/\s+/);
+      if(!refs||!turn.promptId||!refs.includes(turn.promptId))continue;
+      for(const other of turns){
+        if(!other.answers.length&&other.promptId&&refs.includes(other.promptId)){
+          other.answers=turn.answers;other.assistant=turn.assistant;other.replyId=turn.replyId;
+        }
+      }
     }
     if(current)current.response=responseOf(current);
     return turns;
@@ -616,6 +768,8 @@
   let binding:Binding|undefined;
   function surface(root:El,e:El,path:string,commit=false){
     if(!path||path!==route()||!root.isConnected||!e.isConnected)return false;
+    const page=root.closest(pageMarker);
+    if(page!==e.closest(pageMarker)||(page&&page.getAttribute('data-app-shell-active-page')!=='true'))return false;
     const target=path.split('/').at(-1)!;
     const owner=form(e);
     const declared=owner.closest('[data-conversation-id]')?.getAttribute('data-conversation-id');
@@ -624,7 +778,7 @@
     const first=$(selector,root);
     if(!first)return false;
     const msg=$('[data-message-author-role="user"]',first)||first;
-    const prompt=msg.dataset.messageId||first.dataset.messageId||first.dataset.turnId||first.id;
+    const prompt=msg.dataset.messageId||first.dataset.messageId||first.dataset.turnId||first.dataset.transcriptKey||first.id;
     const text=textOf(msg);
     if(binding){
       const changed=binding.path!==path;
@@ -638,7 +792,7 @@
     return true;
   }
   function boundComposer(e:El){
-    return !!main&&!!composer?.contains(e)&&editor()===e&&surface(main,e,key);
+    return identity(key)===account&&!!main&&!!composer?.contains(e)&&editor()===e&&surface(main,e,key);
   }
   let answerNodes=new WeakSet<El>();
   // A branch can replace the message inside a stable turn element. Reuse
@@ -662,6 +816,8 @@
       const edited=turn.question!==prior.question || (turn.promptId && prior.promptId && turn.promptId!==prior.promptId);
       if(edited || (turn.replyId && prior.replyId && turn.replyId!==prior.replyId)){
         positions.delete(turn.id);
+        const saved=bookmarks.find(b=>b[0]===turn.promptId&&b[1]===version(turn));
+        if(saved&&!edited)positions.set(turn.id,bookmarkPlace(turn,saved));
         const card=rows.get(turn.id);
         if(edited && card)setExpanded(card,false);
         if(turn.id===selected)reset=true;
@@ -671,6 +827,8 @@
     return reset;
   }
   const known = new Map<string,string[]>();
+  const deadlines=new Map<string,number[]>();
+  const quotedRows=new Map<string,number[]>();
   let key='', active=false, disposed=false;
   let turns:Turn[]=[], selected='', drafts:Draft[]=[];
   let main:El|null=null, scroller:El|null=null, composer:El|null=null;
@@ -698,8 +856,77 @@
     const dy=range.getBoundingClientRect().top-box.top;
     if(dy>=0&&dy<=box.height)return {node:range.startContainer,index:range.startOffset,dy};
   }
+  const live = new AbortController();
+  const listen = {signal:live.signal};
+  // Save offsets and message identities only. The text node is reconstructed
+  // from its ordinal in the original answer, never from stored reply text.
+  type Bookmark=[string,string,number,number,number,number];
+  let bookmarks:Bookmark[]=[],placeTimer=0;
+  const version=(t:Turn)=>t.replyId||'';
+  function bookmarkPlace(turn:Turn,b:Bookmark):Place{
+    const place:Place={y:b[2],left:b[3]};
+    if(b[4]>=0&&turn.assistant){
+      const walker=document.createTreeWalker(turn.assistant,NodeFilter.SHOW_TEXT);
+      let offset=b[4],node;
+      while((node=walker.nextNode()) instanceof Text){
+        if(offset<node.length){place.anchor={node,index:offset,dy:b[5]};break}
+        offset-=node.length;
+      }
+    }
+    return place;
+  }
+  function storePlace(){
+    clearTimeout(placeTimer);
+    const turn=turns.find(t=>t.id===selected);
+    if(!active||!turn||!scope||!runtime?.sendMessage||!turn.replyId||!turn.promptId)return;
+    const place=positions.get(selected),a=place?.anchor;
+    let offset=-1;
+    if(a&&turn.assistant?.contains(a.node)){
+      const walker=document.createTreeWalker(turn.assistant,NodeFilter.SHOW_TEXT);
+      offset=a.index;let node;
+      while((node=walker.nextNode())&&node!==a.node)offset+=(node as Text).length;
+    }
+    const record:Bookmark=[turn.promptId,version(turn),place?.y||0,place?.left||0,offset,a?.dy??0];
+    bookmarks=[record,...bookmarks.filter(b=>b[0]!==record[0]||b[1]!==record[1])].slice(0,24);
+    try{runtime.sendMessage({op:'place',key,scope,place:record}).catch(()=>{})}catch{}
+  }
+  function saveLater(){
+    if(!scope)return;
+    clearTimeout(placeTimer);placeTimer=window.setTimeout(storePlace,220);
+  }
+  window.addEventListener('pagehide',storePlace,listen);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)storePlace()},listen);
+  let following=false,downIntent=0;
+  function pauseFollow(){following=false;downIntent=0}
+  function trackEnd(){
+    if(!active||!scroller||!busy||turns.at(-1)?.id!==selected)return;
+    if(performance.now()<downIntent&&scroller.scrollHeight>scroller.clientHeight+2)
+      following=scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-3;
+  }
+  function scrollIntent(delta:number){
+    if(delta<=0){pauseFollow();return}
+    if(!scroller||!busy||turns.at(-1)?.id!==selected||scroller.scrollHeight<=scroller.clientHeight+2)return;
+    downIntent=performance.now()+650;trackEnd();
+  }
+  window.addEventListener('wheel',event=>{
+    if(event.isTrusted&&scroller?.contains(event.target as Node))scrollIntent(event.deltaY);
+  },{...listen,capture:true,passive:true});
+  document.addEventListener('keydown',event=>{
+    if(!active||event.composedPath().includes(host))return;
+    if(['PageDown','End','ArrowDown'].includes(event.key))scrollIntent(1);
+    if(['PageUp','Home','ArrowUp'].includes(event.key))pauseFollow();
+  },listen);
+  for(const type of ['pointerdown','copy'])document.addEventListener(type,pauseFollow,{...listen,capture:true});
+  document.addEventListener('selectionchange',()=>{if(!getSelection()?.isCollapsed)pauseFollow()},listen);
+  function followEnd(){
+    if(following&&active&&busy&&scroller&&turns.at(-1)?.id===selected){
+      scroller.scrollTop=scroller.scrollHeight;rememberPosition();return true;
+    }
+    return false;
+  }
   function rememberPosition(){
     if(!scroller||!selected||!active)return;
+    trackEnd();
     const saved=positions.get(selected);
     if(scroller.scrollTop===appliedScroll&&(saved?.left??0)===scroller.scrollLeft)return;
     if(clampedByLayout(scroller)&&positions.get(selected)?.anchor?.node.isConnected){
@@ -708,7 +935,7 @@
     const y=scroller.scrollTop, box=scroller.getBoundingClientRect();
     const place:Place={y,left:scroller.scrollLeft};
     if(y>0)place.anchor=textAnchor(box,node=>!!node.parentElement?.closest('[data-td-answer]'));
-    positions.set(selected,place);
+    positions.set(selected,place);saveLater();
     appliedScroll=y;
   }
   function lineTop(anchor:NonNullable<Place['anchor']>){
@@ -739,6 +966,7 @@
   // Images, web fonts and equations can change a paragraph's position without
   // changing the column width. Never rewind a scroll the user has just made.
   const answerSize=new ResizeObserver(()=>{
+    if(followEnd())return;
     if(!active||!scroller||!positions.get(selected)?.anchor)return;
     if(scroller.scrollTop===appliedScroll||clampedByLayout(scroller))restorePosition();
   });
@@ -750,8 +978,7 @@
   const rows = new Map<string,Card>();
   let nextCardId=0;
   const tagged = new Set<El>();
-  const live = new AbortController();
-  const listen = {signal:live.signal};
+
   const tag = (el:El,name:string,flag=true) => {
     if (flag) {
       if(!el.hasAttribute('data-td-'+name))el.setAttribute('data-td-'+name,'');
@@ -766,51 +993,71 @@
     status.textContent=t(...message);
     noticeTimer=window.setTimeout(()=>{status.textContent=''},4800);
   };
+  const offline:Copy=['网络已断开，草稿已保留。恢复连接后请手动发送。','Offline. Draft kept. Send manually when back online.'];
+  window.addEventListener('online',()=>{
+    if(statusCopy===offline){clearTimeout(noticeTimer);status.textContent=''}
+  },listen);
   // A failed storage read isn't an empty collection. Keep new text in this
   // page until the previous session record is available to merge with it.
+  const pageOnly=new Set<string>();
   const unreadable=new Set<string>();
   const retryRead=create('button','undo retry-read',t('重新读取此前草稿','Retry loading drafts'));
   retryRead.onclick=()=>void loadDrafts(true);
   function save() {
-    if (!key) return;
+    if (!key||key!==route()||identity(key)!==account) return;
     const items=drafts.map(d=>d.input.value);
-    if(!items.some(Boolean))items.length=0;
+    const expires=drafts.map(d=>d.expires);deadlines.set(key,expires);
+    const quotes=drafts.flatMap((d,i)=>d.quote!==undefined?[i]:[]);
+    if(!items.some(Boolean)&&!quotes.length)items.length=0;
+    quotedRows.set(key,quotes);
     const savedKey=key;
     // An empty list is authoritative while the asynchronous storage removal is in flight.
     known.set(key,items);
-    if(!runtime?.sendMessage)return;
+    if(!runtime?.sendMessage||!recoverable()){
+      if(!recoverable()&&items.length&&!pageOnly.has(key)){
+        pageOnly.add(key);notify(['草稿仅保留在本页','Drafts are kept only on this page']);
+      }
+      return;
+    }
     const fail=()=>{if(key===savedKey && known.get(key)===items) notify(['草稿仅保留在本页，请勿刷新','Drafts only available until reload'])};
     try {
-      runtime.sendMessage({op:unreadable.has(key)?'stage':'save',key,items,pending:items.flatMap((text,i)=>
+      runtime.sendMessage({op:unreadable.has(key)?'stage':'save',scope,key,items,quotes,expires:expires.slice(0,items.length),pending:items.flatMap((text,i)=>
         uncertain.get(key)?.has(normalized(text))?[i]:[])}).then(ok=>{if(!ok)fail()},fail);
     } catch { fail() }
   }
   async function loadDrafts(merge=false) {
     const epoch=++readEpoch;
-    if(!merge){group.replaceChildren();drafts=[]}
+    if(!merge){group.replaceChildren();drafts=[];editing=undefined;folded=false}
     const local=known.get(key);
     let list=unreadable.has(key)?undefined:local;
-    let waiting:number[]=[], failed=false;
-    const current=()=>epoch===readEpoch && !disposed && route()===key;
+    let expires=deadlines.get(key)??[];
+    let waiting:number[]=[], quotes=quotedRows.get(key)??[], failed=false;
+    const current=()=>epoch===readEpoch&&!disposed&&route()===key&&identity(key)===account;
     const allowLocalEditing=()=>{
       unreadable.add(key);dock.prepend(retryRead);
-      if(!merge)for(const text of local?.length?local:[''])makeDraft(text);
+      if(!merge){
+        for(const text of local?.length?local:[''])makeDraft(text);
+        for(const i of quotes)if(drafts[i])showQuote(drafts[i],null);
+        for(const [i,until] of expires.entries())if(drafts[i])drafts[i].expires=until;
+        updateControls();
+      }
       merge=true;
     };
-    if(!list && runtime?.sendMessage) {
-      // A stalled read is not an empty collection. Keep waiting for the same reply,
-      // but let the writer work locally under the existing no-overwrite policy.
+    if(!list && runtime?.sendMessage && recoverable()) {
+      // Continue awaiting the original read. A stalled read cannot claim an empty store.
       const timer=merge?undefined:window.setTimeout(()=>{
         if(!current())return;
         allowLocalEditing();
         notify(['仍在读取此前草稿，新文字暂留本页','Still loading drafts. New edits are on this page only.']);
       },350);
       try {
-        const result=await runtime.sendMessage({op:'read',key,resume:unreadable.has(key)}) as {items?:unknown;pending?:number[]}|string[]|null;
+        const result=await runtime.sendMessage({op:'read',scope,key,resume:unreadable.has(key)}) as {items?:unknown;expires?:number[];pending?:number[];quotes?:number[]}|string[]|null;
         const items=Array.isArray(result)?result:result?.items;
         if(Array.isArray(items) && items.every(x=>typeof x==='string')){
           list=items;
+          if(!Array.isArray(result)&&Array.isArray(result?.expires))expires=result.expires;
           if(!Array.isArray(result)&&Array.isArray(result?.pending))waiting=result.pending;
+          if(!Array.isArray(result)&&Array.isArray(result?.quotes))quotes=result.quotes;
         }else failed=true;
       } catch {failed=true}
       finally {clearTimeout(timer)}
@@ -824,24 +1071,34 @@
     retryRead.remove();
     const recovering=unreadable.delete(key);
     if(waiting.length&&list)uncertain.set(key,new Set([...(uncertain.get(key)??[]),...waiting.map(i=>normalized(list![i]))]));
+    // Never replace the temporary editor during composition or a live selection.
+    if(merge&&list?.length&&drafts.length===1&&!drafts[0].input.value&&drafts[0].quote===undefined&&
+       !drafts[0].row.contains(shadow.activeElement)&&!pending){
+      group.replaceChildren();drafts=[];editing=undefined;
+    }
+    const start=merge?drafts.length:recovering?(local?.length||0):0;
     if(merge) {
       folded=false;
-      // A temporary blank field may already hold focus or an IME composition.
-      if(list?.some(Boolean) && drafts.length===1 && !drafts[0].input.value &&
-        !drafts[0].row.contains(shadow.activeElement) && !pending){
-        group.replaceChildren();drafts=[];
-      }
-      for(const text of list??[])if(text)makeDraft(text);
+      for(const text of list??[])makeDraft(text);
     }else {
       const texts=recovering?[...(local??[]),...(list??[])]:list;
       for(const text of texts?.length?texts:[''])makeDraft(text);
     }
-    if(recovering && known.has(key))save();
+    // A restored selection has no live DOM range. Require an explicit
+    // re-selection or removal before it can ever be sent without its quote.
+    if(recovering&&!merge)for(const i of quotedRows.get(key)??[]){
+      if(drafts[i])showQuote(drafts[i],null);
+    }
+    for(const i of quotes)if(drafts[start+i])showQuote(drafts[start+i],null);
+    for(const [i,until] of expires.entries())if(drafts[start+i])drafts[start+i].expires=until;
+    if(recovering&&known.has(key))save();
     updateControls();
     if(drafts.some(d=>uncertain.get(key)?.has(normalized(d.input.value))))notify(unconfirmed);
     else if(recovering)notify(list?.some(Boolean)?['已恢复草稿','Drafts restored']:['草稿可正常保存','Draft saving available']);
   }
+  const naturalSize=CSS.supports('field-sizing','content');
   function size(input:HTMLTextAreaElement){
+    if(naturalSize)return;
     if(!input.getClientRects().length)return;
     input.style.height='auto';
     input.style.height=Math.max(24,input.scrollHeight)+'px';
@@ -881,41 +1138,61 @@
     input.scrollTop=item.top;input.scrollLeft=item.left;
     save();
   };
+  function describeRetention(input:HTMLTextAreaElement){
+    const privateTab=(globalThis as typeof globalThis & {chrome?:{extension?:{inIncognitoContext?:boolean}}})
+      .chrome?.extension?.inIncognitoContext;
+    input.title=scope&&!privateTab?t('未发稿在此设备保留 7 天，可逐条移除','Unsent drafts stay on this device for 7 days. Remove them individually.')
+      :recoverable()?t('草稿仅在当前标签页内保留','Drafts stay in this tab only'):t('草稿仅保留在本页','Drafts stay on this page only');
+    input.setAttribute('aria-description',input.title);
+  }
   function makeDraft(value='',focus=false) {
     const row=create('div','draft');
     const input=create('textarea');
     input.dir='auto';
+    describeRetention(input);
     input.rows=1;
     input.placeholder=t('继续提问…','Ask a follow-up…');
     input.value=value;
     const send=button(['发送到当前对话','Send to the current conversation'],'M12 20V4 M5 11l7-7 7 7',event=>{if(event.isTrusted)void submit(draft)});
     send.dataset.tdSend=''; send.classList.add('send');
-    const draft:Draft={row,input,send,order:draftOrder++};
+    const draft:Draft={row,input,send,order:draftOrder++,expires:Date.now()+7*86400000};
     const tools=create('div','tools');
+    row.addEventListener('click',event=>{
+      if(event.target===row||event.target===tools)focusDraft(draft);
+    });
     const remove=button(['移除草稿','Remove draft'],'M6 6l12 12M6 18L18 6',()=>{
       if(pending===draft||!drafts.includes(draft)||route()!==key) return;
-      if(input.value) {
+      if(input.value||draft.quote!==undefined) {
         removed.push({draft,pending:!!uncertain.get(key)?.has(normalized(input.value)),
           top:input.scrollTop,left:input.scrollLeft,start:input.selectionStart,end:input.selectionEnd,direction:input.selectionDirection});
         dock.prepend(undo);
         clearTimeout(undoTimer);undoTimer=window.setTimeout(forgetRemoval,8000);
       }
+      const index=drafts.indexOf(draft);
       drop(draft);
+      focusDraft(drafts[Math.min(index,drafts.length-1)]);
     });
     remove.classList.add('remove');
     const enlarge=button(['放大编辑','Expand editor'],'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',()=>{
+      rememberPosition();
       const large=row.classList.toggle('large');
       label(enlarge,large?t('收起编辑','Shrink editor'):t('放大编辑','Expand editor'));
       enlarge.setAttribute('aria-pressed',String(large));
-      size(input);focusDraft(draft);
+      reflowColumns();restorePosition();size(input);focusDraft(draft);
+      // The same textarea keeps its selection direction, including a caret
+      // at the beginning of a backwards selection.
+      const {selectionStart:start,selectionEnd:end,selectionDirection:direction}=input;
+      input.setSelectionRange(start,end,direction);
     });
     enlarge.classList.add('enlarge');
-    tools.append(enlarge,remove,send);
+    tools.append(remove,enlarge,send);
     row.append(input,tools);
     group.append(row);
     drafts.push(draft);
+    input.addEventListener('focus',()=>{editing=draft});
     input.addEventListener('input',()=>{
       if(!drafts.includes(draft)||disposed||key!==route())return;
+      draft.expires=Date.now()+7*86400000;
       if(receipt?.draft===draft)receipt=null;
       // An edit may be undone or pasted back. Only hide the old retry action.
       if($('.retry',status))status.textContent='';
@@ -935,11 +1212,14 @@
   }
   function drop(draft:Draft) {
     if(receipt?.draft===draft)receipt=null;
+    if(editing===draft){editing=undefined;folded=false}
+    const large=draft.row.classList.contains('large');
     draft.row.remove();
     drafts=drafts.filter(d=>d!==draft);
     forgetRemovedSend(normalized(draft.input.value));
     if(!drafts.length)makeDraft();
     updateControls();save();
+    if(large&&active){reflowColumns();restorePosition()}
   }
   const awaiting=create('div','awaiting');
   awaiting.setAttribute('role','status');
@@ -956,6 +1236,7 @@
       waitingForAnswer=!!id;
       if(id&&!busy)answerTimer=window.setTimeout(()=>{
         if(!active||key!==route()||waitingId!==id||streaming())return;
+        if(!tail?.answers.length)return;
         waitingForAnswer=false;
         updateReadingState();renderTurns();updateControls();
         notify(['暂未收到回答，请检查原对话。','No reply yet. Check the original chat.']);
@@ -969,16 +1250,87 @@
     const target=stopButton();
     if(target){stoppedId=turns.at(-1)?.id||'';target.click()}
   });
+  // A single live native configuration, accessible with every draft.
+  // No cached model choice and no synthetic confirmation of tool actions.
+  const settings=create('button','settings');
+  settings.hidden=true;
+  const configSelector='button[data-testid="model-switcher-dropdown-button"],button[data-model-selector],button[data-reasoning-selector],button[data-tool-mode],button[aria-label="选择 ChatGPT 模型"],button[aria-label="Choose ChatGPT model"]';
+  function configControls(){
+    const e=editor();
+    if(!e)return [];
+    return all(configSelector).filter(b=>!b.closest('[data-app-shell-active-page="false"]')&&
+      !b.closest(selector)&&visible(b)&&(form(e).contains(b)||!!b.closest('header')));
+  }
+  settings.onclick=event=>{
+    if(!event.isTrusted||key!==route()||pending)return;
+    const controls=configControls();
+    if(!controls.length)return;
+    closeReader(false);
+    controls[0].focus({preventScroll:true});
+    // The native menus remain the source of truth, including any disabled choices.
+    if(controls.length===1&&controls[0].getAttribute('type')==='button'&&controls[0].hasAttribute('aria-haspopup'))
+      controls[0].click();
+  };
+  const needs='[data-requires-user-action="true"],[data-message-status="requires_action"],[data-testid="approval-request"],[data-testid="user-input-request"]';
+  const need=create('button','need');
+  need.hidden=true;
+  const older=create('button','older',t('加载更早的问题','Load earlier questions'));
+  older.hidden=true;
+  const historyButton=()=>currentElement('button[data-testid="load-more-messages"],button[data-load-earlier]');
+  older.onclick=event=>{
+    const target=historyButton();
+    if(event.isTrusted&&target&&target.closest('main')===main&&!target.closest('form')&&key===route())target.click();
+  };
+  // Only explicit actionable requests take precedence over a prior error.
+  function nativeNotice(selector:string){
+    return main&&all(selector,main).find(el=>!el.closest(inactive)&&el.closest('[data-td-answer],[data-td-hidden]'));
+  }
+  const configPending=()=>configControls().some(b=>b.matches('[aria-busy="true"],[data-loading="true"]'))||!!nativeNotice(needs);
+  let historyControl:El|null=null;
+  function syncHistory(){
+    older.hidden=!historyControl||(!query.value.trim()&&nav.scrollTop>2);
+  }
+  nav.addEventListener('scroll',syncHistory,{passive:true});
+  function syncNative(){
+    if(!active)return;
+    if(!settings.isConnected)dock.append(settings,need,older);
+    const controls=configControls();
+    const names=controls.map(b=>b.innerText.trim()||b.getAttribute('data-model-selector')||b.getAttribute('aria-label')||'').filter(Boolean);
+    const summary=names.join(' · ');
+    if(settings.textContent!==summary)settings.textContent=summary;
+    settings.hidden=!summary;settings.disabled=!!pending;
+    settings.title=t('所有草稿共用，在原页修改','Shared by all drafts. Change on original page');
+    const load=historyButton();
+    historyControl=load&&visible(load)&&load.closest('main')===main&&!load.closest('form')?load:null;
+    syncHistory();
+    const notice=nativeNotice(needs)||nativeNotice(failure);
+    const turn=notice&&turns.find(t=>t.answers.some(a=>a.contains(notice)));
+    const action=notice&&notice.matches(needs);
+    const old=$('.turn.needs',nav);
+    if(old?.dataset.tdTurn!==turn?.id)old?.classList.remove('needs');
+    need.hidden=!turn||!notice||!!notice.closest(inactive);
+    if(turn&&notice&&!need.hidden){
+      rows.get(turn.id)?.row.classList.add('needs');
+      const text=action?t('需要操作','Action needed'):t('查看异常','View error');
+      if(need.textContent!==text)need.textContent=text;
+      need.onclick=()=>revealNative(notice);
+    }else {need.onclick=null;old?.classList.remove('needs')}
+  }
   function updateControls() {
     const locked=busy||!!pending||waitingForAnswer;
     const message=busy ? t('正在回答，可继续写','Generating · Keep writing')
       : waitingForAnswer ? waitingLabel() : t('正在确认发送…','Confirming send…');
     if(locked&&note.textContent!==message)note.textContent=message;
-    if(drafts.length<2)folded=false;
+    // Keep the unconfirmed copy for recovery. With no other editor, offer +.
+    const echoed=receipt?.echo&&pending===receipt.draft?pending:null;
+    const available=drafts.filter(d=>d!==echoed);
+    const transfer=echoed?.row.contains(shadow.activeElement);
+    if(available.length<2)folded=false;
+    const kept=currentDraft();
     preview.hidden=!folded;
     if(folded){
-      const hidden=drafts.length-1;
-      const texts=drafts.slice(0,-1).map(d=>d.input.value.trim()).filter(Boolean);
+      const hidden=available.length-1;
+      const texts=available.filter(d=>d!==kept).map(d=>d.input.value.trim()).filter(Boolean);
       previewCount.textContent=t(hidden+' 份草稿',hidden+(hidden===1?' draft':' drafts'));
       // Keep the folded row compact while leaving room for more than one preview.
       const summary=texts.map(text=>{
@@ -989,16 +1341,18 @@
       if(previewText.textContent!==summary)previewText.textContent=summary;
     }else previewText.textContent='';
     drafts.forEach(({input,row,send},i)=>{
-      const last=i===drafts.length-1;
-      const singleBlank=(drafts.length===1||folded)&&!input.value;
+      const last=drafts[i]===(folded?kept:available.at(-1));
+      const singleBlank=(available.length===1||folded)&&!input.value&&drafts[i].quote===undefined;
+      const unquote=$<HTMLButtonElement>('.quote button',row);
+      if(unquote)unquote.disabled=pending?.input===input;
       const wasHidden=row.hidden;
-      row.hidden=folded&&!last;
-      row.classList.toggle('blank',singleBlank);
+      row.hidden=drafts[i]===echoed||(folded&&!last);
+      row.classList.toggle('multiline',input.value.includes('\n'));
       input.setAttribute('aria-label',t('问题草稿 ','Draft ')+(i+1));
       input.readOnly=pending?.input===input;
       send.disabled=locked||!input.value.trim();
       const remove=$<HTMLButtonElement>('.remove',row)!;
-      remove.hidden=singleBlank||drafts.length===1;
+      remove.hidden=singleBlank;
       remove.disabled=input.readOnly;
       const enlarge=$<HTMLButtonElement>('.enlarge',row)!;
       enlarge.hidden=singleBlank;
@@ -1006,20 +1360,126 @@
         row.classList.remove('large');enlarge.setAttribute('aria-pressed','false');
         label(enlarge,t('放大编辑','Expand editor'));
       }
-      if(i===0&&fold.parentElement!==send.parentElement)send.parentElement!.prepend(fold);
-      if(last&&add.parentElement!==send.parentElement)send.parentElement!.prepend(add);
+      if(drafts[i]===available[0]&&fold.parentElement!==send.parentElement)send.parentElement!.prepend(fold);
+      if(last&&add.parentElement!==send.parentElement)send.before(add);
       if(wasHidden&&!row.hidden)size(input);
     });
-    fold.hidden=drafts.length<2||folded;
-    add.hidden=!drafts.length||!drafts[drafts.length-1].input.value.trim();
+    fold.hidden=available.length<2||folded;
+    const addTarget=folded?kept:available.at(-1);
+    add.hidden=!!addTarget&&!addTarget.input.value.trim();
+    if(!addTarget&&echoed&&add.parentElement!==dock)dock.append(add);
+    if(transfer){
+      if(addTarget)focusDraft(addTarget);
+      else add.focus({preventScroll:true});
+    }
     if(locked && !note.isConnected) dock.append(note);
     if(locked && stopButton()){if(!stop.isConnected)dock.append(stop)}else stop.remove();
     if(!locked)note.remove();
+    if(active)settings.disabled=!!pending;
   }
 
+  // Keep the exact selection in this document only. The native composer is
+  // shared by all drafts, so invoke its quote action only for the owner.
+  type Quote={text:string;range:Range;answer:El;reply?:string};
+  const quoteButton='button[data-selection-shortcut="1"],button[data-testid="ask-chatgpt-button"],button[data-testid="quote-button"],'+
+    'button[data-testid="quote-selection"],button[aria-label="Ask ChatGPT"],button[aria-label="询问 ChatGPT"],button[aria-label="詢問 ChatGPT"]';
+  const quoteControl=(el:El)=>!el.hasAttribute('data-selection-shortcut')||
+    /^(询问|詢問|Ask)\s*ChatGPT$/i.test(el.innerText.trim());
+  const quoteMarker='[data-annotation-attachment],[data-testid="composer-quote"],[data-testid="quoted-message"],[data-composer-quote],'+
+    '[data-testid="quote-preview"],[data-testid="remove-quote-button"],button[aria-label="Remove quote"],button[aria-label="移除引用"]';
+  function nativeQuote(e:El){
+    const root=e.closest('#thread-bottom-container,footer[data-ds-composer]')||form(e);
+    const marker=$(quoteMarker,root);
+    return marker?.matches('button:not([data-annotation-attachment])')?marker.parentElement:marker;
+  }
+  const missingQuote=()=>t('请重新选择引文','Select the quote again');
+  function showQuote(d:Draft,value:Quote|null|undefined){
+    d.quote=value;
+    $('.quote',d.row)?.remove();
+    if(value===undefined)return;
+    const box=create('div','quote'),text=create('span','',value?.text||missingQuote());
+    text.dir='auto';text.title=text.textContent!;
+    const remove=button(['移除引用','Remove quote'],'M6 6l12 12M6 18L18 6',()=>{
+      if(!active||pending===d||!drafts.includes(d)||route()!==key)return;
+      d.expires=Date.now()+7*86400000;showQuote(d,undefined);updateControls();save();focusDraft(d);
+    });
+    box.append(text,remove);d.row.prepend(box);
+  }
+  function selectedAnswer(){
+    const selection=window.getSelection();
+    if(!selection?.rangeCount||selection.isCollapsed)return;
+    const range=selection.getRangeAt(0).cloneRange(), text=range.toString().trim();
+    const turn=turns.find(t=>t.id===selected);
+    const answer=turn?.answers.find(el=>el.contains(range.commonAncestorContainer));
+    if(answer&&text)return {range,text,answer,reply:turn?.replyId};
+  }
+  let pressedQuote:Quote|undefined;
+  document.addEventListener('pointerdown',event=>{
+    pressedQuote=active&&event.isTrusted&&event.target instanceof Element&&event.target.closest(quoteButton)
+      ?selectedAnswer():undefined;
+  },{...listen,capture:true});
+  document.addEventListener('click',event=>{
+    const previous=pressedQuote;pressedQuote=undefined;
+    if(!active||!event.isTrusted||!(event.target instanceof Element))return;
+    const control=event.target.closest<HTMLButtonElement>(quoteButton);
+    if(!control||!quoteControl(control)||control.disabled||control.closest('form')||!visible(control))return;
+    const quote=selectedAnswer()||(event.detail?previous:undefined);
+    const d=drafts.slice().reverse().find(d=>d!==pending&&!d.input.readOnly);
+    const e=editor();
+    if(!quote||!d||!e||!boundComposer(e)||occupied(e)||nativeQuote(e)){
+      closeReader(false);return;
+    }
+    event.preventDefault();event.stopImmediatePropagation();
+    window.getSelection()?.removeAllRanges();
+    folded=false;
+    d.expires=Date.now()+7*86400000;showQuote(d,quote);updateControls();save();
+    if(!panelOpen)setPanel(true);
+    focusDraft(d);
+  },{...listen,capture:true});
+  function quoteMatches(e:El,d:Draft){
+    const chip=nativeQuote(e);
+    if(d.quote===undefined)return !chip;
+    if(!d.quote||!chip)return false;
+    const clean=(s:string)=>s.trim().replace(/\s+/gu,' ');
+    const expected=clean(d.quote.text);
+    return clean(chip.textContent||'')===expected ||
+      (chip.hasAttribute('data-annotation-attachment')&&all('span',chip).some(part=>clean(part.textContent||'')===expected));
+  }
+  async function attachQuote(e:El,d:Draft,current:()=>boolean){
+    const q=d.quote, selection=window.getSelection();
+    if(!q||!selection||!q.answer.isConnected||!visible(q.answer)||
+      !q.answer.contains(q.range.commonAncestorContainer)||q.range.toString().trim()!==q.text||
+      !turns.some(t=>t.id===selected&&t.replyId===q.reply&&t.answers.includes(q.answer)))return false;
+    selection.removeAllRanges();selection.addRange(q.range.cloneRange());
+    if(q.answer.hasAttribute('data-transcript-key')){
+      const rect=q.range.getBoundingClientRect();
+      q.range.startContainer.parentElement?.dispatchEvent(new MouseEvent('mouseup',
+        {bubbles:true,clientX:rect.right,clientY:rect.top+rect.height/2}));
+    }
+    try{
+      // Wait for the website's selection toolbar. Never click an ambiguous
+      // button or turn a missing native quote into a plain text prefix.
+      for(let i=0;i<20;i++){
+        await delay(35);
+        if(!current()||!boundComposer(e)||occupied(e)||nativeQuote(e)||selectedAnswer()?.text!==q.text)return false;
+        const controls=all(quoteButton).filter(c=>quoteControl(c)&&visible(c)&&!c.closest('form')&&!c.matches(':disabled,[aria-disabled="true"]'));
+        if(controls.length!==1)continue;
+        controls[0].click();
+        for(let j=0;j<24;j++){
+          await delay(35);
+          if(!current()||!boundComposer(e)||occupied(e))return false;
+          if(quoteMatches(e,d))return true;
+        }
+        return false;
+      }
+      return false;
+    }finally{
+      if(selectedAnswer()?.text===q.text)selection.removeAllRanges();
+    }
+  }
   function hasAttachments(e:El){
     const owner=form(e);
-    if($('[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment]',owner))return true;
+    if($('[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment],[data-composer-attachment-pill]:not([data-annotation-attachment])',owner))return true;
     // The form attribute also associates controls outside the form subtree.
     const fields=owner instanceof HTMLFormElement?owner.elements:all('input[type="file"]',owner);
     return [...fields].some(field=>field instanceof HTMLInputElement&&field.type==='file'&&field.files?.length);
@@ -1029,7 +1489,7 @@
     || !!e.closest('[inert],[aria-busy="true"],[aria-readonly="true"]')
     || (!(e instanceof HTMLTextAreaElement)&&!e.isContentEditable)
     || !!$('[data-recording="true"],[data-testid="stop-recording-button"]',form(e));
-  const occupied=(e:El)=>!!(e instanceof HTMLTextAreaElement?e.value:e.textContent)||hasAttachments(e)||unavailable(e);
+  const occupied=(e:El)=>(!!(e instanceof HTMLTextAreaElement?e.value:e.textContent)&&!onlySuggestion(e))||hasAttachments(e)||unavailable(e);
   const sendNotice=create('div','send-notice');
   sendNotice.setAttribute('role','status');
   shadow.append(sendNotice);
@@ -1076,11 +1536,49 @@
       return true;
     } finally {nativeInsert=false;composer?.removeAttribute('data-td-insert')}
   }
+  // The website keeps ownership of attachments, model selection and
+  // dictation. A handoff never presses a button or discards a local draft.
+  type Handoff={draft:Draft;native:El;text:string;from:string;before:Stamp[]};
+  let handoff:Handoff|undefined;
+  function continueNative(){
+    const d=currentDraft(),e=editor();
+    if(!e||!active||!boundComposer(e))return;
+    if(d&&d.input.value.trim()&&d.quote===undefined&&!occupied(e)&&!nativeQuote(e)
+      &&!pending&&!busy&&!waitingForAnswer&&!uncertain.get(key)?.has(normalized(d.input.value))){
+      const text=d.input.value;
+      if(insert(e,text)&&boundComposer(e)){
+        const copy=withoutSuggestion(e);
+        if(normalized(copy?promptText(copy):content(e))===normalized(text))
+          handoff={native:e,draft:d,text,from:key,before:turns.map(stamp)};
+      }
+    }
+    closeReader(false);editor()?.focus();
+    if(d?.quote!==undefined)reportSend(['引用保留在草稿中','Quote kept in the draft']);
+  }
+  function nativeSendIntent(event:Event){
+    const h=handoff;
+    if(!h||active||!event.isTrusted||!event.target||!(event.target instanceof Element))return;
+    const e=h.native;
+    if(event instanceof MouseEvent){
+      const button=nativeSubmit(e);
+      if(!button||event.target.closest('button')!==button)return;
+    }
+    if(event instanceof KeyboardEvent&&(event.key!=='Enter'||event.isComposing||event.shiftKey||event.target!==e))return;
+    if(h.from!==route()||editor()!==e||!form(e).contains(event.target)||!content(e)||
+       h.draft.input.value!==h.text||identity(key)!==account)return;
+    // A user can also modify text in the native editor. Match the final
+    // submitted text and the unchanged local source independently.
+    receipt={...h,nativeText:content(e)};
+    const values=uncertain.get(key)??new Set<string>();
+    values.add(normalized(h.text));uncertain.set(key,values);save();
+  }
+  for(const name of ['click','keydown','submit'])
+    document.addEventListener(name,nativeSendIntent,{...listen,capture:true});
   // Only the original document can reconcile a click interrupted by closing
   // the reader. A reload retains the retry warning, never this evidence.
   type Stamp=Pick<Turn,'id'|'promptId'|'question'|'replyId'>;
   const stamp=({id,promptId,question,replyId}:Turn):Stamp=>({id,promptId,question,replyId});
-  let receipt:{draft:Draft;text:string;from:string;before:Stamp[];native:El;echo?:Stamp}|null=null;
+  let receipt:{draft:Draft;text:string;from:string;before:Stamp[];native:El;nativeText?:string;echo?:Stamp}|null=null;
   function reconcile(next:Turn[]){
     if(!receipt)return;
     const {draft,text,from,before,native,echo}=receipt;
@@ -1094,7 +1592,7 @@
         ||turn.question!==next[i].question||turn.replyId!==next[i].replyId)
       ||(echo&&(!appended||echo.id!==last.id||(echo.promptId&&echo.promptId!==last.promptId)
         ||(echo.replyId&&echo.replyId!==last.replyId)))
-      ||(appended&&normalized(last.question)!==normalized(text))){
+      ||(appended&&normalized(last.question)!==normalized(receipt.nativeText??text))){
       receipt=null;
       return;
     }
@@ -1105,7 +1603,7 @@
     if(pending||last.response!=='ready'||!last.promptId||!last.replyId||occupied(native)
       ||before.some(t=>t.promptId===last.promptId||t.replyId===last.replyId)
       ||!uncertain.get(from)?.has(normalized(text)))return;
-    receipt=null;
+    receipt=null;handoff=undefined;
     const items=uncertain.get(from)!;
     items.delete(normalized(text));
     if(!items.size)uncertain.delete(from);
@@ -1114,6 +1612,11 @@
   }
   // A manual native submission while the reader is closed is ambiguous.
   function nativeAction(event:Event){
+    if(!active&&handoff&&event.type==='input'&&event.target===handoff.native&&!content(handoff.native))handoff=undefined;
+    if(!active&&receipt?.nativeText){
+      if(event.type==='input'&&event.target===receipt.native&&content(receipt.native))receipt=null;
+      return;
+    }
     if(!active&&receipt&&event.target instanceof Node&&form(receipt.native).contains(event.target)
       &&(event.type==='submit'||event.isTrusted||content(receipt.native)))receipt=null;
   }
@@ -1124,7 +1627,7 @@
     const text=d.input.value, e=editor(), from=key;
     if(!validReader() || !active || !drafts.includes(d) || !text.trim() || pending || streaming() || waitingForAnswer || busy || from!==route())return;
     if(!navigator.onLine) {
-      notify(['网络已断开，草稿已保留。恢复连接后请手动发送。','Offline. Draft kept. Send manually when back online.']);
+      notify(offline);
       return;
     }
     const value=normalized(text);
@@ -1145,7 +1648,10 @@
     if($('.retry',status))status.textContent='';
     const attempt=++sendAttempt;
     const current=()=>attempt===sendAttempt && !disposed && active && key===from && route()===from && pending===d;
-    if(!e||!boundComposer(e)||occupied(e)) {
+    if(configPending()){
+      notify(['请先完成原页操作','Complete the action on the original page first']);return;
+    }
+    if(!e||!boundComposer(e)||occupied(e)||nativeQuote(e)) {
       notify(['请查看原输入框。草稿已保留。','Check the original composer. Your draft is safe.']);
       return;
     }
@@ -1153,6 +1659,14 @@
     const lastId=turns.at(-1)?.id;
     const previous=new Set(turns.map(x=>x.id));
     try {
+      if(d.quote!==undefined && !await attachQuote(e,d,current)){
+        if(current()){
+          if(nativeQuote(e)||occupied(e))closeReader(false);
+          else notify(['请回到引用的回答重新选择，或移除引用。','Reselect the passage in its reply or remove the quote.']);
+        }
+        return;
+      }
+      if(!current()||!quoteMatches(e,d)||streaming()||!navigator.onLine)return;
       if(!insert(e,text)){
         if(current())closeReader(false);
         return;
@@ -1160,11 +1674,15 @@
       // Inserting must not leave the caret in the hidden site composer.
       d.input.focus({preventScroll:true});
       if(document.activeElement===e) e.blur();
+      // A throttled tab can stretch 32 short polls into several seconds.
+      // Bound the wait for a usable native control, not the website's reply.
+      const deadline=performance.now()+1500;
       for(let i=0;i<32;i++) {
         await delay(45);
         if(!current())return;
+        if(performance.now()>deadline)break;
         const send=nativeSubmit(e);
-        if(!boundComposer(e)||streaming()||hasAttachments(e)||unavailable(e)
+        if(!boundComposer(e)||!quoteMatches(e,d)||streaming()||configPending()||hasAttachments(e)||unavailable(e)
           ||normalized(content(e))!==value||d.input.value!==text||!navigator.onLine||turns.at(-1)?.id!==lastId)break;
         if(!send||isStop(send)||!visible(send)||send.disabled||send.getAttribute('aria-disabled')==='true')continue;
         const unresolved=uncertain.get(from)??new Set<string>();
@@ -1190,7 +1708,8 @@
             unresolved.delete(value);
             if(!unresolved.size)uncertain.delete(from);
             const shouldFocus=window.getSelection()?.isCollapsed!==false &&
-              (document.activeElement===e||document.activeElement===document.body||d.row.contains(shadow.activeElement));
+              (document.activeElement===e||document.activeElement===document.body||d.row.contains(shadow.activeElement)
+                ||(shadow.activeElement===add&&add.parentElement===dock));
             const index=drafts.indexOf(d);
             pending=null;drop(d);
             if(shouldFocus)focusDraft(drafts[Math.min(index,drafts.length-1)]);
@@ -1222,7 +1741,7 @@
     row.type='button';row.dataset.tdTurn=id;row.dir='auto';
     row.append(heading);
     row.onclick=()=>{
-      if(id!==selected)choose(id);
+      jump(id);
       if(narrow){resetSearch();setPanel(false)}
     };
     const expand=create('button','expand');
@@ -1261,7 +1780,7 @@
   function measureCards() {
     if(!active||aside.hidden)return;
     // A streaming answer or a draft growing by one line need not reflow every card.
-    const metric=nav.clientWidth-2*Math.round(parseFloat(getComputedStyle(nav).paddingLeft))+(innerHeight>800?1000:0);
+    const metric=nav.clientWidth-2*parseFloat(getComputedStyle(nav).paddingLeft);
     const dirty=[...rows.values()].filter(r=>!r.card.hidden&&r.measured!==metric&&!deferredCards.has(r.card));
     if(!dirty.length)return;
     const full=dirty.map(({card})=>card.classList.contains('full'));
@@ -1320,6 +1839,7 @@
     if(unreadTarget&&newest.textContent!==text){newest.textContent=text;label(newest,text)}
   }
   nav.addEventListener('scroll',()=>updateUnread(),{passive:true});
+  const previews=new WeakMap<El,HTMLImageElement>();
   function renderTurns(focus=false) {
     const ids=new Set(turns.map(turn=>turn.id));
     // Older messages may be loaded above the viewport. Anchor to the list the
@@ -1334,6 +1854,7 @@
         }
       }
     }
+    if(previousRead&&!ids.has(previousRead.id))clearJump();
     let remeasure=focus;
     for(const [id,{card}] of rows) if(!ids.has(id)) {
       card.remove();rows.delete(id);unseen.delete(id);positions.delete(id);remeasure=true;
@@ -1342,6 +1863,27 @@
       let parts=rows.get(id);
       if(!parts) {parts=createCard(id);rows.set(id,parts)}
       const {card,row,heading}=parts;
+      const user=turns[i].user;
+      const photo=$<HTMLImageElement>('[data-user-message-bubble] img[src],.whitespace-pre-wrap img[src],img[data-attachment]',user);
+      let material=$<HTMLButtonElement>('.material',card);
+      if(photo||$('[data-file-name],a[download],[data-annotation-attachment]',user)){
+        if(!material){material=create('button','material');card.append(material)}
+        material.onclick=()=>revealNative(user);
+        const title=photo?t('查看原图','View image'):t('查看原件','View source');
+        // Reuse pixels already displayed by ChatGPT. Do not re-request an
+        // attachment URL or copy its signed address to the question card.
+        if(material.textContent!==title||previews.get(material)!==(photo||undefined)){
+          material.replaceChildren(title);
+          if(photo&&photo.complete&&photo.naturalWidth){
+            const thumb=create('canvas');
+            thumb.width=76;thumb.height=64;thumb.setAttribute('aria-hidden','true');
+            const scale=Math.max(76/photo.naturalWidth,64/photo.naturalHeight);
+            const w=photo.naturalWidth*scale,h=photo.naturalHeight*scale;
+            thumb.getContext('2d')?.drawImage(photo,(76-w)/2,(64-h)/2,w,h);
+            material.prepend(thumb);previews.set(material,photo);
+          }else previews.delete(material);
+        }
+      }else material?.remove();
       if(nav.children[i]!==card)nav.insertBefore(card,nav.children[i]||null);
       if(parts.question!==question) {
         parts.question=question;heading.textContent=question;parts.measured=0;remeasure=true;
@@ -1360,18 +1902,19 @@
     });
     const title=turns.find(x=>x.id===selected)?.question??'';
     if(pickText.textContent!==title)pickText.textContent=title;
-    if(remeasure){filterQuestions();measureCards()}
+    if(remeasure||query.value.trim()){filterQuestions();measureCards()}
     if(anchor && !anchor.card.hidden)nav.scrollTop+=anchor.card.getBoundingClientRect().top-anchor.top;
     if(focus)revealSelected();
     updateUnread();
   }
   function show() {
+    const showing=turns.find(t=>t.id===selected)?.answers;
     for (const turn of turns) {
       if(turn.user.hasAttribute('data-td-answer'))tag(turn.user,'answer',false);
       tag(turn.user,'hidden');
       for (const answer of turn.answers) {
-        tag(answer,'hidden',turn.id!==selected);
-        tag(answer,'answer',turn.id===selected);
+        tag(answer,'hidden',turn.answers!==showing);
+        tag(answer,'answer',turn.answers===showing);
       }
     }
     updateReadingState();
@@ -1383,15 +1926,60 @@
     if(!awaiting.hidden)awaiting.textContent=view===turns.at(-1)&&waitingForAnswer
       ? waitingLabel() : t('暂未收到回答，请检查原对话。','No reply yet. Check the original chat.');
   }
+  // One reversible jump, not a second history stack.
+  let previousRead:{id:string;top:number;position?:Place}|undefined;
+  const back=button(['返回刚才的段落','Back to previous passage'],
+    'M9 5l-6 6 6 6M3 11h11a6 6 0 0 1 6 6v2',()=>{
+      const target=previousRead;
+      if(!target||!rows.has(target.id))return;
+      resetSearch();
+      choose(target.id);
+      if(target.position)positions.set(target.id,target.position);
+      else positions.delete(target.id);
+      restorePosition();
+      nav.scrollTop=target.top;
+      clearJump();
+      if(narrow)setPanel(false);
+      else rows.get(selected)?.row.focus({preventScroll:true});
+    });
+  back.classList.add('back');
+  function clearJump(){
+    previousRead=undefined;back.remove();
+    CSS.highlights?.delete('turndeck-passage');
+  }
+  function jump(id:string){
+    const match=answerHits.get(id);
+    if(!match&&id===selected)return;
+    rememberPosition();
+    const distance=Math.abs(turns.findIndex(t=>t.id===id)-turns.findIndex(t=>t.id===selected));
+    clearJump();
+    if(match||distance>1||beforeSearch||unseen.has(id)){
+      previousRead={id:selected,top:beforeSearch?.top??nav.scrollTop,position:positions.get(selected)};
+      dock.prepend(back);
+    }
+    if(id!==selected)choose(id);
+    if(match&&scroller&&match.startContainer.isConnected&&!match.collapsed){
+      const box=match.getBoundingClientRect(),view=scroller.getBoundingClientRect();
+      if(!box.height)return;
+      scroller.scrollTop+=box.top-view.top-Math.min(140,view.height*.28);
+      rememberPosition();
+      if(typeof Highlight!=='undefined')CSS.highlights?.set('turndeck-passage',new Highlight(match));
+    }
+  }
   function choose(id:string) {
     if(!active||!scroller)return;
     rememberPosition();
+    pauseFollow();
     const previous=selected;
-    selected=id;
+    const tail=turns.at(-1);
+    if(tail?.id===id)leftReply=undefined;
+    else if(tail?.id===previous&&tail?.response==='ready')
+      leftReply={id:previous,text:replyText(tail)};
+    selected=id;saveLater();
     unseen.delete(id);
     // Switching answers only changes the old and new views. Reconcile the
     // complete list on transcript changes, never on every navigation click.
-    if(previous && rows.has(previous) && rows.has(id)){
+    if(previous && rows.has(previous) && rows.has(id)&&turns.find(t=>t.id===previous)?.answers!==turns.find(t=>t.id===id)?.answers){
       for(const turn of turns)if(turn.id===previous||turn.id===id){
         for(const answer of turn.answers){
           tag(answer,'hidden',turn.id!==id);
@@ -1443,16 +2031,21 @@
     if(available<310||innerHeight<340)return null;
     const compact=innerWidth<720||available<724;
     const max=Math.min(480,available-470);
-    const preferred=customWidth||Math.min(386,Math.max(290,innerWidth*.2475));
+    // At most one quarter of the window, less if native history takes a large share.
+    const preferred=customWidth||Math.max(254,Math.min(386,innerWidth*.25,available*.31));
     const width=compact?Math.min(356,available-44):Math.round(Math.min(max,preferred));
-    const chrome=$('[data-ds-top-chrome]') || $('header',root);
+    const chrome=currentElement('[data-ds-top-chrome],header[data-app-shell-titlebar]') || $('header',root);
     const top=chrome?Math.min(84,Math.max(0,Math.round(chrome.getBoundingClientRect().bottom))):0;
     return {left,width,top,compact,max};
   }
+  let compactFocus:HTMLButtonElement|undefined;
   function geometry() {
     const area=main&&layout(main);
     if(!area)return false;
-    const {left,width,top,compact,max}=area;
+    const {left,top,compact,max}=area;
+    const writing=drafts.some(d=>!d.row.hidden&&d.row.classList.contains('large'));
+    const width=writing?Math.max(area.width,Math.min(680,innerWidth-left-(compact?44:420))):area.width;
+    const focus=shadow.activeElement;
     if(!active){widePanelOpen=true;panelOpen=!compact}
     else if(narrow!==compact){
       const editing=shadow.activeElement instanceof HTMLTextAreaElement||shadow.activeElement===query;
@@ -1488,6 +2081,24 @@
     bar.hidden=!narrow;
     collapse.hidden=narrow||!panelOpen;
     utility.hidden=false;
+    if(active&&narrow&&!panelOpen&&(aside.contains(focus)||focus===restore)){
+      compactFocus=focus instanceof HTMLButtonElement&&nav.contains(focus)?focus:undefined;
+      pick.focus({preventScroll:true});
+    }
+    if(active&&!narrow&&(bar.contains(focus)||focus===dismiss)){
+      if(!panelOpen)restore.focus({preventScroll:true});
+      else {
+        // Resizing can hide a disclosure, and the selected question may be
+        // filtered out or off screen. Preserve the list position and answer.
+        measureCards();
+        const target=compactFocus??rows.get(selected)?.row;
+        const rect=target?.getBoundingClientRect(),box=nav.getBoundingClientRect();
+        if(rect&&rect.bottom>box.top+12&&rect.top<box.bottom-12)target?.focus({preventScroll:true});
+        else if(!search.hidden)query.focus({preventScroll:true});
+        else $('.turn',listAnchor()?.card??nav)?.focus({preventScroll:true});
+      }
+    }
+    if(!active||!narrow||panelOpen)compactFocus=undefined;
     if(active&&scroller)restorePosition();
     return true;
   }
@@ -1508,42 +2119,121 @@
     } else if(narrow)pick.focus({preventScroll:true});
     else restore.focus({preventScroll:true});
   }
-  function resizeReader(){
-    if(active&&!geometry())closeReader(false);
-    if(active) {
-      measureCards();
-      for(const d of drafts)size(d.input);
-      const focused=drafts.find(d=>d.input===shadow.activeElement);
-      if(focused)focusDraft(focused);
-      updateUnread();
+  // On a long thread, changing the line count of earlier questions can move
+  // the current card by several screens. Anchor the question being browsed,
+  // even when the user has deliberately scrolled away from the selected one.
+  function listAnchor(){
+    if(aside.hidden||nav.scrollTop<1)return;
+    const box=nav.getBoundingClientRect();
+    const card=rows.get(selected)?.card,rect=card?.getBoundingClientRect();
+    if(card&&rect&&rect.top>=box.top&&rect.top<box.bottom-22)return {card,y:rect.top-box.top};
+    for(const dy of [8,24]){
+      const hit=shadow.elementFromPoint(box.left+box.width/2,box.top+dy)?.closest<El>('.card');
+      if(hit)return {card:hit,y:hit.getBoundingClientRect().top-box.top};
     }
+  }
+  function reflowColumns(){
+    const anchor=listAnchor();
+    if(!geometry()){closeReader(false);return}
+    measureCards();
+    for(const d of drafts)size(d.input);
+    const focused=drafts.find(d=>d.input===shadow.activeElement);
+    if(focused)focusDraft(focused);
+    if(anchor&&!aside.hidden){
+      const rect=anchor.card.getBoundingClientRect();
+      nav.scrollTop+=rect.top-nav.getBoundingClientRect().top-Math.max(anchor.y,22-rect.height);
+    }
+    updateUnread();
+  }
+  function resizeReader(){
+    if(active)reflowColumns();
     schedule();
   }
-  function open(){
+  // The reader may resume once per visit. A temporary fallback or a native
+  // edit must not start a loop in which both composers fight over focus.
+  let preferSplit=false, viewReady=false, mayResume=true, viewRevision=0;
+  // A preference or bookmark read must never hold the entire native entry hostage.
+  async function readMetadata<T>(request:Promise<T>|undefined){
+    let timer=0;
+    try{
+      return await Promise.race([request,new Promise<undefined>(resolve=>{
+        timer=window.setTimeout(()=>resolve(undefined),350);
+      })]);
+    }finally{clearTimeout(timer)}
+  }
+  async function view(split?:boolean){
+    const revision=++viewRevision;
+    if(split!==undefined)preferSplit=split;
+    try{
+      const saved=await readMetadata(runtime?.sendMessage({op:'view',split}));
+      if(revision===viewRevision&&typeof saved==='boolean')preferSplit=saved;
+    }catch{/* Continue in this tab when the browser storage is unavailable. */}
+    if(revision===viewRevision&&!disposed){viewReady=true;schedule()}
+  }
+  // Read only explicit account markers, never display names, message text,
+  // cookies or session credentials. An unidentifiable account is page-only.
+  function identity(path:string){
+    if(!path)return '';
+    if(new URLSearchParams(location.search).get('temporary-chat')==='true' ||
+      currentElement('main[data-temporary-chat="true"],form[data-temporary-chat="true"]'))return 'temporary';
+    if(path.startsWith('/uc/')||currentElement('form[data-logged-out]:not([data-logged-out="false"])'))return 'guest';
+    const marker=currentElement('[data-testid="accounts-profile-button"],[data-testid="profile-button"],#accounts-profile-button');
+    const uid=html.dataset.themeUserId || marker?.dataset.userId || marker?.querySelector<El>('[data-user-id]')?.dataset.userId ||
+      $('meta[name="user-id"]')?.getAttribute('content') || html.dataset.userId || document.body.dataset.userId;
+    if(!uid || !/^[\w-]{6,128}$/.test(uid))return '';
+    const workspace=html.dataset.themeAccountId||marker?.dataset.workspaceId||html.dataset.workspaceId||'';
+    return JSON.stringify([uid,workspace]);
+  }
+  let account='',scope:string|undefined;
+  const recoverable=()=>account==='guest'||!!scope;
+  async function identify(user:string,path:string,epoch:number){
+    if(!user.startsWith('['))return;
+    try{
+      const bytes=new TextEncoder().encode(JSON.stringify([user,path]));
+      const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+      if(disposed||epoch!==scopeEpoch||account!==user||path!==key)return;
+      scope=Array.from(digest,x=>x.toString(16).padStart(2,'0')).join('');
+      const records=await readMetadata(runtime?.sendMessage({op:'place',scope,key:path}));
+      if(epoch===scopeEpoch&&Array.isArray(records))bookmarks=records as Bookmark[];
+    }finally{
+      if(epoch===scopeEpoch){identifying=false;schedule()}
+    }
+  }
+  let scopeEpoch=0,identifying=false;
+
+  // Opening the same untouched page should not quantize a text anchor
+  // again. Only re-sample after the native reading position has moved.
+  let followOriginal=false,originalOffset=0,originalWindow=0;
+  function open(automatic=false){
     if(active||disposed)return;
     const e=editor();
-    main=$('main[data-slot="conversation"],main#main,main');
+    main=conversation();
     if(!main||!e||!surface(main,e,key,true)){entry.hidden=true;return}
     const next=collect(main);
-    if(!next.length||!next.some(x=>x.answers.length)) {
+    if(!next.length) {
       entry.hidden=true;
       return;
     }
-    reconcile(next);
+    reconcile(next);handoff=undefined;
     replaceTurns(next);
     const oldScroll=findScroll(turns[0].user);
     useDoc=!oldScroll || oldScroll===main;
     scroller=useDoc?main:oldScroll;
     if(!scroller || !geometry()){entry.hidden=true;return}
-    label(entry,t('按问题阅读 · Turndeck','Read by question · Turndeck'));
     savedX=Math.max(0,Math.round(main.getBoundingClientRect().left));
     originalDocY=window.scrollY;
     beforeScroll=scroller.scrollTop;
     beforeLeft=scroller.scrollLeft;
-    const selectedBefore=turns.find(turn=>turn.id===selected);
+    const moved=followOriginal&&(Math.abs(beforeScroll-originalOffset)>1||Math.abs(window.scrollY-originalWindow)>1);
+    const direct=location.hash.slice(1)||new URLSearchParams(location.search).get('message_id');
+    const explicit=direct&&turns.find(t=>[t.promptId,t.replyId,t.id].includes(direct));
+    const last=bookmarks[0];
+    const resumed=!direct&&!selected&&last&&turns.find(t=>t.promptId===last[0]&&version(t)===last[1]);
+    if(resumed)positions.set(resumed.id,bookmarkPlace(resumed,last));
+    const selectedBefore=explicit||resumed||(!moved&&turns.find(turn=>turn.id===selected));
     const viewport=oldScroll?.getBoundingClientRect()??
       new DOMRect(savedX,layout(main)?.top??0,innerWidth-savedX,innerHeight);
-    const visibleStart=Math.max(0,viewport.top);
+    const visibleStart=Math.max(0,viewport.top,layout(main)?.top??0);
     const initial=selectedBefore || turns.find(turn=>[turn.user,...turn.answers].some(el=>{
       const b=el.getBoundingClientRect();
       return b.bottom>visibleStart+12&&b.top<Math.min(viewport.bottom,innerHeight);
@@ -1556,12 +2246,13 @@
         positions.set(initial.id,{y,left:beforeLeft,anchor});
       }
     }
-    active=true;
+    active=true;followOriginal=false;mayResume=false;
+    if(!automatic)void view(true);
     trackSidebar();
     html.dataset.tdActive=useDoc?'document':'classic';
     tag(main,useDoc?'document':'classic');
     tag(scroller,'scroll');
-    composer=e.closest('footer[data-ds-composer],#thread-bottom-container')||form(e);
+    composer=e.closest('[data-thread-composer-backdrop],footer[data-ds-composer],#thread-bottom-container')||form(e);
     tag(composer,'form');
     entry.hidden=true;sendNotice.textContent='';
     busy=streaming();syncWaiting();watchReply();
@@ -1569,20 +2260,25 @@
     for(const d of drafts)size(d.input);
     selected='';
     choose(initial.id);
-    if(narrow)pick.focus({preventScroll:true});
-    else rows.get(selected)?.row.focus({preventScroll:true});
+    if(!automatic){
+      if(narrow)pick.focus({preventScroll:true});
+      else rows.get(selected)?.row.focus({preventScroll:true});
+    }
     scroller.addEventListener('scroll',rememberPosition,{passive:true});
     if(scroller.scrollTop>0){appliedScroll=-1;rememberPosition()}
     revealSelected();
     updateControls();
+    syncNative();
     if(content(e))notify(['原输入框已有内容，返回原界面可继续编辑','Your native draft is preserved in the original view.']);
   }
   function closeReader(focus:boolean) {
     if(!active)return;
+    pauseFollow();storePlace();clearTimeout(placeTimer);
     if(pending&&receipt&&main)reconcile(collect(main));
     rememberPosition();
     scroller?.removeEventListener('scroll',rememberPosition);
     appliedScroll=-1;
+    followOriginal=focus;
     active=false;finishResize();streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
     watchedSidebar?.removeAttribute('data-td-edge');watchedSidebar=null;
     clearTimeout(answerTimer);waitingForAnswer=false;waitingId='';awaiting.hidden=true;
@@ -1596,7 +2292,7 @@
     scroller?.style.removeProperty('--td-space');
     for(const prop of ['--td-left','--td-top','--td-bg','--td-bottom','--td-gutter'])html.style.removeProperty(prop);
     aside.hidden=utility.hidden=bar.hidden=shade.hidden=restore.hidden=true;
-    menu(false);resetSearch();entry.hidden=false;
+    menu(false);clearJump();leftReply=undefined;resetSearch();entry.hidden=false;
     if(scroller?.isConnected && route()===key) {
       scroller.scrollLeft=beforeLeft;
       scroller.scrollTop=beforeScroll;
@@ -1613,9 +2309,10 @@
           place?.y&&current.answers.length?current.answers[0].getBoundingClientRect().top+place.y:
           current.user.getBoundingClientRect().top-8;
         scroll.scrollBy({top:target-top,behavior:'instant'});
+        originalOffset=scroller.scrollTop;originalWindow=window.scrollY;
       }
     }
-    if(focus) entry.focus({preventScroll:true});
+    if(focus){void view(false);entry.focus({preventScroll:true})}
     main=scroller=composer=null;
     if(pending&&route()===key)reportSend(uncertain.get(key)?.has(normalized(pending.input.value))?unconfirmed:
       ['尚未发送，草稿已保留。请查看原输入框。','Not sent. Draft kept. Check the original composer.']);
@@ -1633,13 +2330,15 @@
       label(b,name);
       if(choices.contains(b))b.lastChild!.nodeValue=name;
     }
+    entry.removeAttribute('title');
     aside.setAttribute('aria-label',t('本次对话','Current conversation'));
     nav.setAttribute('aria-label',t('本次对话的问题','Questions in this conversation'));
     handle.title=t('拖动调整宽度，双击复原','Drag to resize, double click to reset');
     handle.setAttribute('aria-label',handle.title);
-    query.placeholder=t('查找问题','Find a question');
+    query.placeholder=t('查找问题和回答','Find questions and answers');
     query.setAttribute('aria-label',query.placeholder);
-    empty.textContent=t('没有匹配的问题','No matching questions');
+    empty.textContent=t('已加载内容中未找到','Not found in loaded messages');
+    older.textContent=t('加载更早的问题','Load earlier questions');
     undo.textContent=t('撤销删除','Undo removal');
     retryRead.textContent=t('重新读取此前草稿','Retry loading drafts');
     if(sendNotice.textContent)sendNotice.textContent=t(...noticeCopy);
@@ -1648,11 +2347,14 @@
       const retry=$('.retry',status);
       if(retry)retry.textContent=t('仍要发送','Send anyway');
     }
-    for(const {input,row} of [...drafts,...removed.map(item=>item.draft)]){
+    for(const {input,row,quote} of [...drafts,...removed.map(item=>item.draft)]){
+      describeRetention(input);
       if(!row.isConnected)for(const b of row.querySelectorAll('button')){
         const words=titles.get(b);
         if(words)label(b,t(...words));
       }
+      const missing=$('.quote span',row);
+      if(missing&&!quote)missing.textContent=missing.title=missingQuote();
       input.placeholder=t('继续提问…','Ask a follow-up…');
       if(row.classList.contains('large'))label($<HTMLButtonElement>('.enlarge',row)!,t('收起编辑','Shrink editor'));
     }
@@ -1666,9 +2368,24 @@
     if(disposed||!validReader())return;
     try {
       const path=route();
-      if(key!==path) {
-        receipt=null;closeReader(false);sendNotice.textContent='';
-        forgetRemoval();
+      const user=identity(path);
+      if(key!==path || account!==user) {
+        const switched=account!==user;
+        const changing=key!==path;
+        const reopen=active&&!changing&&!pending;
+        // A hop through the empty home route does not prove the transcript
+        // has changed. Keep its binding until the next surface is coherent.
+        if(switched||!recoverable()){
+          known.clear();deadlines.clear();pageOnly.clear();quotedRows.clear();unreadable.clear();uncertain.clear();
+        }
+        if(!switched)storePlace();
+        bookmarks=[];account=user;scope=undefined;scopeEpoch++;
+        identifying=user.startsWith('[');
+        if(identifying)void identify(user,path,scopeEpoch).catch(()=>{});
+        mayResume=changing||reopen||mayResume;
+        if(changing){viewReady=false;void view()}
+        receipt=null;handoff=undefined;pressedQuote=undefined;closeReader(false);sendNotice.textContent='';
+        forgetRemoval();editing=undefined;followOriginal=false;
         key=path;readEpoch++;selected='';waitingId='';waitingForAnswer=false;stoppedId='';
         turns=[];drafts=[];rows.clear();unseen.clear();positions.clear();
         folded=false;preview.hidden=newest.hidden=empty.hidden=true;
@@ -1676,7 +2393,7 @@
         group.replaceChildren();dock.replaceChildren(newest);nav.replaceChildren(empty);
       }
       const e=editor();
-      const m=$('main[data-slot="conversation"],main#main,main');
+      const m=conversation();
       if(zh!==chinese())refreshLanguage();
       const night=dark();
       if(host.hasAttribute('data-dark')!==night) {
@@ -1686,11 +2403,27 @@
         requestAnimationFrame(()=>host.removeAttribute('data-theme-change'));
         if(active)geometry();
       }
+      const workspace=currentElement('[data-testid="canvas-panel"],[data-testid="file-viewer"],[data-artifact-panel="open"]');
+      if(workspace&&visible(workspace)){
+        if(active)mayResume=true;
+        closeReader(false);entry.hidden=true;return;
+      }
       if(!key||!m||!e||!surface(m,e,key,true)||innerWidth<310||innerHeight<340) {
         closeReader(false); entry.hidden=true;return;
       }
       if(!active) {
-        entry.hidden=!layout(m) || !$('[data-message-author-role="assistant"],[data-message-role="assistant"],[data-turn="assistant"]',m);
+        if(receipt?.nativeText&&editor()===receipt.native)reconcile(collect(m));
+        if(!viewReady||identifying){entry.hidden=true;return}
+        entry.hidden=!layout(m)||!$('[data-user-message-bubble],[data-message-author-role="user"],[data-message-role="user"],[data-turn="user"]',m);
+        if(!entry.hidden&&mayResume&&preferSplit){
+          const focused=document.activeElement;
+          const writing=focused instanceof HTMLElement && (focused.isContentEditable ||
+            focused.matches('textarea,input,[role="textbox"]'));
+          if(!writing&&window.getSelection()?.isCollapsed!==false&&!occupied(e)&&!nativeQuote(e)&&!$('dialog[open],[aria-modal="true"]')){
+            mayResume=false;
+            open(true);
+          }
+        }
         return;
       }
       if(m!==main || !scroller?.isConnected || !composer?.contains(e)) {closeReader(false);schedule();return}
@@ -1705,6 +2438,7 @@
       const stateChanged=busy!==generation;
       if(stateChanged&&!generation)waitingId='';
       if((stateChanged&&generation)||next.at(-1)?.id!==stoppedId)stoppedId='';
+      if(!generation)pauseFollow();
       busy=generation;
       if(changes) {
         reconcile(next);
@@ -1716,33 +2450,58 @@
         if(last.response!=='ready')unseen.delete(last.id);
         else if(last.id!==selected&&(appended||arrived))unseen.add(last.id);
         const reset=replaceTurns(next);
-        syncWaiting();watchReply();show();
+        syncWaiting();watchReply();show();checkGrowth();
         if(reset)restorePosition();
       }else if(stateChanged){
         syncWaiting();
         updateReadingState();
       }
       if(changes||stateChanged) {
-        const nearEnd=nav.scrollHeight-nav.clientHeight-nav.scrollTop<32;
         renderTurns();updateControls();
-        if (nearEnd && pending && changes && unseen.has(turns.at(-1)!.id)) {
-          nav.scrollTop=nav.scrollHeight;
-          updateUnread();
-        }
       }
+      syncNative();
     } catch {closeReader(false);entry.hidden=true}
   }
   function schedule(){if(!refreshFrame&&!disposed)refreshFrame=requestAnimationFrame(refresh)}
   // Streaming text changes within a known answer do not affect the question list.
+  // Only compare a reply the user has already left, and stop at its
+  // first substantive addition. Cosmetic mutations never create unread dots.
+  let leftReply:{id:string;text:string}|undefined;
+  function replyText(turn:Turn){
+    if(!turn.assistant)return '';
+    const bodies=all(answerBody,turn.assistant);
+    const out:string[]=[];
+    for(const el of bodies.length?bodies:[turn.assistant]){
+      const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+      for(let n=w.nextNode();n;n=w.nextNode()){
+        if(!n.parentElement?.closest(inactive+',button,[role="status"],script,style,svg,.sr-only'))out.push(n.textContent||'');
+      }
+    }
+    return out.join('').replace(/\s+/gu,'');
+  }
+  function checkGrowth(){
+    if(!leftReply||!active)return;
+    const tail=turns.at(-1);
+    if(!tail||tail.id!==leftReply.id||tail.id===selected){leftReply=undefined;return}
+    if(tail.response!=='ready'||replyText(tail).length<=leftReply.text.length)return;
+    leftReply=undefined;
+    unseen.add(tail.id);
+    const row=rows.get(tail.id)?.row;
+    row?.classList.add('new');
+    if(row&&!row.classList.contains('busy'))row.setAttribute('aria-description',t('未读回答','Unread reply'));
+    updateUnread();
+  }
   const streamObserver=new MutationObserver(records=>{
-    if(records.some(r=>r.attributeName!=='class'?turns.at(-1)?.response!=='ready':
+    if(following)followEnd();
+    if(leftReply&&records.some(r=>r.type!=='attributes'))checkGrowth();
+    if(records.some(r=>r.type==='attributes'&&(r.attributeName!=='class'?turns.at(-1)?.response!=='ready':
       /(?:^|\s)result-streaming(?:\s|$)/.test(r.oldValue||'') !==
-      (r.target as Element).classList.contains('result-streaming')))schedule();
+      (r.target as Element).classList.contains('result-streaming'))))schedule();
   });
   function watchReply(){
     streamObserver.disconnect();
     if(active)for(const el of turns.at(-1)?.answers??[])
-      streamObserver.observe(el,{subtree:true,attributeFilter:['class','src','srcset'],attributeOldValue:true});
+      streamObserver.observe(el,{subtree:true,childList:true,characterData:true,attributeFilter:['class','src','srcset'],attributeOldValue:true});
   }
   // Some regenerations reuse both the message id and its outer elements.
   // Inspect wholesale body replacements only, never an appended token or image.
@@ -1760,7 +2519,7 @@
     positions.delete(turn.id);
     if(turn.id===selected)restorePosition();
   }
-  const structural='.result-streaming,[data-message-author-role],[data-is-streaming],'+failure;
+  const structural=needs+','+'[data-chatgpt-assistant-response],[data-transcript-key],.result-streaming,[data-message-author-role],[data-is-streaming],'+failure;
   const observer = new MutationObserver(records=>{
     if(disposed||!validReader())return;
     if(key!==route()){schedule();return}
@@ -1778,8 +2537,8 @@
       // only the transition to actual content, not every subsequent token.
       const waiting=tail?.response==='waiting'&&tail.assistant?.contains(node);
       if(record.type==='characterData'){
-        if(waiting)schedule();
-        if(active && node.closest('[data-turn="user"],[data-message-author-role="user"],[data-message-role="user"]'))schedule();
+        if(waiting||receipt?.nativeText||node.closest(configSelector))schedule();
+        if(active && node.closest('[data-user-message-bubble],[data-turn="user"],[data-message-author-role="user"],[data-message-role="user"]'))schedule();
         continue;
       }
       if(attr==='hidden'||attr==='aria-hidden'||attr==='class'||attr==='style'){
@@ -1788,10 +2547,10 @@
         if(attr==='class' && node.classList.contains('hidden')===(record.oldValue||'').split(/\s+/).includes('hidden'))continue;
         if(attr==='style' && (node as HTMLElement).style.display!=='none' && !/display:\s*none/.test(record.oldValue||''))continue;
         if(!(node.matches(selector)||node.matches('[data-message-author-role]')||
-          waiting||node.matches(streamMarker)||node.querySelector(streamMarker)||
+          waiting||node.matches(needs)||node.matches(streamMarker)||node.querySelector(streamMarker)||
           (main?.contains(node)&&!node.closest(selector)&&node.querySelector(selector))))continue;
       }
-      if(active&&main?.isConnected&&host.isConnected&&node.closest('#ds-sidebar'))continue;
+      if(active&&main?.isConnected&&host.isConnected&&node.closest('#ds-sidebar')&&identity(key)===account)continue;
       // Hidden answers may have only a test id, or contain tool or reasoning
       // results. Use the same message membership as the visible reader.
       const turn=active && record.type==='childList' && node.closest<El>(selector);
@@ -1804,10 +2563,11 @@
     }
   });
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
-    attributeFilter:['aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
-      'aria-label','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role',
-      'hidden','aria-hidden','style','class','data-conversation-id','data-conversation']});
-  observer.observe(html,{childList:true,attributes:true,attributeFilter:['class','data-theme','lang']});
+    attributeFilter:['data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
+      'aria-label','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
+      'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','hidden','aria-hidden','style','class','data-conversation-id','data-conversation']});
+  if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
+  observer.observe(html,{childList:true,attributes:true,attributeFilter:['class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});
   // SPA history changes can arrive before (or without) a DOM mutation.
   function onNavigation(){
     if(key!==route()){
@@ -1856,6 +2616,9 @@
   },listen);
   window.addEventListener('popstate',onNavigation,listen);
   window.addEventListener('pageshow',schedule,listen);
+  const resumeIfIdle=()=>{if(!active&&mayResume&&preferSplit)schedule()};
+  document.addEventListener('focusout',resumeIfIdle,listen);
+  document.addEventListener('selectionchange',resumeIfIdle,listen);
   document.addEventListener('focusin',event=>{
     if(active && !pending && !nativeInsert && event.target===editor())closeReader(false);
   },listen);

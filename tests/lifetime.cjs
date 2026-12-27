@@ -4,7 +4,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   const draft=root.locator('textarea'),panel=root.locator('aside');
   const texts=()=>draft.evaluateAll(els=>els.map(el=>el.value));
   await page.goto(url);
-  await entry.click();
+  await require('./enter.cjs')(entry);
   await draft.first().fill('A');
   for(const text of ['B','C']){
     await root.locator('[data-td-add]').click();
@@ -28,19 +28,19 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await page.waitForTimeout(350);
   assert.equal(await entry.isVisible(),false,'A stale transcript must not reopen after a URL-only switch');
   await page.evaluate(()=>window.fixture.loadThread());
-  await entry.click();
+  await require('./enter.cjs')(entry);
   assert.equal(await draft.first().inputValue(),'');
   await page.goBack();
   await page.evaluate(()=>window.fixture.loadThread());
-  await entry.click();
+  await require('./enter.cjs')(entry);
   await eventually(async()=>(await texts()).join() === 'A edited,B,C','Keep the last keystroke with its own conversation');
   await page.reload();
-  await entry.click();
+  await require('./enter.cjs')(entry);
   await eventually(async()=>(await texts()).join() === 'A edited,B,C','Recover immediately after refresh');
   const tab=await page.context().newPage();
   try{
     await tab.goto(url);
-    await tab.locator('#turndeck-root .entry').click();
+    await require('./enter.cjs')(tab.locator('#turndeck-root .entry'));
     assert.equal(await tab.locator('#turndeck-root textarea').first().inputValue(),'');
   }finally{await tab.close()}
   console.log('PASS · multiple undo, URL-only navigation, final edit and independent tabs');

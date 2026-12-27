@@ -23,7 +23,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
     a2.querySelector('.markdown').insertAdjacentHTML('afterbegin',
       '<pre><code>  x = 1</code></pre><table><tr><td>42</td></tr></table><math><mi>x</mi></math><a href="#ref">引文</a>');
   });
-  await entry.click();
+  await require('./enter.cjs')(entry);
   await questions.first().click();
   assert.equal(await questions.count(),3,'Inactive branches must not create extra questions');
   assert.equal(await questions.first().locator('span').first().textContent(),'foo\nbar\nbaz\ntest');
@@ -63,16 +63,16 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   assert.equal(await page.locator('[data-td-hidden],[data-td-answer],[data-td-form]').count(),0);
   assert.equal(await list.locator('[data-turn=unsupported]').isVisible(),true);
   await list.locator('[data-turn=unsupported]').evaluate(el=>el.remove());
-  await entry.click();
+  await require('./enter.cjs')(entry);
   assert.equal(await draft.inputValue(),'分支切换时保留这条');
   await list.locator('[data-turn-id="turn-3"]').evaluate(el=>el.append(document.createElement('textarea')));
   await panel.waitFor({state:'hidden'});
   assert.equal(await list.locator('textarea').isVisible(),true,'Native editing must remain accessible');
   await list.locator('textarea').evaluate(el=>el.remove());
-  await entry.click();
+  await require('./enter.cjs')(entry);
   await page.locator('main').evaluate(el=>el.replaceWith(el.cloneNode(true)));
   await panel.waitFor({state:'hidden'});
-  await entry.click();
+  await require('./enter.cjs')(entry);
   await questions.nth(1).click();
   assert.equal(await draft.inputValue(),'分支切换时保留这条');
   assert.equal(await list.locator('[data-turn=tool]').isVisible(),true);

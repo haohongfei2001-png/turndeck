@@ -1,0 +1,43 @@
+module.exports=async(p,url,otherUrl,assert,eventually)=>{
+  const root=p.locator('#turndeck-root'),entry=root.locator('.entry'),draft=root.locator('textarea').first();
+  const native=p.locator('#prompt-textarea'),more=root.locator('.more');
+  await p.goto(url);await entry.click();await draft.fill('只属于前一问');
+  await p.reload();await draft.waitFor();
+  assert.equal(await draft.inputValue(),'只属于前一问');
+  assert.equal(await root.locator(':focus').count(),0,'Auto open took keyboard focus');
+  await more.click();await root.locator('.collapse-action').click();
+  await p.evaluate(path=>{history.pushState({},'',path);fixture.loadThread()},otherUrl);
+  await draft.waitFor();assert.equal(await draft.inputValue(),'');
+  await more.click();await root.locator('.native-action').click();
+  await native.fill('在这里继续编辑');await p.waitForTimeout(200);
+  assert.equal(await entry.isVisible(),true);
+  await p.evaluate(()=>history.pushState({},'','/'));
+  await entry.waitFor({state:'hidden'});
+  await p.evaluate(path=>{history.pushState({},'',path);fixture.loadThread()},url);
+  await entry.waitFor();
+  assert.equal(await native.innerText(),'在这里继续编辑');
+  await native.fill('');await native.evaluate(e=>e.blur());await draft.waitFor();
+  assert.equal(await draft.inputValue(),'只属于前一问');
+  await more.click();await root.locator('.return-action').click();
+  await p.reload();await entry.waitFor();assert.equal(await draft.isVisible(),false);
+  await entry.click();await draft.waitFor();
+  // New chat starts with the site's own composer. No answer exists yet.
+  await p.evaluate(()=>{
+    history.pushState({},'','/');
+    document.querySelector('#thread-list').replaceChildren();
+    document.querySelector('form').removeAttribute('data-conversation-id');
+  });
+  await entry.waitFor({state:'hidden'});await native.fill('原生首问');
+  await p.evaluate(path=>{
+    history.pushState({},'',path);
+    document.querySelector('form').requestSubmit();
+    window.fixture.finish();
+  },otherUrl);
+  await entry.waitFor();
+  assert.ok(await native.evaluate(el=>document.activeElement===el));
+  await native.evaluate(el=>el.blur());
+  await draft.waitFor();
+  assert.equal(await root.locator('.turn').innerText(),'原生首问');
+  assert.deepEqual(await p.evaluate(()=>fixture.sent),['原生首问']);
+  console.log('PASS · remembered split view, native focus, reload, collapse, switch, explicit exit and first question');
+};

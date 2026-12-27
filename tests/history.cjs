@@ -25,7 +25,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   const box=()=>target.evaluate(el=>el.getBoundingClientRect().top);
   const body=page.locator('[data-turn-id="assistant-25"] .markdown');
   const settle=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))));
-  await root.locator('.entry').click();
+  await require('./enter.cjs')(root.locator('.entry'));
   await target.click();
   await target.evaluate(el=>el.scrollIntoView({block:'center'}));
   await scroller.evaluate(el=>el.scrollTop=420);
@@ -63,7 +63,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await root.locator('aside').waitFor({state:'hidden'});
   await settle();
   assert.ok(Math.abs(await line.evaluate(el=>el.getBoundingClientRect().top)-y)<2,'Keep reading the same paragraph on return to the original conversation');
-  await root.locator('.entry').click();
+  await require('./enter.cjs')(root.locator('.entry'));
   await eventually(async()=>Math.abs(await read()-320)<2,'Reopening a regenerated answer should restore the new reading position');
   console.log('PASS · prepended history, offscreen selection, asynchronous media, streamed and replaced answers, native return');
 };

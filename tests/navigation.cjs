@@ -17,7 +17,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
       window.fixture.receipts=[];
       f.onsubmit=e=>{window.fixture.receipts.push(f.dataset.conversation);normal(e)};
     },label);
-    await entry.click();await edit.fill(label+' only');
+    await require('./enter.cjs')(entry);await edit.fill(label+' only');
     await p.waitForTimeout(110);
   };
   await load(otherUrl,'B');await load(url,'A');
@@ -34,19 +34,19 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await p.evaluate(()=>fixture.render('B','text'));
   await blocked(); // The page is new but the old form is still connected.
   await p.evaluate(()=>fixture.render('B','form'));
-  await entry.click();
+  await require('./enter.cjs')(entry);
   await eventually(async()=>await edit.inputValue()==='B only','Original B draft was not restored');
   assert.equal(await root.locator('.turn').first().innerText(),'B 问题');
   // The page changes first. A submit in the same task must also be safe.
   await p.evaluate(()=>fixture.render('A'));
   await blocked();
-  await p.goBack();await entry.click();
+  await p.goBack();await require('./enter.cjs')(entry);
   await eventually(async()=>await edit.inputValue()==='A only','Missing A after back navigation');
   await p.goForward();await blocked();
-  await p.goBack();await entry.click();
+  await p.goBack();await require('./enter.cjs')(entry);
   assert.equal(await edit.inputValue(),'A only');
   await p.evaluate(path=>{history.pushState({},'',path);fixture.render('B')},otherUrl);
-  await entry.click();
+  await require('./enter.cjs')(entry);
   await eventually(async()=>await edit.inputValue()==='B only','Missing B after coherent switch');
   await edit.press('Enter');
   await eventually(async()=>await p.evaluate(()=>fixture.receipts.length===1),'Normal B send blocked');
@@ -56,7 +56,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
 
   // A reused, unlabelled composer must wait for new transcript evidence.
   await p.goto(url);
-  await entry.click();await edit.fill('原会话');
+  await require('./enter.cjs')(entry);await edit.fill('原会话');
   await p.evaluate(path=>history.pushState({},'',path),otherUrl);
   await settle();
   await p.evaluate(()=>document.querySelector('main').append(document.createElement('span')));
@@ -65,7 +65,16 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
     document.querySelector('section [data-message-id]').dataset.messageId='msg-b';
     document.querySelector('section .whitespace-pre-wrap').textContent='另一个对话';
   });
-  await entry.click();await eventually(async()=>await edit.inputValue()==='','Unexpected draft on B');
+  await require('./enter.cjs')(entry);await eventually(async()=>await edit.inputValue()==='','Unexpected draft on B');
   assert.equal(await root.locator('.turn').first().innerText(),'另一个对话');
   console.log('PASS · an unrelated mutation cannot release a stale unlabelled composer');
+  await p.evaluate(()=>history.pushState({},'','/'));await settle();
+  await p.evaluate(path=>history.pushState({},'',path),url);
+  await settle();await p.waitForTimeout(100);
+  assert.equal(await entry.isVisible(),false);
+  assert.equal(await edit.isVisible(),false,'A homepage hop must not release the previous transcript');
+  assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+  await p.evaluate(()=>fixture.loadThread());
+  await edit.waitFor();assert.equal(await edit.inputValue(),'原会话');
+  console.log('PASS · a homepage between two chats preserves the stale transcript guard');
 };

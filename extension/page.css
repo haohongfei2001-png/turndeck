@@ -77,3 +77,26 @@ html[data-td-active] [data-td-form]:not([data-td-insert]) {
     left: calc(anchor(--td-native right, var(--td-left)) + var(--td-space)) !important;
   }
 }
+
+/* In the app shell the website measures a whole turn (question + reply)
+   before the reader opens. Release only those fixed measurements while
+   reading. Keep its source nodes, citations and reply controls in place. */
+html[data-td-active] [data-td-classic][data-app-shell-main-surface] {
+  width: 100% !important;
+}
+html[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]),
+html[data-td-active] [data-td-scroll] div:has(> div > [data-virtualized-turn]) {
+  height: auto !important;
+  contain: none !important;
+  overflow: visible !important;
+}
+html[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]):not(:has([data-td-answer])) {
+  display: none !important;
+}
+html[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-td-answer]) {
+  margin-top: 0 !important;
+}
+html[data-td-active] [data-td-answer] ::highlight(turndeck-passage) { background-color: rgb(232 179 47 / 38%); }
+html[data-td-active] [data-app-shell-main-surface] [data-td-scroll] :is([data-thread-user-message-nav], [data-thread-user-message-nav] > *, div:has(> [data-thread-user-message-nav])) {
+  min-height: 0 !important;
+}

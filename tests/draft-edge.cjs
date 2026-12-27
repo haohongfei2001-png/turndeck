@@ -3,7 +3,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   const root=page.locator('#turndeck-root'), entry=root.locator('.entry');
   const drafts=root.locator('textarea'), first=drafts.first(), add=root.locator('[data-td-add]');
   const sent=()=>page.evaluate(()=>window.fixture.sent);
-  const start=async path=>{await page.goto(path);await entry.click();await first.waitFor()};
+  const start=async path=>{await page.goto(path);await require('./enter.cjs')(entry);await first.waitFor()};
   await page.setViewportSize({width:1440,height:900});
   await start(url);
   const file=page.locator('#associated-file'),editor=page.locator('#prompt-textarea');
@@ -36,7 +36,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await editor.fill('');
   await file.evaluate(f=>f.setAttribute('form','other'));
   await page.locator('#compose button').evaluate(b=>b.ariaLabel='Send prompt');
-  await entry.click();
+  await require('./enter.cjs')(entry);
   await first.press('Enter');
   await eventually(async()=>await first.inputValue()==='','An unrelated form must not block sending');
   assert.deepEqual(await sent(),['text-only']);
@@ -61,7 +61,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
     assert.equal(await page.evaluate(()=>window.fixture.actions),0,'Misleading send ID clicked a voice control');
     assert.equal(await first.inputValue(),'只发文字');
     await native.fill('');
-    await entry.click();
+    await require('./enter.cjs')(entry);
   }
   assert.deepEqual(await sent(),[]);
   console.log('PASS · preserved native whitespace and rejected conflicting voice and recording controls');
@@ -81,7 +81,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await first.fill(message);
   await first.press('Enter');
   await eventually(async()=>(await sent()).length===1,'Original send');
-  await first.press('Escape');await entry.click();
+  await first.press('Escape');await require('./enter.cjs')(entry);
   const check=async d=>{
     assert.equal(await d.inputValue(),message);
     await d.press('Enter');

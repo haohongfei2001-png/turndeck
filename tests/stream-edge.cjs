@@ -7,7 +7,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   const values=()=>drafts.evaluateAll(els=>els.map(e=>e.value));
   const sent=()=>p.evaluate(()=>window.fixture.sent);
   const settle=()=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))));
-  await entry.click();
+  await require('./enter.cjs')(entry);
   await cards.first().click();
   await drafts.first().fill('第一条');
   await root.locator('[data-td-add]').click();
@@ -59,6 +59,9 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await cards.nth(3).waitFor();
   await p.waitForTimeout(180);
   assert.deepEqual(await values(),['第一条','下一条']);
+  assert.deepEqual(await root.locator('textarea:visible').evaluateAll(els=>els.map(el=>el.value)),['下一条'],
+    'The native echo must not also occupy a read-only editor');
+  assert.equal(await root.locator('.fold-drafts:visible').count(),0);
   assert.equal(await root.locator('.new').count(),0);
   await drafts.last().press('Enter');
   assert.deepEqual(await sent(),['第一条']);
@@ -75,6 +78,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   assert.deepEqual(await values(),['第一条','下一条']);
   assert.equal(await root.locator('.new').count(),0);
   assert.ok(await send.last().isDisabled());
+  assert.equal(await root.locator('textarea:visible').inputValue(),'下一条');
   await p.evaluate(()=>window.fixture.body.querySelector('p').firstChild.data='真实回答');
   await eventually(async()=>(await values()).join()==='下一条','In-place text should confirm only the matching draft');
   await root.locator('.turn.new').waitFor();
@@ -84,8 +88,10 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await send.first().click();
   await cards.nth(4).waitFor();
   await p.evaluate(()=>{window.fixture.body=window.fixture.part('assistant')});
-  await drafts.first().press('Escape');
-  await entry.click();
+  assert.equal(await root.locator('textarea:visible').count(),0);
+  await root.locator('.dock [data-td-add]').waitFor();
+  await p.keyboard.press('Escape');
+  await require('./enter.cjs')(entry);
   await settle();
   assert.deepEqual(await values(),['下一条'],'An empty late reply cannot clear a draft');
   await p.evaluate(()=>window.fixture.body.innerHTML='<img>');
@@ -100,7 +106,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await cards.nth(5).waitFor();
   await p.evaluate(()=>window.fixture.part('assistant').innerHTML='<div role="alert">网页出错</div>');
   await entry.waitFor();
-  await entry.click();
+  await require('./enter.cjs')(entry);
   assert.deepEqual(await values(),['最后一条']);
   assert.equal(await root.locator('.new').count(),0);
   assert.deepEqual(await sent(),['第一条','下一条','最后一条']);
@@ -126,9 +132,13 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await p.waitForTimeout(180);
   assert.deepEqual(await values(),['未收回答时停止']);
   assert.equal(await root.locator('.new').count(),0);
+  await root.locator('.dock [data-td-add]').click();
+  await drafts.last().fill('继续写的另一份');
+  assert.equal(await send.last().isDisabled(),true);
   await stop.click();
-  await entry.waitFor();await entry.click();
-  assert.deepEqual(await values(),['未收回答时停止']);
+  await entry.waitFor();await require('./enter.cjs')(entry);
+  assert.deepEqual(await values(),['未收回答时停止','继续写的另一份']);
+  assert.equal(await root.locator('textarea:visible').count(),2);
   assert.ok(await send.first().isEnabled());
   assert.deepEqual(await sent(),['第一条','下一条','最后一条','未收回答时停止']);
   console.log('PASS · stop before content keeps the unconfirmed draft and permits another manual request');

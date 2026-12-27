@@ -350,21 +350,23 @@ async function run(page) {
     history.pushState({}, '', path);window.fixture.loadThread();
     document.querySelector('main').append(document.createElement('div'));
   }, otherUrl);
-  await panel.waitFor({state:'hidden'});
-  await native.waitFor();
-  await enable();
+  await panel.waitFor();
+  await drafts.first().waitFor();
+  assert.equal(await native.count(),1,'Exactly one original composer remains mounted');
+  assert.equal(await page.locator('[data-td-form]').count(),1);
   assert.equal(await matches.count(), 5, 'A new conversation must not inherit the old filter');
   assert.equal(await query.isVisible(), false);
   assert.equal(await drafts.first().inputValue(), '');
   await drafts.first().fill('另一段对话的草稿');
   await page.goBack();
   await page.evaluate(()=>window.fixture.loadThread());
-  await panel.waitFor({state:'hidden'});
-  await native.waitFor();
-  await enable();
+  await panel.waitFor();
+  await drafts.first().waitFor();
+  assert.equal(await native.count(),1,'Exactly one original composer remains mounted');
+  assert.equal(await page.locator('[data-td-form]').count(),1);
   assert.equal(await drafts.first().inputValue(), '草稿中的文字\nabc');
   await page.goto(otherUrl);
-  await enable();
+  await drafts.first().waitFor();
   assert.equal(await drafts.first().inputValue(), '另一段对话的草稿');
   console.log('PASS · theme and viewport recovery, per-conversation isolation after navigation and reload');
   // A deep thread must stay put when a reply arrives below the viewport.
@@ -498,7 +500,9 @@ async function run(page) {
     const recovery=await context.newPage();
     try { await require('./recovery.cjs')(recovery,url,worker,assert,eventually); }
     finally { await recovery.close(); }
-    for(const name of ['boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','theme-motion','resize-motion','continuity']){
+    for(const name of ['orient','question-surface','complex','shell','interaction','preference','local','quotes','boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','theme-motion','resize-motion','continuity','focus-rail','composition']){
+      // Each independent scenario starts in the ordinary ChatGPT view.
+      await context.serviceWorkers()[0].evaluate(()=>chrome.storage.local.remove('split'));
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
       try { await require('./'+name+'.cjs')(page, url, otherUrl, assert, eventually); }
