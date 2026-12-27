@@ -60,3 +60,18 @@ html[data-td-active] [data-td-form] {
   pointer-events: none !important;
   opacity: 0 !important;
 }
+/* The off-screen composer must never receive a Tab stop during reading. */
+html[data-td-active] [data-td-form]:not([data-td-insert]) {
+  interactivity: inert !important;
+}
+/* Keep the edge in the same layout pass as the native sidebar's animation.
+   The JS offset remains the fallback with floating or missing navigation. */
+@supports (anchor-name: --td-native) {
+  html[data-td-active] #ds-sidebar[data-td-edge] { anchor-name: --td-native; }
+  html[data-td-active] #turndeck-root::part(panel) {
+    left: anchor(--td-native right, var(--td-left));
+  }
+  html[data-td-active] [data-td-document] {
+    left: calc(anchor(--td-native right, var(--td-left)) + var(--td-space)) !important;
+  }
+}

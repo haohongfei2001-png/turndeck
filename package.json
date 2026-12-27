@@ -1,5 +1,5 @@
 {
-  "name": "turndeck", "private": true, "version": "0.1.3",
+  "name": "turndeck", "private": true, "version": "0.1.4",
   "scripts": { "build": "tsc -p .", "test": "npm run build && node tests/browser.cjs" },
   "devDependencies": { "typescript": "5.9.3", "playwright": "1.62.1" }
 }

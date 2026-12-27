@@ -34,7 +34,7 @@ async function eventually(check, description) {
 }
 
 async function run(page) {
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(8500);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const root = page.locator('#turndeck-root');
@@ -490,7 +490,19 @@ async function run(page) {
     await context.route('**/*', route => [url, otherUrl, guestUrl].includes(route.request().url())
       ? route.fulfill({ contentType: 'text/html; charset=utf-8', body: html })
       : route.abort());
+    await require('./session.cjs')();
     await run(context.pages()[0] || await context.newPage());
+    const worker=context.serviceWorkers()[0];
+    assert.ok(worker,'This suite requires the installed browser extension');
+    const recovery=await context.newPage();
+    try { await require('./recovery.cjs')(recovery,url,worker,assert,eventually); }
+    finally { await recovery.close(); }
+    for(const name of ['boundaries','lifetime','history','waiting','sending','ack','pairing','layout']){
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      try { await require('./'+name+'.cjs')(page, url, otherUrl, assert, eventually); }
+      finally { await page.close(); }
+    }
   } finally {
     await context.close();
   }

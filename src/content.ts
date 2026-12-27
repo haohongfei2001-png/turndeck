@@ -1,10 +1,24 @@
 (() => {
-  if (document.getElementById('turndeck-root')) return;
+  // Re-injecting after an extension update may leave an invalidated reader behind.
+  const prior=document.getElementById('turndeck-root');
+  if(prior) {
+    if(!prior.shadowRoot?.querySelector('[data-td-toggle]'))return;
+    prior.dispatchEvent(new Event('turndeck:dispose'));
+    if(prior.isConnected)prior.remove();
+  }
+  if(document.documentElement.hasAttribute('data-td-active')) {
+    document.documentElement.removeAttribute('data-td-active');
+    for(const name of ['document','classic','scroll','form','hidden','answer']){
+      const attr='data-td-'+name;
+      document.querySelectorAll('['+attr+']').forEach(el=>el.removeAttribute(attr));
+    }
+  }
   type El = HTMLElement;
-  type Turn = {id: string; question: string; user: El; answers: El[]};
+  type Turn = {id: string; question: string; user: El; answers: El[]; promptId?: string; replyId?: string};
   type Draft = {row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
-  type Session = {sendMessage(message: unknown): Promise<unknown>};
+  type Session = {id?:string; sendMessage(message: unknown): Promise<unknown>};
   const runtime = (globalThis as typeof globalThis & {chrome?: {runtime?: Session}}).chrome?.runtime;
+  const extensionId=runtime?.id;
   const $ = <E extends El = El>(s: string, within: ParentNode = document) => within.querySelector<E>(s);
   const all = (s: string, within: ParentNode = document) => [...within.querySelectorAll<El>(s)];
   const html = document.documentElement;
@@ -42,7 +56,7 @@
   const shadow = host.attachShadow({mode:'open'});
   const style = create('style');
   style.textContent = `
-    :host { all:initial; color-scheme:light; --bg:#f5f6f8; --ink:#20232b; --muted:#616979; --sub:#798191;
+    :host { all:initial; color-scheme:light; --bg:#f5f6f8; --ink:#20232b; --muted:#616979; --sub:#646d7d;
       --rule:#e7e9ef; --edge:#dfe2eb; --surface:#fff; --hover:#1019350c; --body:#30323a;
       --sel:#edf0ff; --accent:#354bc7; --dot:#485de0; --on:#fff; --pad:clamp(13px,1.22vw,20px);
       --shadow:0 1px 3px #17224906,0 3px 12px #17224905;
@@ -67,6 +81,9 @@
       z-index:30; background:var(--surface); border:1px solid var(--rule); border-radius:11px;
       box-shadow:0 2px 9px #0000000a; color:var(--muted) }
     .entry:hover { background:var(--bg); color:var(--accent) }
+    .send-notice:not(:empty) { position:fixed; z-index:31; right:14px; top:calc(45% + 26px);
+      width:min(280px,90vw); padding:10px 13px; background:var(--surface); color:var(--ink);
+      border:1px solid var(--edge); border-radius:12px; box-shadow:var(--shadow); pointer-events:none }
     aside { position:fixed; z-index:34; top:var(--td-top); left:var(--td-left); bottom:0; display:flex;
       flex-direction:column; background:var(--bg); border-right:1px solid var(--rule); isolation:isolate }
     .resize-handle { position:absolute; top:0; right:-4px; bottom:0; width:8px; touch-action:none; cursor:col-resize }
@@ -87,6 +104,8 @@
     .card:has(+ .empty) { margin-bottom:0 }
     .card:hover { --outline:color-mix(in srgb,var(--muted) 30%,var(--card)) }
     .card.selected { --card:var(--sel); --outline:color-mix(in srgb,var(--dot) 38%,var(--card)) }
+    .card.selected:before { content:""; position:absolute; left:4px; top:13px; width:3px; height:17px;
+      border-radius:3px; background:var(--dot); pointer-events:none }
     .turn,.turn:hover { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
       color:var(--body); background:none; font-size:14.5px; letter-spacing:.008em; line-height:23.5px;
       overflow-wrap:anywhere; border-radius:inherit; line-break:strict }
@@ -103,11 +122,12 @@
     mark { background:color-mix(in srgb,#f3be38 36%,transparent); color:inherit; border-radius:3px }
     .card.full { display:grid; grid-template-columns:minmax(0,1fr) }
     .card.full .turn,.card.full .expand { grid-area:1 / 1 }
-    .card.full .expand { position:sticky; align-self:end; justify-self:end; margin:0 calc(var(--inset) - 6px) calc(var(--vertical) - 5px) 0;
+    .card.full .expand { position:static; align-self:end; justify-self:end; margin:0 calc(var(--inset) - 6px) calc(var(--vertical) - 5px) 0;
       background:var(--card); box-shadow:0 0 0 2px var(--card); bottom:5px }
     .card.full.tall .turn { padding-bottom:43px }
-    .card.full.tall .expand { justify-self:stretch; justify-content:flex-end; padding:10px var(--inset) 9px;
-      margin:0 1px 1px; height:45px; border-radius:0 0 14px 14px; bottom:-1px; box-shadow:none;
+    /* A card just entering the list must show its first line before the sticky control. */
+    .card.full.tall .expand { position:sticky; justify-self:stretch; justify-content:flex-end; padding:10px var(--inset) 9px;
+      margin:36px 1px 1px; height:45px; border-radius:0 0 14px 14px; bottom:-1px; box-shadow:none;
       background:linear-gradient(transparent,var(--card) 10px) }
     .card.full.tall .expand:after { content:""; position:absolute; inset:auto 0 -11px; height:12px;
       background:var(--card); pointer-events:none }
@@ -117,7 +137,13 @@
     .full .expand svg { transform:rotate(180deg) }
     .turn.new:before,.turn.busy:before { content:""; position:absolute; right:-3px; top:11px;
       width:7px; height:7px; border:2px solid var(--bg); background:var(--dot); border-radius:50% }
-    .turn.busy:before { animation:breathe 1.45s ease-in-out infinite }
+    .awaiting { position:fixed; z-index:28; top:calc(var(--td-top) + 58px); right:30px;
+      color:var(--muted); text-align:center }
+    .has-progress:before { content:""; position:absolute; left:1px; top:2px;
+      box-sizing:border-box; width:8px; height:8px; border-radius:50%; border:2px solid var(--dot);
+      background:var(--surface); animation:breathe 1.45s ease-in-out infinite }
+    .turn.busy:before { animation:breathe 1.45s ease-in-out infinite; box-shadow:inset 0 0 0 2px var(--dot);
+      background:var(--card) }
     @keyframes breathe { 50% { opacity:.28 } }
     .write { position:relative; max-height:55%; display:flex; flex-direction:column; min-height:0; padding:0 var(--pad) var(--pad) }
     .drafts { padding:4px; margin:0 -4px -4px; display:flex; flex-direction:column; gap:10px }
@@ -127,7 +153,7 @@
       box-shadow:0 0 0 3px color-mix(in srgb,var(--dot) 7%,transparent),var(--shadow) }
     textarea { outline:none; resize:none; display:block; width:100%; line-height:24px; font-size:15px;
       padding:0 5px; min-height:24px; max-height:18vh; caret-color:var(--accent) }
-    textarea::placeholder,input::placeholder { color:var(--sub) }
+    textarea::placeholder,input::placeholder { color:var(--sub); opacity:1 }
     .draft.blank { display:flex; align-items:center; padding:10px; gap:5px }
     .blank textarea { flex:1 }
     .blank .tools { margin:0; flex:none }
@@ -152,7 +178,7 @@
       border-radius:18px; background:var(--surface); box-shadow:0 0 0 1px var(--edge),0 3px 14px #18205015;
       padding:7px 13px; white-space:nowrap }
     .newest:hover { background:var(--sel) }
-    .undo { font-weight:550; padding:4px; color:var(--accent) }
+    .undo,.retry { font-weight:550; padding:4px; color:var(--accent) }
     .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:12px; z-index:32 }
     .restore { left:calc(var(--td-left) + 12px); right:auto }
     .more,.restore { width:34px; height:34px; border-radius:11px; background:var(--td-bg) }
@@ -164,6 +190,9 @@
       padding:10px; color:var(--body); align-items:center }
     .choices button:last-child { margin-top:5px; position:relative }
     .choices button:last-child:before { content:""; position:absolute; left:10px; right:10px; top:-3px; height:1px; background:var(--rule) }
+    .dismiss { position:absolute; top:10px; left:calc(100% + 6px); width:34px; height:34px;
+      color:var(--ink); border-radius:50%; background:var(--surface); box-shadow:var(--shadow) }
+    .dismiss:hover { background:var(--bg); color:var(--accent) }
     .shade { position:fixed; inset:0; background:#121b383f; z-index:33 }
     .mobile-bar { position:fixed; bottom:0; left:var(--td-left); right:0; z-index:31; padding:8px 54px 8px 12px;
       border-top:1px solid var(--rule); background:var(--surface); gap:8px; height:60px }
@@ -174,14 +203,18 @@
     :host([data-narrow]) .utilities { top:auto; bottom:13px }
     :host([data-narrow]) .choices { top:auto; bottom:42px }
     :host([data-narrow]) aside { box-shadow:4px 0 22px #10193518 }
-    .draft.large textarea { max-height:45vh; min-height:32vh }
-    .write:has(.large:not([hidden])) { max-height:80% }
+    /* Keep a complete card and the enlarged editor's controls, even with search open. */
+    aside { --room:calc(100dvh - var(--td-top)) }
+    aside:has(.search:not([hidden])) { --room:calc(100dvh - var(--td-top) - var(--pad) - 40px) }
+    .draft.large textarea { --limit:max(42px,calc(var(--room) - 197px));
+      max-height:min(45vh,var(--limit)); min-height:min(32vh,var(--limit)) }
+    .write:has(.large:not([hidden])) { max-height:min(80%, max(135px, calc(var(--room) - 111px))) }
     @media(max-height:800px) {
       .card { --vertical:10px; --inset:14px; margin-bottom:9px }
       .turn,.turn:hover { font-size:14px; line-height:22px }
       .expand { height:32px }
     }
-    @media (prefers-reduced-motion:reduce) { * {transition:none!important} .turn.busy:before { animation:none } }
+    @media (prefers-reduced-motion:reduce) { * {transition:none!important} .turn.busy:before,.has-progress:before { animation:none } }
   `;
   const openPath='M4 5h16v14H4z M11 5v14 M7 9h1 M7 12h1';
   const penPath='M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7 M10 14l1-4 8-8 3 3-8 8z';
@@ -190,6 +223,7 @@
   entry.classList.add('entry');
   entry.dataset.tdToggle = '';
   const aside = create('aside');
+  aside.setAttribute('part','panel');
   aside.setAttribute('aria-label',t('本次对话','Current conversation'));
   const nav = create('nav');
   nav.setAttribute('aria-label', t('本次对话的问题','Questions in this conversation'));
@@ -210,11 +244,14 @@
   fold.classList.add('fold-drafts');
   const preview=create('button','draft-preview');
   const previewText=create('span');
-  preview.append(create('small','',t('草稿','Drafts')),previewText);
+  const previewCount=create('small');
+  preview.append(previewCount,previewText);
   preview.onclick=()=>{
-    folded=false;updateControls();focusDraft(drafts[0]);
+    const target=drafts.slice(0,-1).find(d=>d.input.value.trim())||drafts[0];
+    folded=false;updateControls();focusDraft(target);
   };
   const add = button(t('再写一个问题','Add a draft'),'M5 12h14 M12 5v14',()=>{
+    if(!active||key!==route())return;
     folded=false;makeDraft('',true);
   });
   add.dataset.tdAdd = '';
@@ -226,8 +263,22 @@
   query.placeholder=t('查找问题','Find a question');
   query.setAttribute('aria-label',query.placeholder);
   query.autocomplete='off';
+  let beforeSearch:{id:string;top:number}|undefined;
   const clearSearch=button(t('关闭查找','Close search'),'M6 6l12 12M6 18L18 6',()=>{
-    resetSearch();revealSelected();rows.get(selected)?.row.focus({preventScroll:true});
+    const origin=beforeSearch;
+    resetSearch();
+    if(origin?.id===selected){
+      nav.scrollTop=origin.top;
+      const box=nav.getBoundingClientRect();
+      // Return keyboard focus to a visible item without dragging an old selection into view.
+      for(const {row} of rows.values()){
+        const rect=row.getBoundingClientRect();
+        if(rect.bottom>box.top+18 && rect.top<box.bottom-18){
+          row.focus({preventScroll:true});return;
+        }
+      }
+    }
+    revealSelected();rows.get(selected)?.row.focus({preventScroll:true});
   });
   clearSearch.classList.add('clear-search');
   search.append(glyph(searchPath),query,clearSearch);
@@ -266,10 +317,15 @@
     updateUnread();
   }
   function resetSearch(){
-    search.hidden=true;
+    search.hidden=true;beforeSearch=undefined;
     if(query.value){query.value='';filterQuestions();measureCards()}
   }
-  query.oninput=()=>{filterQuestions();measureCards();nav.scrollTop=0};
+  query.oninput=()=>{
+    filterQuestions();measureCards();
+    if(query.value.trim())nav.scrollTop=0;
+    else if(beforeSearch?.id===selected)nav.scrollTop=beforeSearch.top;
+    else revealSelected();
+  };
   query.onkeydown=e=>{
     if(e.isComposing||e.keyCode===229||e.key!=='Enter')return;
     e.preventDefault();e.stopPropagation();
@@ -288,12 +344,26 @@
   function menu(visible:boolean){
     choices.hidden=!visible;more.setAttribute('aria-expanded',String(visible));
   }
+  utility.addEventListener('keydown',event=>{
+    if(event.isComposing||event.keyCode===229)return;
+    if(!['ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
+    if(choices.hidden&&!event.key.startsWith('Arrow'))return;
+    event.preventDefault();event.stopPropagation();menu(true);
+    const items=all('button:not([hidden])',choices),i=items.indexOf(shadow.activeElement as El);
+    const step=event.key==='ArrowDown'?1:-1;
+    if(event.key==='Home'||(i<0&&event.key==='ArrowDown'))items[0]?.focus();
+    else if(event.key==='End'||i<0)items.at(-1)?.focus();
+    else items[(i+step+items.length)%items.length]?.focus();
+  });
   function action(cls:string,name:string,path:string,fn:()=>void) {
     const item=button(name,path,()=>{menu(false);fn()});
     item.classList.add(cls);item.append(name);choices.append(item);return item;
   }
   action('search-action',query.placeholder,searchPath,()=>{
-    setPanel(true);search.hidden=false;query.focus();query.select();
+    if(!panelOpen)setPanel(true);
+    if(!active)return;
+    if(search.hidden)beforeSearch={id:selected,top:nav.scrollTop};
+    search.hidden=false;query.focus();query.select();
   });
   const collapse=action('collapse-action',t('收起问题栏','Hide questions'),openPath,()=>setPanel(false));
   action('native-action',t('使用原输入框','Use original composer'),penPath,()=>{
@@ -332,7 +402,17 @@
     for(const d of drafts)size(d.input);
   }
   const shade=create('div','shade');
+  const dismiss=button(t('关闭问题栏','Close questions'),'M6 6l12 12M6 18L18 6',()=>setPanel(false));
+  dismiss.classList.add('dismiss');
   shade.onclick=()=>setPanel(false);
+  aside.addEventListener('keydown',event=>{
+    if(!narrow||!panelOpen||event.key!=='Tab'||event.defaultPrevented)return;
+    if(!event.shiftKey&&shadow.activeElement!==dismiss)return;
+    const first=all('button:enabled,input,textarea',aside).find(visible);
+    if(!first||event.shiftKey&&shadow.activeElement!==first)return;
+    event.preventDefault();
+    (event.shiftKey?dismiss:first).focus();
+  });
   const bar=create('div','mobile-bar');
   const pick=button(t('选择问题','Choose a question'),'M8 6h13M8 12h13M8 18h13M3 6h.3M3 12h.3M3 18h.3',()=>setPanel(true));
   pick.className='pick';
@@ -343,7 +423,7 @@
   });
   pencil.classList.add('pencil');
   bar.append(pick,pencil);
-  aside.append(search,nav,write,handle);
+  aside.append(search,nav,write,handle,dismiss);
   entry.hidden=aside.hidden=shade.hidden=bar.hidden=search.hidden=empty.hidden=utility.hidden=restore.hidden=preview.hidden=true;
   shadow.append(style,entry,aside,utility,restore,bar,shade);
   document.body.append(host);
@@ -354,7 +434,14 @@
   const visible = (el: El | null) => !!el && !!el.getClientRects().length && !el.hidden;
   function nativeSubmit(e:El) {
     const b=$<HTMLButtonElement>('button[data-testid="send-button"], button[data-composer-submit]',form(e));
-    if(b && visible(b)) return b;
+    // The site reuses the same submit control for voice, send and stop.
+    if(b && visible(b)) {
+      const label=b.ariaLabel?.trim() || '';
+      const sendLabel=b.getAttribute('data-send-label');
+      if(sendLabel)return label===sendLabel?b:null;
+      if(b.dataset.testid==='send-button'||/^(send( message| prompt)?|发送(消息|提示)?|傳送(訊息)?)$/i.test(label))return b;
+      return null;
+    }
     const fallback=$<HTMLButtonElement>('button#composer-submit-button',form(e));
     return fallback && /^(send\b|发送|傳送)/i.test(fallback.ariaLabel || '') ? fallback : null;
   }
@@ -366,48 +453,113 @@
   };
   const streaming = () => !!stopButton() || !!$('main .result-streaming,main [data-is-streaming="true"],main [data-message-role="assistant"][data-streaming]:not([data-streaming="false"])');
   const route = () => location.pathname.match(/\/(?:c|uc)\/[\w-]{6,100}\/?$/)?.[0].replace(/\/$/,'') || '';
+  // innerText omits layout breaks once the site message is hidden by the reader.
+  function promptText(el:El):string {
+    if(!el.childElementCount)return el.textContent || '';
+    let text='';
+    for(const part of el.childNodes){
+      if(part.nodeType===Node.TEXT_NODE)text+=part.textContent;
+      if(!(part instanceof HTMLElement)||part.matches('button,[aria-hidden="true"],[hidden],.hidden'))continue;
+      if(part.tagName==='BR')text+='\n';
+      else {
+        const block=part.matches('div,p,pre');
+        if(text && block && !text.endsWith('\n'))text+='\n';
+        text+=promptText(part);
+        if(block&&part.nextSibling&&!text.endsWith('\n'))text+='\n';
+      }
+    }
+    return text;
+  }
   const textOf = (el:El) => {
-    const body = $('[data-user-message-copy],.whitespace-pre-wrap',el) || $('[data-message-author-role="user"]',el);
-    return (body?.textContent || el.textContent || '').trim() || t('附件','Attachment');
+    const body = $('[data-user-message-copy]',el) || $('.whitespace-pre-wrap',el) || el;
+    return promptText(body).trim() || t('附件','Attachment');
   };
   const selector = '[data-conversation-transcript] > [data-message-role], [data-testid^="conversation-turn-"], section[data-turn], article[data-turn]';
+  // Native branch selectors can keep inactive alternatives mounted. Never use
+  // offsetHeight here: our own CSS also hides every unselected turn.
+  const inactive = '[hidden], [aria-hidden="true"], .hidden, [style*="display: none"], [style*="display:none"]';
   function collect(main:El):Turn[] {
     const turns:Turn[] = [];
     let current:Turn|undefined;
     const ids=new Set<string>();
     for(const el of all(selector,main)) {
-      if(el.parentElement?.closest(selector)) continue;
-      const msg = $('[data-message-author-role]',el);
+      if(el.parentElement?.closest(selector) || el.style.display==='none') continue;
+      const branch=el.closest(inactive);
+      if(branch && main.contains(branch))continue;
+      let msg = $('[data-message-author-role]',el);
+      if(msg?.closest(inactive)) {
+        msg=all('[data-message-author-role]',el).find(node=>!node.closest(inactive))||null;
+        if(!msg)continue;
+      }
       const role = el.dataset.messageRole || el.dataset.turn || msg?.dataset.messageAuthorRole;
       if(role==='user') {
-        const id = el.dataset.turnId || msg?.dataset.messageId || el.id || el.dataset.testid;
+        // Native editing needs its own controls and must not become a card.
+        if($('textarea,[contenteditable="true"]',el) || (msg && msg.dataset.messageAuthorRole!=='user'))return [];
+        const promptId=msg?.dataset.messageId || el.dataset.messageId;
+        const id = el.dataset.turnId || promptId || el.id || el.dataset.testid;
         if(!id||ids.has(id)) return [];
         ids.add(id);
-        current = {user:el, question:textOf(el), id, answers:[]};
+        current = {user:el, question:textOf(msg||el), id, answers:[], promptId};
         turns.push(current);
-      } else if(role==='assistant' && current) current.answers.push(el);
-      else if(role==='assistant') return []; // incomplete, virtualized transcript
+      } else if(current && (role==='assistant'||role==='tool'||role==='reasoning'||role==='analysis')){
+        if(msg?.dataset.messageAuthorRole==='user')return [];
+        current.answers.push(el);
+        if(role==='assistant')current.replyId=msg?.dataset.messageId || el.dataset.messageId || el.dataset.turnId;
+      } else return []; // Unknown or incomplete transcript: leave the original usable.
     }
     return turns;
+  }
+  // A branch can replace the message inside a stable turn element. Reuse
+  // positions only when the underlying question and answer still match.
+  function replaceTurns(next:Turn[]){
+    // An old branch can remain mounted and later be reused by the site.
+    const current=new Set(next.flatMap(turn=>[turn.user,...turn.answers]));
+    for(const el of tagged)if(el!==main && el!==scroller && el!==composer && !current.has(el)){
+      tag(el,'answer',false);tag(el,'hidden',false);tagged.delete(el);
+    }
+    const previous=new Map(turns.map(turn=>[turn.id,turn]));
+    let reset=false;
+    for(const turn of next){
+      const prior=previous.get(turn.id);
+      if(!prior)continue;
+      const edited=turn.question!==prior.question || (turn.promptId && prior.promptId && turn.promptId!==prior.promptId);
+      if(edited || (turn.replyId && prior.replyId && turn.replyId!==prior.replyId && turn.answers.length===prior.answers.length)){
+        positions.delete(turn.id);
+        const card=rows.get(turn.id);
+        if(edited && card)setExpanded(card,false);
+        if(turn.id===selected)reset=true;
+      }
+    }
+    turns=next;
+    return reset;
   }
   const known = new Map<string,string[]>();
   let key='', active=false, disposed=false;
   let turns:Turn[]=[], selected='', drafts:Draft[]=[];
   let main:El|null=null, scroller:El|null=null, composer:El|null=null;
   let beforeScroll=0, originalDocY=0, savedX=0, useDoc=false;
-  let pending:Draft|null=null, waitingForAnswer=false, lastSentId='', readEpoch=0;
+  let pending:Draft|null=null, waitingForAnswer=false, waitingId='', readEpoch=0;
   let folded=false, narrow=false, panelOpen=true, customWidth=0;
   let busy=false, nativeInsert=false;
   let resizeTimer=0, answerTimer=0, refreshFrame=0, noticeTimer=0;
   // Keep a text position as well as a pixel offset. Line wrapping can change
   // while another answer is selected or while the panel is being resized.
-  type Place = {y:number; width:number; anchor?:{node:Text; index:number; dy:number}};
+  type Place = {y:number; anchor?:{node:Text; index:number; dy:number}};
   const positions = new Map<string,Place>();
   let appliedScroll=-1;
+  // A shrinking image can clamp the old scroll offset to the new bottom.
+  // The scroll event and ResizeObserver may arrive in either order.
+  function clampedByLayout(el:El){
+    const limit=el.scrollHeight-el.clientHeight;
+    return appliedScroll>limit&&Math.abs(el.scrollTop-limit)<1;
+  }
   function rememberPosition(){
     if(!scroller||!selected||!active||scroller.scrollTop===appliedScroll)return;
+    if(clampedByLayout(scroller)&&positions.get(selected)?.anchor?.node.isConnected){
+      restorePosition();return;
+    }
     const y=scroller.scrollTop, box=scroller.getBoundingClientRect();
-    const place:Place={y,width:scroller.clientWidth};
+    const place:Place={y};
     if(y>0){
       const range=document.caretRangeFromPoint?.(box.left+box.width*.46,box.top+Math.min(box.height/6,72));
       if(range&&range.startContainer instanceof Text&&range.startContainer.parentElement?.closest('[data-td-answer]')){
@@ -431,12 +583,26 @@
     const place=positions.get(selected);
     const anchor=place?.anchor;
     let y=place?.y??0;
-    if(anchor&&place.width!==scroller.clientWidth&&anchor.node.parentElement?.closest('[data-td-answer]')){
+    if(anchor&&anchor.node.parentElement?.closest('[data-td-answer]')){
       const line=lineTop(anchor);
-      if(line!==undefined)y=scroller.scrollTop+line-scroller.getBoundingClientRect().top-anchor.dy;
+      if(line!==undefined){
+        y=scroller.scrollTop+line-scroller.getBoundingClientRect().top-anchor.dy;
+        // Keep the fallback current if a later rerender detaches this node.
+        place.y=y;
+      }
     }
     scroller.scrollTop=y;
     appliedScroll=scroller.scrollTop;
+  }
+  // Images, web fonts and equations can change a paragraph's position without
+  // changing the column width. Never rewind a scroll the user has just made.
+  const answerSize=new ResizeObserver(()=>{
+    if(!active||!scroller||!positions.get(selected)?.anchor)return;
+    if(scroller.scrollTop===appliedScroll||clampedByLayout(scroller))restorePosition();
+  });
+  function watchPosition() {
+    answerSize.disconnect();
+    for(const answer of turns.find(turn=>turn.id===selected)?.answers??[])answerSize.observe(answer);
   }
   const unseen = new Set<string>();
   const rows = new Map<string,Card>();
@@ -449,13 +615,18 @@
       if(!el.hasAttribute('data-td-'+name))el.setAttribute('data-td-'+name,'');
       tagged.add(el);
     }
-    else el.removeAttribute('data-td-'+name);
+    else if(el.hasAttribute('data-td-'+name))el.removeAttribute('data-td-'+name);
   };
   const notify = (message:string) => {
     clearTimeout(noticeTimer);
     status.textContent=message;
     noticeTimer=window.setTimeout(()=>{status.textContent=''},4800);
   };
+  // A failed storage read isn't an empty collection. Keep new text in this
+  // page until the previous session record is available to merge with it.
+  const unreadable=new Set<string>();
+  const retryRead=create('button','undo retry-read',t('重新读取此前草稿','Retry loading drafts'));
+  retryRead.onclick=()=>void loadDrafts(true);
   function save() {
     if (!key) return;
     const items=drafts.map(d=>d.input.value);
@@ -463,25 +634,50 @@
     const savedKey=key;
     // An empty list is authoritative while the asynchronous storage removal is in flight.
     known.set(key,items);
-    if(!runtime?.sendMessage) return;
+    if(!runtime?.sendMessage)return;
     const fail=()=>{if(key===savedKey && known.get(key)===items) notify(t('草稿仅保留在本页，请勿刷新','Drafts only available until reload'))};
     try {
-      runtime.sendMessage({op:'save',key,items}).then(ok=>{if(!ok)fail()},fail);
+      runtime.sendMessage({op:unreadable.has(key)?'stage':'save',key,items,pending:items.flatMap((text,i)=>
+        uncertain.get(key)?.has(normalized(text))?[i]:[])}).then(ok=>{if(!ok)fail()},fail);
     } catch { fail() }
   }
-  async function loadDrafts() {
+  async function loadDrafts(merge=false) {
     const epoch=++readEpoch;
-    group.replaceChildren(); drafts=[];
-    let list=known.get(key);
+    if(!merge){group.replaceChildren();drafts=[]}
+    const local=known.get(key);
+    let list=unreadable.has(key)?undefined:local;
+    let waiting:number[]=[], failed=false;
     if(!list && runtime?.sendMessage) {
       try {
-        const result=await runtime.sendMessage({op:'read',key});
-        if(Array.isArray(result) && result.every(x=>typeof x==='string')) list=result;
-      } catch {}
+        const result=await runtime.sendMessage({op:'read',key,resume:unreadable.has(key)}) as {items?:unknown;pending?:number[]}|string[]|null;
+        const items=Array.isArray(result)?result:result?.items;
+        if(Array.isArray(items) && items.every(x=>typeof x==='string')){
+          list=items;
+          if(!Array.isArray(result)&&Array.isArray(result?.pending))waiting=result.pending;
+        }else failed=true;
+      } catch {failed=true}
     }
-    if(epoch!==readEpoch||disposed||route()!==key) return;
-    for (const text of list?.length?list:['']) makeDraft(text);
+    if(epoch!==readEpoch||disposed||route()!==key)return;
+    if(failed){
+      unreadable.add(key);dock.prepend(retryRead);
+      if(!merge)for(const text of local?.length?local:[''])makeDraft(text);
+      notify(t('没有取回此前的草稿，已暂停覆盖。','Previous drafts unavailable. Saving paused.'));
+      return;
+    }
+    retryRead.remove();
+    const recovering=unreadable.delete(key);
+    if(waiting.length&&list)uncertain.set(key,new Set([...(uncertain.get(key)??[]),...waiting.map(i=>normalized(list![i]))]));
+    if(merge) {
+      folded=false;
+      for(const text of list??[])if(text)makeDraft(text);
+    }else {
+      const texts=recovering?[...(local??[]),...(list??[])]:list;
+      for(const text of texts?.length?texts:[''])makeDraft(text);
+    }
+    if(recovering)save();
     updateControls();
+    if(uncertain.has(key))notify(unconfirmed);
+    else if(recovering)notify(t('已恢复草稿','Drafts restored'));
   }
   function size(input:HTMLTextAreaElement){
     if(!input.getClientRects().length)return;
@@ -494,6 +690,23 @@
     if(rect.top<area.top)group.scrollTop+=rect.top-area.top-3;
     else if(rect.bottom>area.bottom)group.scrollTop+=rect.bottom-area.bottom+3;
   }
+  const removed:{text:string;index:number;pending:boolean}[]=[];
+  const undo=create('button','undo',t('撤销删除','Undo removal'));
+  let undoTimer=0;
+  function forgetRemoval(){
+    clearTimeout(undoTimer);removed.length=0;undo.remove();
+  }
+  undo.onclick=()=>{
+    if(!undo.isConnected||route()!==key)return;
+    const item=removed.pop();
+    if(!item)return;
+    if(item.pending){
+      const pendingText=uncertain.get(key)??new Set<string>();
+      pendingText.add(normalized(item.text));uncertain.set(key,pendingText);
+    }
+    folded=false;makeDraft(item.text,true,Math.min(item.index,drafts.length));
+    if(!removed.length)forgetRemoval();
+  };
   function makeDraft(value='',focus=false,index=drafts.length) {
     const row=create('div','draft');
     const input=create('textarea');
@@ -507,18 +720,12 @@
     const tools=create('div','tools');
     const remove=button(t('移除草稿','Remove draft'),'M6 6l12 12M6 18L18 6',()=>{
       if(pending===draft||!drafts.includes(draft)||route()!==key) return;
-      const deleted=input.value, at=drafts.indexOf(draft);
-      drop(draft);
-      if(deleted) {
-        $('.undo',dock)?.remove();
-        const undo=create('button','undo',t('撤销删除','Undo removal'));
-        undo.onclick=()=>{
-          if(!undo.isConnected||route()!==key)return;
-          undo.remove();folded=false;makeDraft(deleted,true,at);
-        };
+      if(input.value) {
+        removed.push({text:input.value,index:drafts.indexOf(draft),pending:!!uncertain.get(key)?.has(normalized(input.value))});
         dock.prepend(undo);
-        window.setTimeout(()=>undo.remove(),8000);
+        clearTimeout(undoTimer);undoTimer=window.setTimeout(forgetRemoval,8000);
       }
+      drop(draft);
     });
     remove.classList.add('remove');
     const enlarge=button(t('放大编辑','Expand editor'),'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',()=>{
@@ -533,7 +740,9 @@
     group.insertBefore(row,drafts[index]?.row??null);
     drafts.splice(index,0,draft);
     input.addEventListener('input',()=>{
-      if(!drafts.includes(draft)||route()!==key)return;
+      if(!drafts.includes(draft)||disposed||key!==route())return;
+      if(receipt?.draft===draft)receipt=null;
+      forgetEditedSend();
       updateControls();size(input);save();
       if(shadow.activeElement===input && row.getBoundingClientRect().bottom>group.getBoundingClientRect().bottom)
         group.scrollTop+=row.getBoundingClientRect().bottom-group.getBoundingClientRect().bottom;
@@ -549,18 +758,55 @@
     if(focus){focusDraft(draft);save()}
   }
   function drop(draft:Draft) {
+    if(receipt?.draft===draft)receipt=null;
     draft.row.remove();
     drafts=drafts.filter(d=>d!==draft);
+    forgetEditedSend();
     if(!drafts.length)makeDraft();
     updateControls();save();
+  }
+  const awaiting=create('div','awaiting');
+  awaiting.setAttribute('role','status');
+  awaiting.hidden=true;shadow.append(awaiting);
+  const waitingLabel=t('等待回答…','Waiting for a reply…');
+  // A reader can open between a submitted question and its first answer.
+  // Derive the lock from the transcript, including native sends and re-entry.
+  function syncWaiting(){
+    const tail=turns.at(-1);
+    const id=tail&&!tail.answers.length?tail.id:'';
+    if(!id||busy||id!==waitingId){
+      clearTimeout(answerTimer);
+      waitingId=id;
+      waitingForAnswer=!!id;
+      if(id&&!busy)answerTimer=window.setTimeout(()=>{
+        if(!active||key!==route()||waitingId!==id||streaming())return;
+        waitingForAnswer=false;
+        updateReadingState();renderTurns();updateControls();
+        notify(t('暂未收到回答，请检查原对话。','No reply yet. Check the original chat.'));
+      },15000);
+    }
   }
   const note=create('span','',t('正在回答，可继续写','Generating · Keep writing'));
   const stop=button(t('停止生成','Stop generating'),'M7 7h10v10H7z',e=>{if(e.isTrusted)stopButton()?.click()});
   function updateControls() {
     const locked=busy||!!pending||waitingForAnswer;
+    const message=busy ? t('正在回答，可继续写','Generating · Keep writing')
+      : waitingForAnswer ? waitingLabel : t('正在确认发送…','Confirming send…');
+    if(locked&&note.textContent!==message)note.textContent=message;
     if(drafts.length<2)folded=false;
     preview.hidden=!folded;
-    previewText.textContent=folded?(drafts[0].input.value.trim()||t('空白草稿','Empty draft')):'';
+    if(folded){
+      const hidden=drafts.length-1;
+      const texts=drafts.slice(0,-1).map(d=>d.input.value.trim()).filter(Boolean);
+      previewCount.textContent=t(hidden+' 份草稿',hidden+(hidden===1?' draft':' drafts'));
+      // Keep the folded row compact while leaving room for more than one preview.
+      const summary=texts.map(text=>{
+        if(texts.length===1)return text;
+        const start=Array.from(text.slice(0,24));
+        return start.length>6?start.slice(0,6).join('')+'…':text;
+      }).join(' · ')||t('空白草稿','Empty draft');
+      if(previewText.textContent!==summary)previewText.textContent=summary;
+    }else previewText.textContent='';
     drafts.forEach(({input,row,send},i)=>{
       const last=i===drafts.length-1;
       const singleBlank=(drafts.length===1||folded)&&!input.value;
@@ -592,14 +838,40 @@
 
   const hasAttachments=(e:El)=>!!$('[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment]',form(e))
     || all('input[type="file"]',form(e)).some(file=>(file as HTMLInputElement).files?.length);
-  const sameText=(x:string,y:string)=>x.trim().replace(/\s+/gu,' ')===y.trim().replace(/\s+/gu,' ');
+  const normalized=(text:string)=>text.trim().replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ');
+  const unavailable=(e:El)=>e.matches(':disabled,[readonly],[aria-disabled="true"]')
+    || !!e.closest('[inert],[aria-busy="true"],[aria-readonly="true"]')
+    || (!(e instanceof HTMLTextAreaElement)&&!e.isContentEditable)
+    || !!$('[data-recording="true"],[data-testid="stop-recording-button"]',form(e));
+  const occupied=(e:El)=>!!content(e)||hasAttachments(e)||unavailable(e);
+  const sendNotice=create('div','send-notice');
+  sendNotice.setAttribute('role','status');
+  shadow.append(sendNotice);
+  let sendNoticeTimer=0;
+  // An exit can race the native click. Do not infer success from the editor
+  // emptying, retry automatically, or delete drafts in a later conversation.
+  const uncertain=new Map<string,Set<string>>();
+  const unconfirmed=t('发送未确认，草稿已保留。请先查看原对话。','Send not confirmed. Draft kept. Check the chat before retrying.');
+  function forgetEditedSend() {
+    if($('.retry',status))status.textContent='';
+    const items=uncertain.get(key);
+    if(!items)return;
+    for(const value of items)if(!drafts.some(d=>normalized(d.input.value)===value))items.delete(value);
+    if(!items.size)uncertain.delete(key);
+  }
+  function reportSend(message:string) {
+    clearTimeout(sendNoticeTimer);
+    sendNotice.textContent=message;
+    sendNoticeTimer=window.setTimeout(()=>sendNotice.textContent='',8000);
+  }
   const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
   function insert(e:El,text:string):boolean {
     nativeInsert=true;
+    composer?.setAttribute('data-td-insert','');
     try {
       e.focus({preventScroll:true});
       // Focusing can restore the site's own unsent text or change the composer.
-      if(document.activeElement!==e || route()!==key || content(e) || hasAttachments(e))return false;
+      if(document.activeElement!==e || route()!==key || editor()!==e || occupied(e))return false;
       if(e instanceof HTMLTextAreaElement) {
         const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!;
         set.call(e,text);
@@ -609,25 +881,86 @@
         // into a paragraph boundary, which can duplicate blank lines.
         const lines=text.split('\n');
         for(let i=0;i<lines.length;i++){
-          if(document.activeElement!==e)return false;
+          if(document.activeElement!==e || route()!==key || !e.isConnected)return false;
           if(i && !document.execCommand('insertLineBreak',false))return false;
           if(lines[i] && (document.activeElement!==e || !document.execCommand('insertText',false,lines[i])))return false;
         }
       }
       return true;
-    } finally {nativeInsert=false}
+    } finally {nativeInsert=false;composer?.removeAttribute('data-td-insert')}
   }
+  // Only the original document can reconcile a click interrupted by closing
+  // the reader. A reload retains the retry warning, never this evidence.
+  type Stamp=Pick<Turn,'id'|'promptId'|'question'|'replyId'>;
+  const stamp=({id,promptId,question,replyId}:Turn):Stamp=>({id,promptId,question,replyId});
+  let receipt:{draft:Draft;text:string;from:string;before:Stamp[];native:El;echo?:Stamp}|null=null;
+  function reconcile(next:Turn[]){
+    if(!receipt)return;
+    const {draft,text,from,before,native,echo}=receipt;
+    const last=next.at(-1);
+    const appended=next.length===before.length+1;
+    // Once a conflicting echo or branch has appeared, a later edit that
+    // happens to look identical must not consume the original draft.
+    if(key!==from||route()!==from||draft.input.value!==text||!drafts.includes(draft)
+      ||editor()!==native||!last||(!appended&&next.length!==before.length)
+      ||before.some((turn,i)=>turn.id!==next[i].id||turn.promptId!==next[i].promptId
+        ||turn.question!==next[i].question||turn.replyId!==next[i].replyId)
+      ||(echo&&(!appended||echo.id!==last.id||(echo.promptId&&echo.promptId!==last.promptId)
+        ||(echo.replyId&&echo.replyId!==last.replyId)))
+      ||(appended&&normalized(last.question)!==normalized(text))){
+      receipt=null;
+      return;
+    }
+    if(!appended)return;
+    receipt.echo=stamp(last);
+    // Normal sends use the live completion path. For a late result require
+    // both fresh native message identities and an actual assistant reply.
+    if(pending||!last.promptId||!last.replyId||occupied(native)
+      ||before.some(t=>t.promptId===last.promptId||t.replyId===last.replyId)
+      ||!uncertain.get(from)?.has(normalized(text)))return;
+    receipt=null;
+    const items=uncertain.get(from)!;
+    items.delete(normalized(text));
+    if(!items.size)uncertain.delete(from);
+    drop(draft);
+    notify(t('已在原对话中确认发送。','Send confirmed in the original chat.'));
+  }
+  // A manual native submission while the reader is closed is ambiguous.
+  function nativeAction(event:Event){
+    if(!active&&receipt&&event.target instanceof Node&&form(receipt.native).contains(event.target)
+      &&(event.type==='submit'||event.isTrusted||content(receipt.native)))receipt=null;
+  }
+  document.addEventListener('input',nativeAction,listen);
+  document.addEventListener('submit',nativeAction,{...listen,capture:true});
   let sendAttempt=0;
-  async function submit(d:Draft) {
+  async function submit(d:Draft,retry=false) {
     const text=d.input.value, e=editor(), from=key;
-    if(!active || !drafts.includes(d) || !text.trim() || pending || streaming() || waitingForAnswer || busy || from!==route())return;
+    if(!validReader() || !active || !drafts.includes(d) || !text.trim() || pending || streaming() || waitingForAnswer || busy || from!==route())return;
+    if(!navigator.onLine) {
+      notify(t('网络已断开，草稿已保留。恢复连接后请手动发送。','Offline. Draft kept. Send manually when back online.'));
+      return;
+    }
+    const value=normalized(text);
+    if(!retry&&uncertain.get(from)?.has(value)) {
+      notify(unconfirmed);
+      const resend=create('button','retry',t('仍要发送','Send anyway'));
+      resend.onclick=event=>{
+        if(!event.isTrusted||!resend.isConnected||key!==from||d.input.value!==text)return;
+        status.textContent='';
+        void submit(d,true);
+      };
+      status.append(resend);
+      return;
+    }
+    if($('.retry',status))status.textContent='';
     const attempt=++sendAttempt;
     const current=()=>attempt===sendAttempt && !disposed && active && key===from && route()===from && pending===d;
-    if(!e||content(e)||hasAttachments(e)) {
-      notify(t('原输入框有内容，已保留草稿。请返回原界面查看。','Check the original composer. Your draft is safe.'));
+    if(!e||occupied(e)) {
+      notify(t('请查看原输入框。草稿已保留。','Check the original composer. Your draft is safe.'));
       return;
     }
     pending=d;updateControls();
+    const lastId=turns.at(-1)?.id;
     const previous=new Set(turns.map(x=>x.id));
     try {
       if(!insert(e,text)){
@@ -641,24 +974,28 @@
         await delay(45);
         if(!current())return;
         const send=nativeSubmit(e);
-        if(!e.isConnected||streaming()||editor()!==e||hasAttachments(e)||content(e)!==text.trim())break;
+        if(!e.isConnected||streaming()||editor()!==e||hasAttachments(e)||unavailable(e)
+          ||normalized(content(e))!==value||d.input.value!==text||!navigator.onLine||turns.at(-1)?.id!==lastId)break;
         if(!send||isStop(send)||!visible(send)||send.disabled||send.getAttribute('aria-disabled')==='true')continue;
+        const unresolved=uncertain.get(from)??new Set<string>();
+        uncertain.set(from,unresolved);
+        unresolved.add(value);
+        save(); // A reload after this point must not silently re-enable the same send.
+        receipt={draft:d,text,from,before:turns.map(stamp),native:e};
         send.click(); // exactly once, only following a manual draft submission
         if(!current())return;
         for(let j=0;j<100;j++) {
           await delay(75);
           if(!current())return;
-          const delivered=turns.find(x=>!previous.has(x.id)&&sameText(x.question,text));
-          if(delivered) {
-            lastSentId=delivered.id;
-            waitingForAnswer=!delivered.answers.length;
+          // A prepended historical question, whitespace-altered code or a
+          // local echo without a reply is not confirmation of this send.
+          const delivered=turns.at(-1);
+          if(receipt?.draft===d&&delivered&&turns.at(-2)?.id===lastId&&!previous.has(delivered.id)
+            &&normalized(delivered.question)===value&&d.input.value===text
+            &&(delivered.answers.length||streaming())) {
+            unresolved.delete(value);
+            if(!unresolved.size)uncertain.delete(from);
             const shouldFocus=document.activeElement===e||document.activeElement===document.body||d.row.contains(shadow.activeElement);
-            if(waitingForAnswer) {
-              clearTimeout(answerTimer);
-              answerTimer=window.setTimeout(()=>{
-                if(waitingForAnswer && key===from && !streaming())closeReader(false);
-              },15000);
-            }
             const index=drafts.indexOf(d);
             pending=null;drop(d);
             if(shouldFocus)focusDraft(drafts[Math.min(index,drafts.length-1)]);
@@ -669,8 +1006,7 @@
       }
       if(current()) {
         // A site change, timeout or blocked send must never trigger a retry.
-        closeReader(false);editor()?.focus();
-        entry.title=t('发送未确认，草稿已保留。请检查原对话。','Send not confirmed. Check the chat before retrying.');
+        closeReader(false);
       }
     } catch {
       if(current())closeReader(false);
@@ -701,31 +1037,22 @@
     expand.setAttribute('aria-expanded','false');
     const item:Card={row,heading,card,expand,question:'',hit:null,measured:0};
     expand.onclick=()=>{
-      for(const animation of card.getAnimations())animation.cancel();
       const full=!card.classList.contains('full');
-      const before=card.getBoundingClientRect(),box=nav.getBoundingClientRect();
+      const box=nav.getBoundingClientRect();
       setExpanded(item,full);
       if(item.hit)paintMatch(item);
       card.classList.toggle('tall',full&&card.offsetHeight>nav.clientHeight-16);
       const after=card.getBoundingClientRect();
-      // Move the list only as far as needed to expose the rest of this card.
-      if(full&&after.bottom>box.bottom)nav.scrollTop+=Math.min(Math.max(0,after.top-box.top-8),after.bottom-box.bottom+8);
-      if(!full&&after.top<box.top)nav.scrollTop+=after.top-box.top-8;
-      const delta=after.height-before.height;
-      if(Math.abs(delta)<box.height/2&&!reduced.matches&&after.top===before.top){
-        for(let sibling=card.nextElementSibling;sibling;sibling=sibling.nextElementSibling){
-          if(sibling.getBoundingClientRect().top>box.bottom+Math.abs(delta))break;
-          sibling.animate([{transform:'translateY('+(-delta)+'px)'},{transform:'none'}],{duration:155,easing:'ease-out'});
-        }
-        card.animate([{height:before.height+'px',overflow:'hidden'},{height:after.height+'px',overflow:'hidden'}],
-          {duration:155,easing:'ease-out'});
-      }
+      // Only the chevron animates. Keep both the disclosure and adjacent click targets
+      // in their final, non-overlapping boxes from the first frame.
+      if(after.top<box.top)nav.scrollTop+=after.top-box.top-8;
+      else if(full&&after.bottom>box.bottom)
+        nav.scrollTop+=Math.min(Math.max(0,after.top-box.top-8),after.bottom-box.bottom+8);
       updateUnread();
     };
     card.append(row,expand);
     return item;
   }
-  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   function setExpanded({card,expand}:Card,full:boolean){
     card.classList.toggle('full',full);
     if(!full)card.classList.remove('tall');
@@ -764,11 +1091,17 @@
   function updateUnread() {
     if(!active)return;
     const hasUnread=unseen.size>0;
-    if(pick.classList.contains('has-unread')!==hasUnread){
-      pick.classList.toggle('has-unread',hasUnread);
-      restore.classList.toggle('has-unread',hasUnread);
-      label(pick,hasUnread?t('选择问题，有新回答','Choose a question, new reply'):t('选择问题','Choose a question'));
-      label(restore,hasUnread?t('显示问题栏，有新回答','Show questions, new reply'):t('显示问题栏','Show questions'));
+    const progress=busy||waitingForAnswer;
+    if(pick.classList.contains('has-unread')!==hasUnread||pick.classList.contains('has-progress')!==progress
+      ||pick.classList.contains('generating')!==busy){
+      const suffix=(hasUnread?t('，有新回答',', new reply'):'')+
+        (busy?t('，正在回答',', generating'):waitingForAnswer?t('，等待回答',', waiting for a reply'):'');
+      for(const b of [pick,restore]){
+        b.classList.toggle('has-unread',hasUnread);
+        b.classList.toggle('has-progress',progress);
+        b.classList.toggle('generating',busy);
+        label(b,(b===pick?t('选择问题','Choose a question'):t('显示问题栏','Show questions'))+suffix);
+      }
     }
     const latest=unseen.size?[...unseen].pop():undefined;
     const card=latest&&rows.get(latest)?.card;
@@ -781,6 +1114,18 @@
   nav.addEventListener('scroll',updateUnread,{passive:true});
   function renderTurns(focus=false) {
     const ids=new Set(turns.map(turn=>turn.id));
+    // Older messages may be loaded above the viewport. Anchor to the list the
+    // user is browsing, even if the selected answer is now far offscreen.
+    let anchor: {card: El; top: number}|undefined;
+    if(!aside.hidden && rows.size && turns[0]?.id!==$('.turn',nav)?.dataset.tdTurn){
+      const top=nav.getBoundingClientRect().top;
+      for(const card of all('.card:not([hidden])',nav)){
+        const rect=card.getBoundingClientRect();
+        if(rect.bottom>top && ids.has($('.turn',card)!.dataset.tdTurn!)){
+          anchor={card,top:rect.top};break;
+        }
+      }
+    }
     let remeasure=focus;
     for(const [id,{card}] of rows) if(!ids.has(id)) {
       card.remove();rows.delete(id);unseen.delete(id);positions.delete(id);remeasure=true;
@@ -796,36 +1141,67 @@
       const current=String(id===selected);
       if(row.getAttribute('aria-current')!==current)row.setAttribute('aria-current',current);
       card.classList.toggle('selected',id===selected);
-      row.classList.toggle('new',unseen.has(id));
-      row.classList.toggle('busy',busy&&i===turns.length-1);
+      const unread=unseen.has(id),generating=(busy||waitingForAnswer)&&i===turns.length-1;
+      row.classList.toggle('new',unread);
+      row.classList.toggle('busy',generating);
+      const description=generating?(busy?t('正在回答','Generating'):waitingLabel):unread?t('未读回答','Unread reply'):null;
+      if(row.getAttribute('aria-description')!==description){
+        if(description)row.setAttribute('aria-description',description);
+        else row.removeAttribute('aria-description');
+      }
     });
     const title=turns.find(x=>x.id===selected)?.question??'';
     if(pickText.textContent!==title)pickText.textContent=title;
     if(remeasure){filterQuestions();measureCards()}
+    if(anchor && !anchor.card.hidden)nav.scrollTop+=anchor.card.getBoundingClientRect().top-anchor.top;
     if(focus)revealSelected();
     updateUnread();
   }
   function show() {
-    for (const el of tagged)if(!el.isConnected)tagged.delete(el);
     for (const turn of turns) {
+      if(turn.user.hasAttribute('data-td-answer'))tag(turn.user,'answer',false);
       tag(turn.user,'hidden');
       for (const answer of turn.answers) {
         tag(answer,'hidden',turn.id!==selected);
         tag(answer,'answer',turn.id===selected);
       }
     }
+    updateReadingState();
+  }
+  function updateReadingState(){
+    watchPosition();
     const view=turns.find(x=>x.id===selected);
-    const waiting=t('等待回答…','Waiting for a reply…');
-    if(view && !view.answers.length)notify(waiting);
-    else if(status.textContent===waiting)status.textContent='';
+    awaiting.hidden=!view||!!view.answers.length;
+    if(!awaiting.hidden)awaiting.textContent=view===turns.at(-1)&&waitingForAnswer
+      ? waitingLabel : t('暂未收到回答，请检查原对话。','No reply yet. Check the original chat.');
   }
   function choose(id:string) {
     if(!active||!scroller)return;
     rememberPosition();
+    const previous=selected;
     selected=id;
     unseen.delete(id);
-    show();
-    renderTurns();
+    // Switching answers only changes the old and new views. Reconcile the
+    // complete list on transcript changes, never on every navigation click.
+    if(previous && rows.has(previous) && rows.has(id)){
+      for(const turn of turns)if(turn.id===previous||turn.id===id){
+        for(const answer of turn.answers){
+          tag(answer,'hidden',turn.id!==id);
+          tag(answer,'answer',turn.id===id);
+        }
+        const item=rows.get(turn.id)!;
+        item.row.setAttribute('aria-current',String(turn.id===id));
+        item.card.classList.toggle('selected',turn.id===id);
+        item.row.classList.toggle('new',unseen.has(turn.id));
+        if(turn.id===id&&!item.row.classList.contains('busy'))item.row.removeAttribute('aria-description');
+        if(turn.id===id)pickText.textContent=turn.question;
+      }
+      updateReadingState();
+      updateUnread();
+    }else{
+      show();
+      renderTurns();
+    }
     restorePosition();
   }
   function findScroll(el:El) {
@@ -849,6 +1225,9 @@
     if(sidebar && rect && rect.left<20 && rect.width<innerWidth*.8) {
       const edge=rect.height&&getComputedStyle(sidebar).visibility!=='hidden'?Math.max(0,Math.round(rect.right)):0;
       left=active&&useDoc?edge:Math.max(left,edge);
+    }
+    if(active&&sidebar&&rect){
+      sidebar.toggleAttribute('data-td-edge',rect.height>0&&rect.width>0&&Math.abs(rect.right-left)<1);
     }
     const available=innerWidth-left;
     if(available<310||innerHeight<340)return null;
@@ -874,14 +1253,23 @@
     html.style.setProperty('--td-top',top+'px');
     // A floating native sidebar may cover the left part of a full-width main.
     const overlay=useDoc?0:Math.max(0,left-Math.round(main!.getBoundingClientRect().left));
-    html.style.setProperty('--td-space',(overlay+(!narrow&&panelOpen?width:0))+'px');
+    // Leave a real gutter for Restore when collapsed. It must not intercept
+    // a click on a citation, heading or link at the edge of the answer.
+    html.style.setProperty('--td-space',(overlay+(narrow?0:panelOpen?width:46))+'px');
     html.style.setProperty('--td-gutter',narrow?'0px':'26px');
     html.style.setProperty('--td-left',left+'px');
     html.style.setProperty('--td-bottom',narrow?'60px':'0px');
     html.style.setProperty('--td-bg',getComputedStyle(document.body).backgroundColor);
+    awaiting.style.left=(left+(!narrow&&panelOpen?width:0)+30)+'px';
     aside.style.width=width+'px';
     aside.hidden=!panelOpen;
-    shade.hidden=!narrow||!panelOpen;
+    dismiss.hidden=shade.hidden=!narrow||!panelOpen;
+    if(narrow&&panelOpen){
+      aside.setAttribute('role','dialog');aside.setAttribute('aria-modal','true');
+    }else{
+      aside.removeAttribute('role');aside.removeAttribute('aria-modal');
+    }
+    pick.setAttribute('aria-expanded',String(panelOpen));
     restore.hidden=narrow||panelOpen;
     handle.hidden=narrow;
     handle.setAttribute('aria-valuemin','254');
@@ -903,6 +1291,8 @@
     if(!geometry()){closeReader(false);return}
     if(show) {
       measureCards();revealSelected();updateUnread();
+      if(!search.hidden)query.focus({preventScroll:true});
+      else rows.get(selected)?.row.focus({preventScroll:true});
       for(const d of drafts)size(d.input);
     } else if(narrow)pick.focus({preventScroll:true});
     else restore.focus({preventScroll:true});
@@ -928,7 +1318,8 @@
       entry.hidden=true;
       return;
     }
-    turns=next;
+    reconcile(next);
+    replaceTurns(next);
     const oldScroll=findScroll(turns[0].user);
     useDoc=!oldScroll || oldScroll===main;
     scroller=useDoc?main:oldScroll;
@@ -943,21 +1334,24 @@
     })) || turns.at(-1)!;
     if(!selectedBefore) {
       const first=initial.answers[0];
-      if(first) positions.set(initial.id,{width:scroller.clientWidth,
+      if(first) positions.set(initial.id,{
         y:Math.max(0,(oldScroll?.getBoundingClientRect().top||60)-first.getBoundingClientRect().top)});
     }
     active=true;
+    trackSidebar();
     html.dataset.tdActive=useDoc?'document':'classic';
     tag(main,useDoc?'document':'classic');
     tag(scroller,'scroll');
     composer=e.closest('footer[data-ds-composer],#thread-bottom-container')||form(e);
     tag(composer,'form');
-    entry.hidden=true;
-    busy=streaming();watchReply();
+    entry.hidden=true;sendNotice.textContent='';
+    busy=streaming();syncWaiting();watchReply();
     if(!drafts.length)void loadDrafts();
     for(const d of drafts)size(d.input);
     selected='';
     choose(initial.id);
+    if(narrow)pick.focus({preventScroll:true});
+    else rows.get(selected)?.row.focus({preventScroll:true});
     scroller.addEventListener('scroll',rememberPosition,{passive:true});
     if(scroller.scrollTop>0){appliedScroll=-1;rememberPosition()}
     revealSelected();
@@ -966,14 +1360,20 @@
   }
   function closeReader(focus:boolean) {
     if(!active)return;
+    if(pending&&receipt&&main)reconcile(collect(main));
     rememberPosition();
     scroller?.removeEventListener('scroll',rememberPosition);
     appliedScroll=-1;
-    active=false;streamObserver.disconnect();
-    clearTimeout(answerTimer);waitingForAnswer=false;
+    active=false;streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
+    watchedSidebar?.removeAttribute('data-td-edge');watchedSidebar=null;
+    clearTimeout(answerTimer);waitingForAnswer=false;waitingId='';awaiting.hidden=true;
     delete html.dataset.tdActive;
     for(const el of tagged) for(const name of ['document','classic','scroll','form','hidden','answer'])el.removeAttribute('data-td-'+name);
     tagged.clear();
+    for(const name of ['document','classic','scroll','form','hidden','answer']){
+      const attr='data-td-'+name;
+      for(const el of all('['+attr+']'))el.removeAttribute(attr);
+    }
     for(const prop of ['--td-left','--td-space','--td-top','--td-bg','--td-bottom','--td-gutter'])html.style.removeProperty(prop);
     aside.hidden=utility.hidden=bar.hidden=shade.hidden=restore.hidden=true;
     menu(false);resetSearch();entry.hidden=false;
@@ -996,17 +1396,20 @@
     }
     if(focus) entry.focus({preventScroll:true});
     main=scroller=composer=null;
+    if(pending&&route()===key)reportSend(uncertain.get(key)?.has(normalized(pending.input.value))?unconfirmed:
+      t('尚未发送，草稿已保留。请查看原输入框。','Not sent. Draft kept. Check the original composer.'));
     clearTimeout(noticeTimer);status.textContent='';
     pending=null;
   }
   function refresh() {
     refreshFrame=0;
-    if(disposed)return;
+    if(disposed||!validReader())return;
     try {
       const path=route();
       if(key!==path) {
-        closeReader(false);
-        key=path;readEpoch++;selected='';lastSentId='';waitingForAnswer=false;
+        receipt=null;closeReader(false);sendNotice.textContent='';
+        forgetRemoval();
+        key=path;readEpoch++;selected='';waitingId='';waitingForAnswer=false;
         turns=[];drafts=[];rows.clear();unseen.clear();positions.clear();
         folded=false;preview.hidden=newest.hidden=empty.hidden=true;
         previewText.textContent=pickText.textContent=query.value='';
@@ -1027,26 +1430,34 @@
         return;
       }
       if(m!==main || !scroller?.isConnected || !composer?.contains(e)) {closeReader(false);schedule();return}
+      trackSidebar();
       const next=collect(m);
       if(!next.length || !next.some(x=>x.id===selected)) {closeReader(false);return}
       const changes=next.length!==turns.length || next.some((x,i)=>{
         const y=turns[i];
-        return x.user!==y.user||x.id!==y.id||x.question!==y.question||x.answers.length!==y.answers.length||x.answers.some((a,j)=>a!==y.answers[j]);
+        return x.user!==y.user||x.id!==y.id||x.question!==y.question||x.promptId!==y.promptId||x.replyId!==y.replyId||x.answers.length!==y.answers.length||x.answers.some((a,j)=>a!==y.answers[j]);
       });
       const generation=streaming();
+      const stateChanged=busy!==generation;
+      if(stateChanged&&!generation)waitingId='';
+      busy=generation;
       if(changes) {
-        // A batch usually means restored history. Only one new turn appended
-        // after the previous tail counts as an incoming reply.
-        const last=next.at(-1)!;
-        if(next.at(-2)?.id===turns.at(-1)?.id&&last.id!==selected&&!rows.has(last.id))unseen.add(last.id);
-        turns=next;watchReply();
-        show();
+        reconcile(next);
+        // History can be prepended in batches. Only mark a reply as unread
+        // when it arrives at the tail, possibly later than its question.
+        const last=next.at(-1)!,prior=turns.at(-1);
+        const appended=next.at(-2)?.id===prior?.id&&!rows.has(last.id);
+        const arrived=last.id===prior?.id&&!prior.answers.length;
+        if(!last.answers.length)unseen.delete(last.id);
+        else if(last.id!==selected&&(appended||arrived))unseen.add(last.id);
+        const reset=replaceTurns(next);
+        syncWaiting();watchReply();show();
+        if(reset)restorePosition();
+      }else if(stateChanged){
+        syncWaiting();
+        if(waitingForAnswer)updateReadingState();
       }
-      if(changes||busy!==generation||waitingForAnswer) {
-        busy=generation;
-        if(waitingForAnswer && (!turns.some(x=>x.id===lastSentId) || turns.some(x=>x.id===lastSentId&&x.answers.length) || generation)){
-          clearTimeout(answerTimer);waitingForAnswer=false;
-        }
+      if(changes||stateChanged) {
         const nearEnd=nav.scrollHeight-nav.clientHeight-nav.scrollTop<32;
         renderTurns();updateControls();
         if (nearEnd && pending && changes && unseen.has(turns.at(-1)!.id)) {
@@ -1067,25 +1478,96 @@
     if(active)for(const el of turns.at(-1)?.answers??[])
       streamObserver.observe(el,{subtree:true,attributeFilter:['class'],attributeOldValue:true});
   }
+  // Some regenerations reuse both the message id and its outer elements.
+  // Inspect wholesale body replacements only, never an appended token or image.
+  function checkReplacement(node:Element, record:MutationRecord){
+    if(!active || !record.removedNodes.length)return;
+    const whole=!record.previousSibling && !record.nextSibling;
+    const body='.markdown,[data-message-author-role="assistant"]';
+    if(!(whole && node.matches(body+', [data-td-answer], [data-turn="assistant"], [data-message-role="assistant"]'))
+      && ![...record.removedNodes].some(n=>n instanceof Element && n.matches(body)))return;
+    const answer=node.closest<El>(selector);
+    const turn=answer && turns.find(t=>t.answers.includes(answer));
+    if(!turn || !positions.get(turn.id)?.y)return;
+    const old=[...record.removedNodes].map(n=>n.textContent).join('').trim().slice(0,96);
+    if(!old || node.textContent?.includes(old))return;
+    positions.delete(turn.id);
+    if(turn.id===selected)restorePosition();
+  }
   const observer = new MutationObserver(records=>{
-    for (const record of records) {
-      const node=record.target;
-      if(!(node instanceof HTMLElement))continue;
-      if(record.attributeName==='aria-expanded' && node.getAttribute('aria-controls')==='ds-sidebar') {
+    if(disposed||!validReader())return;
+    if(key!==route()){schedule();return}
+    for(const record of records){
+      const node=record.target instanceof Element?record.target:record.target.parentElement;
+      if(!node)continue;
+      const attr=record.attributeName;
+      if(node===html){schedule();continue}
+      if(attr==='aria-expanded'&&node.getAttribute('aria-controls')==='ds-sidebar'){
         requestAnimationFrame(resizeReader);
         clearTimeout(resizeTimer);resizeTimer=window.setTimeout(resizeReader,350);
       }
-      if (record.type==='childList' && node.closest('[data-td-answer], [data-message-role="assistant"], [data-turn="assistant"]')) {
+      if(record.type==='characterData'){
+        if(active && node.closest('[data-turn="user"],[data-message-author-role="user"],[data-message-role="user"]'))schedule();
+        continue;
+      }
+      if(attr==='hidden'||attr==='aria-hidden'||attr==='class'||attr==='style'){
+        // Ignore styling churn within Markdown, the composer and native menus.
+        if(!active||!(node.matches(selector)||node.matches('[data-message-author-role]')||
+          (main?.contains(node)&&!node.closest(selector)&&node.querySelector(selector))))continue;
+        if(attr==='class' && node.classList.contains('hidden')===record.oldValue?.split(/\s+/).includes('hidden'))continue;
+        if(attr==='style' && (node as HTMLElement).style.display!=='none' && !/display:\s*none/.test(record.oldValue||''))continue;
+      }
+      if(active&&main?.isConnected&&host.isConnected&&node.closest('#ds-sidebar'))continue;
+      if(record.type==='childList' && node.closest('[data-td-answer],[data-message-role="assistant"],[data-turn="assistant"]')){
+        checkReplacement(node,record);
         if(![...record.addedNodes,...record.removedNodes].some(child=>child instanceof Element &&
-          (child.matches('.result-streaming') || child.querySelector('.result-streaming'))))continue;
+          (child.matches('.result-streaming,[data-message-author-role],[data-is-streaming]') ||
+           child.querySelector('.result-streaming,[data-message-author-role],[data-is-streaming]'))))continue;
       }
       schedule();
     }
   });
-  observer.observe(document.body,{subtree:true,childList:true,attributes:true,
-    attributeFilter:['aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming','aria-label','data-streaming','data-stop-generating']});
-  observer.observe(html,{attributes:true,attributeFilter:['class','data-theme','lang']});
+  observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
+    attributeFilter:['aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
+      'aria-label','data-streaming','data-stop-generating','data-turn-id','data-message-id','data-message-author-role',
+      'hidden','aria-hidden','style','class']});
+  observer.observe(html,{childList:true,attributes:true,attributeFilter:['class','data-theme','lang']});
+  // SPA history changes can arrive before (or without) a DOM mutation.
+  function onNavigation(){
+    if(key!==route()){
+      // Detach the old controls synchronously, before a new input event. The
+      // page can keep showing its previous transcript while loading history.
+      closeReader(false);
+      entry.hidden=true;
+    }
+    schedule();
+  }
+  (window as Window & {navigation?:EventTarget}).navigation?.addEventListener('currententrychange',onNavigation,listen);
+  window.addEventListener('hashchange',schedule,listen);
+  window.addEventListener('pageshow',validReader,listen);
+  document.addEventListener('visibilitychange',validReader,listen);
+  document.addEventListener('pointerdown',validReader,{...listen,capture:true});
+  document.addEventListener('keydown',validReader,{...listen,capture:true});
   window.addEventListener('resize',resizeReader,listen);
+  // Observe the actual native edge throughout a width transition. A fixed
+  // delay alone leaves both overlap and blank frames on slower machines.
+  let watchedSidebar:El|null=null;
+  const sidebarSize=new ResizeObserver(()=>{
+    if(active&&watchedSidebar?.isConnected&&Math.abs(watchedSidebar.getBoundingClientRect().right-
+      parseFloat(html.style.getPropertyValue('--td-left')))>0.5)resizeReader();
+  });
+  function trackSidebar(){
+    const sidebar=$('#ds-sidebar');
+    if(sidebar===watchedSidebar)return;
+    watchedSidebar?.removeAttribute('data-td-edge');
+    sidebarSize.disconnect();watchedSidebar=sidebar;
+    if(sidebar){
+      const rect=sidebar.getBoundingClientRect();
+      sidebar.toggleAttribute('data-td-edge',rect.height>0&&rect.width>0&&
+        Math.abs(rect.right-parseFloat(html.style.getPropertyValue('--td-left')))<1);
+      sidebarSize.observe(sidebar);
+    }
+  }
   let previousWidth=0;
   const panelSize=new ResizeObserver(([entry])=>{
     if(previousWidth!==entry.contentRect.width){previousWidth=entry.contentRect.width;measureCards()}
@@ -1096,7 +1578,7 @@
   document.addEventListener('transitionend',event=>{
     if(event.target instanceof HTMLElement && event.target.matches('#ds-sidebar, :has(> #ds-sidebar)'))resizeReader();
   },listen);
-  window.addEventListener('popstate',schedule,listen);
+  window.addEventListener('popstate',onNavigation,listen);
   window.addEventListener('pageshow',schedule,listen);
   document.addEventListener('focusin',event=>{
     if(active && !pending && !nativeInsert && event.target===editor())closeReader(false);
@@ -1107,15 +1589,23 @@
   document.addEventListener('pointerdown',dismissMenu,listen);
   document.addEventListener('focusin',dismissMenu,listen);
   document.addEventListener('keydown',event=>{
-    if(!active||event.key!=='Escape'||event.isComposing||event.defaultPrevented)return;
+    if(!active||event.key!=='Escape'||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
     if(!choices.hidden){menu(false);more.focus()}
-    else if(!search.hidden)clearSearch.click();
+    else if(!aside.hidden&&!search.hidden)clearSearch.click();
     else if(narrow&&panelOpen)setPanel(false);
     else if(event.target===host)closeReader(true);
+    else return;
+    event.preventDefault();
   },listen);
-  host.addEventListener('turndeck:dispose',()=>{
-    closeReader(false);disposed=true;
+  function validReader(){
+    if(!host.isConnected || (extensionId && !runtime?.id))dispose();
+    return !disposed;
+  }
+  function dispose(){
+    if(disposed)return;
+    closeReader(false);disposed=true;readEpoch++;forgetRemoval();clearTimeout(sendNoticeTimer);
     clearTimeout(resizeTimer);observer.disconnect();panelSize.disconnect();live.abort();cancelAnimationFrame(refreshFrame);host.remove();
-  },{once:true});
+  }
+  host.addEventListener('turndeck:dispose',dispose,{once:true});
   refresh();
 })();
