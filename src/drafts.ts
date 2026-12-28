@@ -30,10 +30,11 @@ namespace TurndeckDrafts {
   type DraftEdit={paste?:PasteFiles;value:string;start:number;end:number;direction:'forward'|'backward'|'none'};
   export const historyFor=new WeakMap<HTMLTextAreaElement,(redo:boolean)=>void>();
   export function bind(field:HTMLTextAreaElement,visible:(field:HTMLTextAreaElement)=>boolean,
-                       revealCaret:(field:HTMLTextAreaElement)=>void,restore:(paste:PasteFiles,redo:boolean)=>void){
+                       revealCaret:(field:HTMLTextAreaElement)=>void,restore:(paste:PasteFiles,redo:boolean)=>void,fromEmpty=false){
     const back:DraftEdit[]=[],forward:DraftEdit[]=[];
     const snapshot=():DraftEdit=>({value:field.value,start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection});
-    let prior=snapshot(),before:DraftEdit|undefined,composing=false,replaying=false,kind='',time=0;
+    let prior:DraftEdit=fromEmpty?{value:'',start:0,end:0,direction:'none'}:snapshot();
+    let before:DraftEdit|undefined,composing=false,replaying=false,kind='',time=0;
     const reset=()=>{kind='';before=undefined};
     const record=(from:DraftEdit,type:string)=>{
       const next=snapshot(),now=performance.now();

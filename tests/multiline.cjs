@@ -24,10 +24,10 @@ const url='https://chatgpt.com/c/td-multiline';
         const sample=fixture.timing={start:e.timeStamp,inputs:0,dispatch:performance.now()-e.timeStamp};
         requestAnimationFrame(()=>{
           sample.frame=performance.now()-sample.start;
-          // The focused source must route the next native beforeinput. A
+          // Feedback and immutability belong to the initiating draft. A
           // readonly field elsewhere is not feedback for the submitted row.
           const status=ui.querySelector('.dock > span[role=status]');
-          const locked=row.matches('[data-submitting]')&&field.ariaReadOnly==='true'&&
+          const locked=row.matches('[data-submitting]')&&field.readOnly&&field.matches(':read-only')&&field.ariaReadOnly!=='false'&&
             row.querySelector('.send').disabled&&status?.getClientRects().length&&status.textContent;
           sample.feedback=field.value===original&&!!(locked||fixture.pending);
         });

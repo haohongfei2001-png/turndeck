@@ -108,9 +108,9 @@ module.exports=check=>{
     assert.equal(await active(p),0);assert.deepEqual(await pos(),[777,140]);
   });
 
-  check('I144-clear-notice',async({p,d,open})=>{
+  for(const guest of [false,true])check(guest?'I144-clear-guest':'I144-clear-notice',async({p,r,d,open})=>{
     // Only the disposable browser profile. Run last so clearing cannot mask other fixtures.
-    await open();await d.fill('保留当前输入');await p.waitForTimeout(450);
+    await open(guest?'/uc/td-clear-guest':undefined);await d.fill('保留当前输入');await p.waitForTimeout(450);
     const w=worker(p),opts=await p.context().newPage();
     try{
       await opts.route('chrome-extension://**/*',route=>route.continue());
@@ -123,7 +123,20 @@ module.exports=check=>{
       assert.deepEqual(await get(),[]);
       const notice=await d.evaluate(n=>[n.title,n.getAttribute('aria-description'),n.closest('.draft').innerText].join(' '));
       assert.doesNotMatch(notice,/保留\s*7\s*天/);assert.match(notice,/暂停|未保存|仅本页|刷新前/);
-      await d.fill('旧页不能写回');await p.waitForTimeout(450);assert.deepEqual(await get(),[]);
+      await d.fill('旧页不能写回');
+      await r.locator('[data-td-add]').click();await d.last().fill('新稿也仅本页');
+      await p.waitForTimeout(450);assert.deepEqual(await get(),[]);
+      const info=await d.evaluateAll(ns=>ns.map(n=>[n.title,n.getAttribute('aria-description'),n.closest('.draft').querySelector('.draft-state')?.innerText]));
+      assert.equal(info.length,2);
+      for(const [title,aria,visible] of info){
+        assert.match(title,/仅保留在本页/);assert.equal(aria,title);assert.match(visible,/仅本页/);
+      }
+      assert.doesNotMatch(await r.evaluate(n=>n.shadowRoot.textContent),/无法核实本机副本/);
+      await p.reload();await enter(r.locator('.entry'));await p.waitForTimeout(350);
+      assert.deepEqual(await d.evaluateAll(ns=>ns.map(n=>n.value)),['']);
+      await d.fill('刷新后新稿');await p.waitForTimeout(550);
+      await p.reload();await enter(r.locator('.entry'));await p.waitForTimeout(350);
+      assert.equal(await d.inputValue(),'刷新后新稿');
     }finally{await opts.close()}
   });
 };

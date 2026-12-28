@@ -1,7 +1,7 @@
 // Version changes before the deliberate gesture are transparent. After the
 // gesture, neither the selected answer nor keyboard focus defines the target.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
-  const root=p.locator('#turndeck-root'),rows=root.locator('textarea');
+  const root=p.locator('#turndeck-root'),rows=root.locator('.draft textarea');
   const enter=()=>require('./enter.cjs')(root.locator('.entry'));
   const sent=()=>p.evaluate(()=>fixture.sent);
   await p.goto(url);await enter();

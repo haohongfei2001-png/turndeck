@@ -142,6 +142,7 @@ namespace TurndeckTheme {
     .write { --rim:calc(var(--inset) - 1px); --action:36px }
     .drafts { min-height:0; scrollbar-width:none; padding:6px; margin:0 -6px -6px;
       display:flex; flex-direction:column; gap:12px; overflow-anchor:none }
+    .continuation { position:absolute; width:1px; height:1px; overflow:hidden; pointer-events:none; opacity:0 }
     .drafts.scrolled { mask-image:linear-gradient(transparent,#000 12px) }
     .draft { display:flex; flex-wrap:wrap; align-items:center; gap:9px 0;
       padding:13px var(--rim) 7px; background:var(--surface);

@@ -1,6 +1,6 @@
 // Check what the local form received. Never upload a real file.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
-  const root=p.locator('#turndeck-root'),entry=root.locator('.entry'),inputs=root.locator('textarea');
+  const root=p.locator('#turndeck-root'),entry=root.locator('.entry'),inputs=root.locator('.draft textarea');
   const sent=()=>p.evaluate(()=>fixture.sent),files=root.locator('.draft-file .file-name');
   const prepare=(multiple=true)=>p.evaluate(multiple=>{
     const form=document.querySelector('form'),picker=document.createElement('input'),normal=form.onsubmit;

@@ -5,7 +5,7 @@ const {createHash}=require('node:crypto');
 const root=path.resolve(__dirname,'..'),read=n=>fs.readFileSync(path.join(root,n),'utf8');
 const version=require('../extension/manifest.json').version_name;
 const archive='.local/Turndeck-'+version+'.zip';
-const suites=['integration','browser','groups','persistence','options-appearance','daily','reentry','restart','activity','print','upgrade','design','multiline'];
+const suites=['integration','browser','groups','persistence','options-appearance','daily','reentry','restart','activity','print','upgrade','design','multiline','workflow'];
 const proof=path.join(root,'.local/verification.json');
 function records(issues=read('ISSUE_CENTER.md'),tasks=read('TASK_CENTER.md')){
   const cases=[],required=new Set(),p0=new Set(),work=new Map();
@@ -76,10 +76,18 @@ function verify(data,beforePackaging=false){
     console.log('Live evidence belongs to a different or unverified build.');
     return [...states.keys()];
   }
-  // A current package header cannot promote a passing historical row.
+  // A passing historical row cannot approve a new package. Keep the
+  // original reproducer in place and read only this build's observations.
   const current=read('ISSUE_CENTER.md').split('\n## ').find(section=>section.includes(live[0]));
-  return [...states].filter(([id,s])=>!current?.includes('name="td-'+id.toLowerCase()+'"')||
-    !s.startsWith('通过 · ')&&!s.startsWith('排除 · ')).map(([id])=>id);
+  const observed=new Set(),passed=new Set();
+  for(const line of current.split('\n').filter(line=>line.startsWith('| 现场 '))){
+    const [,id,result,evidence]=line.match(/^\| 现场 (I\d+) \| (通过|部分|待验) \| ([^|]{12,}) \|$/u)??[];
+    assert.ok(states.has(id)&&!observed.has(id)&&!/(已检查|待填写|TODO)/.test(evidence),
+      'Missing, duplicate or invalid live observation: '+line);
+    observed.add(id);
+    if(result==='通过'&&/^(通过|离线通过) · /.test(states.get(id)))passed.add(id);
+  }
+  return [...states.keys()].filter(id=>!passed.has(id));
 }
 module.exports={records,stamp,verify,suites,proof,packageHash};
 if(require.main===module){

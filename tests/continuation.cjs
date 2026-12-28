@@ -36,7 +36,9 @@ module.exports=check=>{
         }finally{await session.detach()}
       }
       if(mode==='paste'){
-        await d.first().evaluate((n,text)=>{
+        await r.evaluate((host,text)=>{
+          const n=host.shadowRoot.activeElement;
+          if(!(n instanceof HTMLTextAreaElement)||n.readOnly)throw Error('Paste needs an active editor');
           const data=new DataTransfer();data.items.add(new File(['sample'],'表.txt',{type:'text/plain'}));
           data.setData('text/plain',text);
           n.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
@@ -57,6 +59,68 @@ module.exports=check=>{
       assert.equal(await r.locator('.draft-file').count(),mode==='paste'?1:0);
     });
   }
+  for(const trigger of ['arrow','enter'])check('I150-'+trigger+'-ime-owner',async env=>{
+    const {p,d,r,sent}=env;
+    await hold(env,trigger,2);
+    // A real macOS IME forgets the initial syllable when the first
+    // Process key is redirected into a newly focused textarea.
+    const field=await r.evaluateHandle(host=>host.shadowRoot.activeElement);
+    assert.ok(await field.evaluate(n=>n instanceof HTMLTextAreaElement&&!n.readOnly&&!n.value));
+    assert.ok(await d.first().evaluate(n=>n.readOnly));
+    assert.equal(await d.count(),2);
+    const session=await p.context().newCDPSession(p);
+    try{
+      for(const text of ['n','ni','nihao']){
+        await session.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
+        assert.ok(await field.evaluate(n=>n.getRootNode().activeElement===n));
+        assert.equal(await d.last().inputValue(),text);
+        if(text==='ni'){await p.evaluate(()=>fixture.confirm());await frame(p)}
+      }
+      await session.send('Input.insertText',{text:'你好'});await frame(p);
+      assert.deepEqual(await values(d),['保留1','你好']);
+      assert.deepEqual(await sent(),['只发甲']);
+      await p.keyboard.press('Control+z');assert.deepEqual(await values(d),['保留1','']);
+    }finally{await field.dispose();await session.detach()}
+  });
+  for(const trigger of ['enter','arrow'])check('I150-'+trigger+'-input-only',async env=>{
+    const {p,r,d,sent}=env;
+    await hold(env,trigger,2);
+    assert.ok(await p.evaluate(()=>document.execCommand('insertText',false,'下一句')));
+    assert.deepEqual(await values(d),['只发甲','保留1','下一句']);
+    await p.evaluate(()=>fixture.confirm());await frame(p);
+    assert.deepEqual(await sent(),['只发甲']);assert.deepEqual(await values(d),['保留1','下一句']);
+    await p.keyboard.press('Control+z');assert.deepEqual(await values(d),['保留1','']);
+    await p.keyboard.press('Control+Shift+z');assert.deepEqual(await values(d),['保留1','下一句']);
+    assert.ok(await r.locator('.draft textarea').last().evaluate(n=>n===n.getRootNode().activeElement));
+  });
+  check('I150-upload-during-composition',async({p,r,d,open,sent,wait})=>{
+    await open();await d.fill('图片说明');
+    await p.evaluate(()=>{
+      const owner=editor.closest('form'),field=document.createElement('input');
+      field.type='file';field.multiple=true;owner.append(field);
+      field.onchange=()=>{
+        const file=field.files[0];field.value='';
+        fixture.ready=()=>{
+          const pill=document.createElement('span'),img=new Image();
+          pill.dataset.composerImageAttachment='';img.dataset.composerImageAttachmentPreview='';
+          img.alt=file.name;img.src=URL.createObjectURL(file);pill.append(img);owner.append(pill);
+        };
+      };
+    });
+    const pick=p.waitForEvent('filechooser');await r.locator('.attach').click();
+    await (await pick).setFiles({name:'sample.png',mimeType:'image/png',buffer:Buffer.from('test')});
+    await d.press('Enter');await wait(()=>!!fixture.ready);
+    const session=await p.context().newCDPSession(p);
+    try{
+      await session.send('Input.imeSetComposition',{text:'ni',selectionStart:2,selectionEnd:2});
+      await p.evaluate(()=>fixture.ready());await p.waitForTimeout(380);
+      assert.deepEqual(await sent(),[],'Do not borrow focus during composition');
+      assert.deepEqual(await values(d),['图片说明','ni']);
+      await session.send('Input.imeSetComposition',{text:'nihao',selectionStart:5,selectionEnd:5});
+      await session.send('Input.insertText',{text:'你好'});await wait(()=>fixture.sent.length);
+      assert.deepEqual(await sent(),['图片说明']);assert.equal(await d.last().inputValue(),'你好');
+    }finally{await session.detach()}
+  });
   check('I150-choose-different-draft',async env=>{
     const {p,d,sent}=env;await hold(env,'enter',2);
     await d.last().evaluate(n=>{n.focus();n.setSelectionRange(0,2,'backward')});

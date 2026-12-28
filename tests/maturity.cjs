@@ -1,0 +1,94 @@
+'use strict';
+const assert=require('node:assert/strict');
+module.exports=check=>{
+  for(const mode of ['hash','query','initial','ambiguous'])check('I142-guest-'+mode,async({p,d,r,open,sent})=>{
+    // The guest site supplies an id on the message itself, without the
+    // signed-in attributes. It is useful for navigation only.
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelectorAll('[data-message-role]').forEach((n,i)=>{
+        n.removeAttribute('data-turn-id');n.id='msg-'+i;
+        n.querySelector('[data-message-id]')?.removeAttribute('data-message-id');
+      });
+    }));
+    await open('/uc/guest-link-'+mode+(mode==='initial'?'?message_id=msg-3':''));
+    const active=()=>r.locator('.turn').evaluateAll(ns=>ns.findIndex(n=>n.ariaCurrent==='true'));
+    if(mode!=='initial'){
+      await r.locator('.turn').first().click();await d.fill('不改稿');
+      if(mode==='ambiguous')await p.evaluate(()=>document.getElementById('msg-5').id='msg-3');
+      await d.evaluate(n=>n.setSelectionRange(1,2,'backward'));
+      await p.evaluate(mode=>{
+        history.pushState(history.state,'',mode==='hash'?'#msg-3':'?message_id=msg-3');
+        dispatchEvent(new PopStateEvent('popstate'));
+      },mode);
+      await p.waitForTimeout(400);assert.equal(await d.inputValue(),'不改稿');
+      assert.deepEqual(await d.evaluate(n=>[n.selectionStart,n.selectionEnd,n.selectionDirection]),[1,2,'backward']);
+    }
+    assert.equal(await active(),mode==='ambiguous'?0:1);assert.deepEqual(await sent(),[]);
+  });
+  check('I154-menu-occupancy',async({p,d,r,open,wait,sent})=>{
+    await open();await d.fill('原稿');
+    const send=r.locator('.send'),note=r.locator('.composer-note');
+    assert.ok(await send.isEnabled());
+    await p.evaluate(()=>{
+      const b=document.createElement('button');b.type='button';
+      b.dataset.composerNavigationTarget='reasoning';b.dataset.state='open';
+      document.querySelector('form').append(b);
+    });
+    await wait(()=>document.querySelector('#turndeck-root').shadowRoot.querySelector('.send').disabled);
+    assert.equal(await note.count(),0);
+    await d.press('Enter');assert.deepEqual(await sent(),[]);
+    await p.evaluate(()=>document.querySelector('[data-composer-navigation-target]').remove());
+    await wait(()=>!document.querySelector('#turndeck-root').shadowRoot.querySelector('.send').disabled);
+    assert.equal(await d.inputValue(),'原稿');assert.equal(await note.count(),0);
+    await p.evaluate(()=>{editor.textContent='原生内容';editor.dispatchEvent(new Event('input',{bubbles:true}))});
+    await note.waitFor();assert.ok(await send.isDisabled());
+  });
+  for(const mode of ['different','reversed','duplicate','ordinary','time-taken']){
+    check('I155-clipboard-'+mode,async({p,d,r,open,sent,wait})=>{
+      await open();
+      await p.evaluate(mode=>{
+        const f=document.createElement('input'),owner=document.querySelector('form');
+        f.type='file';f.multiple=true;f.dataset.octaneNativeImagePickerSource='photos';
+        owner.append(f);fixture.imports=0;
+        f.onchange=()=>{
+          fixture.imports++;
+          const files=[...f.files];f.value='';
+          const seen=new Set();fixture.names=[];fixture.times=[];
+          if(mode==='reversed')files.reverse();
+          for(const file of files){
+            const key=JSON.stringify([file.name,file.size,file.lastModified]);
+            if(seen.has(key))continue;
+            seen.add(key);fixture.names.push(file.name);fixture.times.push(file.lastModified);
+            const pill=document.createElement('span'),img=new Image();
+            pill.dataset.composerImageAttachment='';img.dataset.composerImageAttachmentPreview='';
+            img.alt=file.name;img.src=URL.createObjectURL(file);pill.append(img);owner.append(pill);
+          }
+        };
+      },mode);
+      await d.focus();
+      await d.evaluate((n,mode)=>{
+        const data=new DataTransfer();
+        for(const [i,value] of (mode==='time-taken'?['A','B','C']:['A',mode==='duplicate'?'A':'B']).entries()){
+          data.items.add(new File([value],'image.png',{type:'image/png',lastModified:5000+(mode==='ordinary'?i:i===2?1:0)}));
+        }
+        data.setData('text/plain','图序');
+        n.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+      },mode);
+      const count=mode==='time-taken'?3:2;
+      assert.equal(await r.locator('.draft-file').count(),count);
+      await d.press('Enter');
+      if(mode==='duplicate'||mode==='reversed'){
+        await p.waitForTimeout(720);assert.deepEqual(await sent(),[]);
+        assert.equal(await d.inputValue(),'图序');assert.equal(await r.locator('.draft-file').count(),count);
+        assert.equal(await p.evaluate(()=>fixture.imports),mode==='duplicate'?0:1);
+      }else{
+        await wait(()=>fixture.sent.length===1);assert.deepEqual(await sent(),['图序']);
+        const [imports,names,times]=await p.evaluate(()=>[fixture.imports,fixture.names,fixture.times]);
+        assert.equal(imports,1);assert.deepEqual(names,Array(count).fill('image.png'));
+        assert.equal(new Set(times).size,count);
+        if(mode==='ordinary')assert.deepEqual(times,[5000,5001]);
+        if(mode==='time-taken')assert.equal(times[2],5001);
+      }
+    });
+  }
+};

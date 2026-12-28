@@ -677,6 +677,13 @@
     if(current)current.response=responseOf(current);
     return turns;
   }
+  // Guest links can target the assistant <li> itself. A DOM anchor
+  // locates text on this page; it never proves delivery or account identity.
+  function linkedTurn(id:string){
+    const matches=turns.filter(t=>t.id===id||t.promptId===id||t.replyId===id||
+      t.answers.some(a=>a.dataset.messageRole==='assistant'&&a.id===id));
+    return matches.length===1?matches[0]:undefined;
+  }
   const reading=(turn?:Turn)=>!!turn&&(turn.id===selected||!!turn.shared?.some(x=>x.id===selected));
   function rememberFor(turn:Turn,place:Place){
     TurndeckReading.track(place,turn);
@@ -794,11 +801,16 @@
   type RecoveryContext=Policy&{slot:string;places?:Bookmark[]};
   type StoredDrafts={epoch?:string;ids?:string[];items?:unknown;expires?:number[];pending?:number[];receipts?:number[];quotes?:number[];sources?:(QuoteSource|null)[];files?:number[]};
   let draftSlot='',recoveryEpoch='',persistDrafts=true,switching=false;
+  // A confirmed clear invalidates this tab's writer until it reads a
+  // fresh context. Keep old and newly typed text visible without retrying
+  // writes under the revoked epoch or claiming a storage failure.
+  let clearedLease=false;
   let lateContext:Promise<void>|undefined;
   const detachedGroups=new Map<string,Draft[]>();
   function recoveryId(){return {scope,key,slot:draftSlot,epoch:recoveryEpoch}}
   function useContext(data:RecoveryContext){
     if(recoveryEpoch!==data.epoch){
+      clearedLease=false;
       parked.clear();
       // Never let a pre-clear in-memory cache repopulate the new storage.
       known.clear();draftIds.clear();originalRows.clear();deadlines.clear();quotedRows.clear();sourceRows.clear();fileRows.clear();detachedGroups.clear();pendingRows.clear();
@@ -860,7 +872,7 @@
   function storePlace(){
     clearTimeout(placeTimer);placeTimer=0;
     const turn=turns.find(t=>t.id===selected);
-    if(!active||!turn||!scope||!draftSlot||!runtime?.sendMessage||!turn.replyId||!turn.promptId||key===route()&&identity(key)!==account)return;
+    if(clearedLease||!active||!turn||!scope||!draftSlot||!runtime?.sendMessage||!turn.replyId||!turn.promptId||key===route()&&identity(key)!==account)return;
     const place=positions.get(selected),a=place?.anchor;
     // A provisional selection must not replace a saved line with zero.
     if(!place&&bookmarks.some(b=>matches(turn,b)))return;
@@ -1100,7 +1112,7 @@
   function showStorage(d:Draft,failed=false){
     const existing=$('.draft-state',d.row);
     const text=failed?t('未保存，刷新前请复制此稿','Not saved. Copy this draft before reloading.'):
-      d.pageOnly&&scope&&(d.input.value||d.quote!==undefined||hasFiles(d))?
+      d.pageOnly&&(scope||clearedLease)&&(d.input.value||d.quote!==undefined||hasFiles(d))?
         t('仅本页 · 刷新或关页后不保留','This page only · Lost on reload or close'):'';
     if(!text){
       if(existing)existing.remove();
@@ -1116,7 +1128,7 @@
   const savingOff=()=>!!scope&&!privateTab&&!persistDrafts;
   function markEdit(d:Draft){
     d.expires=Date.now()+7*86400000;
-    if(scope&&!privateTab&&(!draftSlot||!persistDrafts)&&!d.pageOnly){
+    if((clearedLease||scope&&!privateTab&&(!draftSlot||!persistDrafts))&&!d.pageOnly){
       d.pageOnly=true;
       describeRetention(d.input,true);
     }
@@ -1162,6 +1174,7 @@
     }
     if(msg.prior!==recoveryEpoch)return;
     if(msg.clear){
+      clearedLease=true;
       parked.clear();detachedGroups.clear();privateEditors.clear();known.clear();
       for(const d of drafts){d.pageOnly=true;showStorage(d)}
       return;
@@ -1174,7 +1187,7 @@
   function save() {
     if (!key||key!==route()||identity(key)!==account) return;
     // Do not send writes with a guessed storage policy or an old lease.
-    if(scope&&!privateTab&&!draftSlot)return;
+    if(clearedLease||scope&&!privateTab&&!draftSlot)return;
     // All indices are relative to this projection, including receipts,
     // quote sources and attachment flags. A later edit cannot declassify a draft.
     const {items,expires,quotes,files,pendingItems,receipts,ids,sources}=
@@ -1280,7 +1293,7 @@
         const result=stored??await runtime.sendMessage({op:'read',...recoveryId(),resume:unreadable.has(key)}) as StoredDrafts|string[]|null;
         if(current()&&!Array.isArray(result)&&result?.epoch&&result.epoch!==recoveryEpoch&&(!scope||privateTab)){
           known.clear();draftIds.clear();deadlines.clear();quotedRows.clear();sourceRows.clear();fileRows.clear();pendingRows.clear();originalRows.clear();
-          recoveryEpoch=result.epoch;
+          recoveryEpoch=result.epoch;clearedLease=false;
         }
         const items=Array.isArray(result)?result:result?.items;
         if(Array.isArray(items) && items.every(x=>typeof x==='string')){
@@ -1467,14 +1480,14 @@
     else if(y+h>field.scrollTop+field.clientHeight)field.scrollTop=y+h-field.clientHeight+2;
   }
   const {historyFor,pasteEdits}=TurndeckDrafts;
-  function bindHistory(d:Draft){
+  function bindHistory(d:Draft,fromEmpty:boolean){
     return TurndeckDrafts.bind(d.input,visible,revealCaret,({added,missing,restored},redo)=>{
       const files=d.files??[];
       const next=redo?[...files,...added]:files.filter(f=>!added.includes(f));
       const left=(d.filesMissing??0)===(redo?missing:restored)?(redo?restored:missing):d.filesMissing;
       showFiles(d,next.length?next:undefined,left);
       if(stagedUpload?.draft===d){stagedUpload=undefined;uploadOwner=undefined}
-    });
+    },fromEmpty);
   }
   function draftHistory(event:Event,redo:boolean){
     const field=shadow.activeElement;
@@ -1490,44 +1503,29 @@
     const key=event.key.toLowerCase();
     if(key==='z'||key==='y'&&event.ctrlKey)draftHistory(event,key==='y'||event.shiftKey);
   },{...listen,capture:true});
-  function makeDraft(value='',focus=false,restored=false) {
+  const compositions=new WeakMap<HTMLTextAreaElement,()=>boolean>();
+  const choosingText=()=>{
+    const field=shadow.activeElement;
+    return field instanceof HTMLTextAreaElement&&compositions.get(field)?.();
+  };
+  function makeDraft(value='',focus=false,restored=false,prepared?:Pick<Draft,'input'|'row'>) {
     if(port)unpinMic();
-    const row=create('div','draft');
-    const input=create('textarea');
+    const row=prepared?.row??create('div','draft');
+    const input=prepared?.input??create('textarea');
     input.dir='auto';
-    const temporary=account.startsWith('temporary:')||!restored&&savingOff();
+    const temporary=clearedLease||account.startsWith('temporary:')||!restored&&savingOff();
     describeRetention(input,temporary);
     input.rows=1;
     input.placeholder=t('继续提问…','Ask a follow-up…');
-    input.value=value;
+    // An accessibility or editing command can arrive as input only,
+    // with the value and selection already installed by the browser.
+    if(!prepared)input.value=value;
 
     const send=button(['发送到当前对话','Send to the current conversation'],'M12 20V4 M5 11l7-7 7 7',event=>{if(event.isTrusted)void submit(draft)});
     send.dataset.tdSend=''; send.classList.add('send');
     const draft:Draft={row,input,send,storageId:crypto.randomUUID(),pageOnly:temporary,order:draftOrder++,expires:Date.now()+7*86400000};
-    // Direct insertions (dictation, emoji and accessibility text) need not send
-    // a keydown. Intercept intent before history or native editing sees it.
-    input.addEventListener('beforeinput',event=>{
-      if(pending!==draft)return;
-      event.preventDefault();event.stopImmediatePropagation();
-      const text=event.inputType==='insertLineBreak'?'\n':event.data;
-      if(!event.cancelable||!event.inputType.startsWith('insert')||!text)return;
-      const next=nextEditor(draft);
-      if(next){replaceSelection(next.input,text,0,0,event.inputType);revealCaret(next.input)}
-    },true);
-    input.addEventListener('paste',event=>{
-      if(pending!==draft)return;
-      event.preventDefault();event.stopImmediatePropagation();
-      const data=event.clipboardData,text=data?.getData('text/plain');
-      if(!data||!text&&!data.types.includes('Files'))return;
-      const next=nextEditor(draft);
-      if(!next)return;
-      if(data.files.length||data.types.includes('Files'))
-        next.input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
-      else if(text){replaceSelection(next.input,text,0,0,'insertFromPaste');revealCaret(next.input)}
-    },true);
-    input.addEventListener('cut',event=>{if(pending===draft)event.preventDefault()});
-    input.addEventListener('compositionstart',()=>{if(pending===draft)nextEditor(draft)},true);
-    const composing=bindHistory(draft);
+    const composing=bindHistory(draft,!!prepared);
+    compositions.set(input,composing);
     // Cover keyboard commands and editing paths that bypass keydown.
     const guard=(event:Event)=>{
       if(event instanceof KeyboardEvent&&['Tab','Escape'].includes(event.key))return;
@@ -1568,19 +1566,11 @@
     remove.addEventListener('keydown',()=>{preserved=undefined});
     remove.classList.add('remove');
     tools.append(fileControl(draft),remove,micSlot(draft),send);
-    row.append(input,tools);
-    group.append(row);
+    // Moving a focused textarea through append() cancels the system IME.
+    if(!prepared){row.append(input);group.append(row)}
+    row.append(tools);
     drafts.push(draft);
-    input.addEventListener('focus',()=>{
-      editing=draft;
-      if(continueFrom&&continueFrom!==draft)endContinuation();
-    });
-    input.addEventListener('blur',()=>{
-      // Native insertion may borrow and return focus within the same turn.
-      if(continueFrom===draft)queueMicrotask(()=>{
-        if(continueFrom===draft&&shadow.activeElement!==input)endContinuation();
-      });
-    });
+    input.addEventListener('focus',()=>{editing=draft});
     input.addEventListener('input',()=>{
       if(!drafts.includes(draft)||disposed||key!==route())return;
       markEdit(draft);
@@ -1602,11 +1592,6 @@
         e.stopPropagation();
         if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)e.preventDefault();
         return;
-      }
-      // Put new typing in its own editor before the native key's default action.
-      if(e.isTrusted&&acceptsContinuation(draft)&&
-         !e.metaKey&&!e.ctrlKey&&!e.altKey&&(e.key.length===1||e.key==='Process'||e.keyCode===229)){
-        nextEditor(draft);return;
       }
       if(e.key==='Enter')e.stopPropagation();
       if(e.isTrusted && e.key==='Enter' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && e.keyCode!==229) {
@@ -1892,25 +1877,65 @@
     }
 
   }
-  let continueFrom:Draft|undefined;
-  function acceptsContinuation(d:Draft){
-    return d===pending&&continueFrom===d&&shadow.activeElement===d.input&&!d.originalOnly&&active&&!d.row.hidden;
-  }
+  // Give the next keystroke its final editor *before* the IME begins.
+  // The unclaimed field takes no layout or storage slot. On first input
+  // it becomes the ordinary draft in place, with no blur or text replay.
+  type Continuation=Pick<Draft,'input'|'row'>&{from:Draft};
+  let continuation:Continuation|undefined;
   function endContinuation(){
-    if(continueFrom&&pending===continueFrom)continueFrom.input.readOnly=true;
-    continueFrom=undefined;
+    const field=continuation;
+    if(!field)return false;
+    continuation=undefined;
+    const owned=shadow.activeElement===field.input;
+    field.row.remove();
+    return owned;
   }
-  function nextEditor(d:Draft){
-    if(!acceptsContinuation(d)||!draftInView(d)||route()!==key||identity(key)!==account)return;
-    endContinuation();
-    const blank=drafts.find(x=>x!==d&&!x.input.readOnly&&!x.input.value&&x.quote===undefined&&
+  function prepareContinuation(from:Draft){
+    const blank=drafts.find(x=>x!==from&&!x.input.readOnly&&!x.input.value&&x.quote===undefined&&
       !hasFiles(x)&&!needsReview(x)&&draftInView(x));
-    if(blank){focusDraft(blank);return blank}
-    return makeDraft('',true);
+    if(blank){focusDraft(blank);return}
+    const row=create('div','continuation'),input=create('textarea');
+    input.rows=1;input.dir='auto';input.tabIndex=-1;
+    input.setAttribute('aria-label',t('继续提问','Ask a follow-up'));
+    row.append(input);group.append(row);
+    continuation={from,row,input};
+    input.focus({preventScroll:true});
   }
+  group.addEventListener('focusout',event=>{
+    const field=continuation;
+    if(field&&field.input===event.target)queueMicrotask(()=>{
+      // Native insertion may borrow focus and return it in the same task.
+      if(continuation===field&&shadow.activeElement!==field.input)endContinuation();
+    });
+  });
+  function claimContinuation(event:Event){
+    const field=continuation;
+    if(!field||event.target!==field.input)return;
+    if(event instanceof KeyboardEvent){
+      if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){
+        event.preventDefault();event.stopPropagation();return;
+      }
+      if(event.metaKey||event.ctrlKey||event.altKey||
+        event.key.length!==1&&event.keyCode!==229&&event.key!=='Process')return;
+    }
+    if(event.type==='input'&&!field.input.value)return;
+    if(event.type==='beforeinput'&&event instanceof InputEvent&&!event.inputType.startsWith('insert')){
+      event.preventDefault();return;
+    }
+    if(field.from!==pending||shadow.activeElement!==field.input||!draftInView(field.from)||
+        route()!==key||identity(key)!==account){
+      event.preventDefault();event.stopImmediatePropagation();endContinuation();return;
+    }
+    continuation=undefined;
+    field.row.className='draft';field.input.removeAttribute('tabindex');
+    editing=makeDraft('',false,false,field);
+    focusDraft(editing);
+  }
+  for(const type of ['keydown','beforeinput','compositionstart','paste','input'])
+    group.addEventListener(type,claimContinuation,true);
   let composerBlocked=false,uploadOwner:Draft|undefined;
   function leaveDraft(event:Event){
-    if(continueFrom&&event.isTrusted&&!event.composedPath().includes(continueFrom.row))endContinuation();
+    if(continuation&&event.isTrusted&&endContinuation())parkDraftFocus();
   }
   for(const type of ['pointerdown','wheel','touchstart'])document.addEventListener(type,leaveDraft,{...listen,capture:true,passive:true});
   function disabled(button:HTMLButtonElement,state:boolean){
@@ -1931,6 +1956,7 @@
     if(!rows)refreshAdd(available);
   }
   function updateControls() {
+    if(continuation&&pending!==continuation.from)endContinuation();
     const locked=busy||!!pending||waitingForAnswer;
     const message=cancelText?t('等待发送按钮','Waiting for Send'):abortUpload?t('附件上传中','Uploading files'):busy ? t('正在回答，可继续写','Generating · Keep writing')
       : waitingForAnswer ? waitingLabel() : t('正在确认发送…','Confirming send…');
@@ -1942,9 +1968,7 @@
       makeDraft();return;
     }
     const available=drafts.filter(d=>d!==echoed);
-    const transfer=echoed&&continueFrom===echoed&&
-      (echoed.input===shadow.activeElement||echoed.send===shadow.activeElement)&&draftInView(echoed);
-    if(echoed)continueFrom=undefined;
+    const transfer=echoed&&continuation?.from===echoed&&endContinuation()&&draftInView(echoed);
     drafts.forEach((d,i)=>{
       const {row,input}=d,wasHidden=row.hidden,hidden=d===echoed;
       const frozen=voice?.d===d||pending===d;
@@ -1955,13 +1979,7 @@
       if(row.hasAttribute('data-submitting')!==(d===pending))row.toggleAttribute('data-submitting',d===pending);
       const name=d.originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+(i+1);
       if(input.getAttribute('aria-label')!==name)input.setAttribute('aria-label',name);
-      // Browser insertions without a key event require an editable target.
-      // The source never accepts edits. Announce it as locked even while it
-      // is routing the first input event into the continuation.
-      if(readOnly&&input.getAttribute('aria-readonly')!=='true')input.setAttribute('aria-readonly','true');
-      if(!readOnly&&input.hasAttribute('aria-readonly'))input.removeAttribute('aria-readonly');
-      const block=readOnly&&!acceptsContinuation(d);
-      if(input.readOnly!==block)input.readOnly=block;
+      if(input.readOnly!==readOnly)input.readOnly=readOnly;
       const remove=$<HTMLButtonElement>('.remove',row)!;
       disabled(remove,frozen);
       refreshEditor(d,available,remove);
@@ -2456,6 +2474,9 @@
     if(!response.ok)return false;
     const blob=await response.blob();
     if(blob.size!==file.size||blob.type!==file.type)return false;
+    return sameBytes(blob,file,live);
+  }
+  async function sameBytes(blob:Blob,file:File,live:()=>boolean){
     const step=256*1024;
     for(let i=0;i<blob.size;i+=step){
       if(!live())return false;
@@ -2466,9 +2487,32 @@
     }
     return live();
   }
-  function upload(e:El,files:File[]):FileCheck|undefined{
+  // The web photo picker can collapse different clipboard images with
+  // identical metadata. Compare just those collisions before touching the
+  // form. Only the temporary picker copy gets a distinct timestamp.
+  async function pickerPhotos(files:File[],live:()=>boolean){
+    const originals=new Map<string,File[]>(),used=new Set(files.map(f=>f.lastModified));
+    let copies=files;
+    for(const [i,file] of files.entries()){
+      const key=JSON.stringify([file.name,file.size,file.lastModified]);
+      const group=originals.get(key);
+      if(!group){originals.set(key,[file]);continue}
+      for(const prior of group){
+        if(await sameBytes(prior,file,live)||!live())return;
+      }
+      group.push(file);
+      let time=file.lastModified;
+      const delta=time>0?-1:1;
+      do{time+=delta}while(used.has(time));
+      used.add(time);
+      if(copies===files)copies=files.slice();
+      copies[i]=new File([file],file.name,{type:file.type,lastModified:time});
+    }
+    return copies;
+  }
+  function upload(e:El,files:File[],selection:File[]):FileCheck|undefined{
     const owner=form(e),data=new DataTransfer();
-    for(const file of files)data.items.add(file);
+    for(const file of selection)data.items.add(file);
     const fields=fileFields(owner);
     const source=photoSet(files)?'photos':'files';
     const candidates=fields.filter(f=>f.dataset.octaneNativeImagePickerSource===source);
@@ -2501,7 +2545,7 @@
       node:El;fileId?:string;uploadId?:string;pendingTray?:Element|null;placeholder?:string|null;
       progressLabel?:string;photo?:{tray:Element;src:string;name:string}
     }[]=[];
-    let requireOriginals=false;
+    let requireOriginals=files!==selection;
     const repeated=new Set(files.map(f=>f.name)).size!==files.length;
     let proofs:{img:HTMLImageElement;url:string}[]|undefined;
     let previewState:ReturnType<FileCheck>='waiting';
@@ -2525,7 +2569,7 @@
       if(form(e)!==owner)return 'failed';
       const chips=fileChips(e);
       const selected=fileFields(owner).flatMap(f=>[...(f.files||[])]);
-      if(selected.length&&(selected.length!==files.length||selected.some((f,i)=>f!==files[i])))return 'failed';
+      if(selected.length&&(selected.length!==files.length||selected.some((f,i)=>f!==selection[i])))return 'failed';
       const placeholders=new Map<El,string>();
       const states=chips.map((node,i)=>{
         const status=uploadStatus(node);
@@ -2924,7 +2968,10 @@
   function syncComposer(){
     const e=editor();
     syncMics();
-    const held=!!(e&&composer&&!nativeOpen&&!voice&&!pending&&(occupied(e)||nativeQuote(e)||nativeMenu()));
+    // Menu interaction suspends submission but owns no draft content.
+    const watch=!!(e&&composer&&!nativeOpen&&!voice&&!pending);
+    const inUse=!!(watch&&e&&(occupied(e)||nativeQuote(e)));
+    const held=inUse||watch&&nativeMenu();
     const upload=stagedUpload;
     const owner=held&&e&&upload?.editor===e&&upload.from===key&&upload.account===account&&
       upload.version===tailVersion(turns)&&upload.audience===writerAudience&&upload.configuration===configState()&&
@@ -2934,7 +2981,7 @@
     if(composerBlocked!==held||uploadOwner!==owner){
       composerBlocked=held;uploadOwner=owner;updateControls();
     }
-    if(!e||!composer||held){
+    if(!e||!composer||inUse){
       const unavailableOnly=!e||!composer||unavailable(e)&&!populated(e)&&!nativeQuote(e)&&!hasAttachments(e);
       const message=unavailableOnly?t('原输入框暂不可用，可继续写','Composer unavailable. Keep writing.'):
         owner?
@@ -3220,7 +3267,7 @@
       e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'deleteContentBackward'}));return;
     }
     const selection=window.getSelection(),prior=shadow.activeElement;
-    if(!selection||!selection.isCollapsed||!e.isContentEditable)return;
+    if(!selection||!selection.isCollapsed||!e.isContentEditable||choosingText())return;
     nativeInsert=true;composer?.setAttribute('data-td-insert','');
     try{
       e.focus({preventScroll:true});
@@ -3277,8 +3324,9 @@
     // A disabled native button loses keyboard focus immediately in Chromium.
     // Move only the initiating draft's own send button back to its textarea.
     if(shadow.activeElement===d.send)d.input.focus({preventScroll:true});
-    continueFrom=shadow.activeElement===d.input?d:undefined;
-    pending=d;updateControls();
+    pending=d;
+    if(shadow.activeElement===d.input)prepareContinuation(d);
+    updateControls();
     // Keep a short-lived record of changes even if the site switches back
     // while its disabled native button is being rebuilt.
     let changed=false,interrupted=false;
@@ -3367,6 +3415,15 @@
       const unchanged=()=>current()&&boundComposer(e)&&TurndeckPage.soleEditor(e)&&!streaming()&&navigator.onLine&&
         !configPending()&&configState()===configuration&&validDestination();
       if(files?.length&&guestPhotosOnly(e)&&!photoSet(files)){notify(guestLimit);return}
+      let selection=files;
+      if(!reuse&&files&&files.length>1&&photoSet(files)&&
+          fileFields(owner).some(f=>f.dataset.octaneNativeImagePickerSource==='photos')){
+        selection=await pickerPhotos(files,unchanged);
+        if(!unchanged()||blocked(e))return;
+        if(!selection){
+          notify(['有相同的图片，未发送。请移除重复项。','Duplicate photos. Remove duplicates before sending.']);return;
+        }
+      }
       if(!reuse&&quote!==undefined&&!await attachQuote(e,d,unchanged)){
         if(current())explainQuote(d);
         return;
@@ -3375,7 +3432,7 @@
       let materialOK=()=>!hasAttachments(e);
       stagedUpload=undefined;
       if(files?.length){
-        const check=reuse?resume.check:upload(e,files);
+        const check=reuse?resume.check:upload(e,files,selection??files);
         if(!check){
           notify(['当前输入框不支持这组附件，未发送。','Unsupported attachments. Nothing sent.']);return;
         }
@@ -3384,7 +3441,9 @@
         fileStatus(d,['上传中','Uploading']);updateControls();dock.append(cancelUpload);
         const deadline=performance.now()+120000;
         let state=check();
-        while(!cancelled&&state==='waiting'&&performance.now()<deadline){
+        // Finishing an upload must not commit half a syllable in the next
+        // draft. Keep the same cancel button, deadline and ownership checks.
+        while(!cancelled&&(state==='waiting'||state==='ready'&&text&&choosingText())&&performance.now()<deadline){
           await delay(100);
           if(!current())return;
           if(interrupted||!boundComposer(e)||!navigator.onLine||!quoteMatches(e,d)||populated(e)||streaming()||configPending()||
@@ -3399,9 +3458,11 @@
             fileChips(e).length===files.length&&check()!=='failed'){
           stagedUpload={draft:d,editor:e,check,configuration,version,from,account:user,audience:destination,files,quote};
         }
-        if(cancelled||state!=='ready'||!unchanged()){
+        if(cancelled||state!=='ready'||text&&choosingText()||!unchanged()){
           notify(cancelled?['已取消发送，草稿已保留。','Send cancelled. Draft kept.']:
-            ['未能确认全部附件，未发送。','Could not verify all attachments. Nothing sent.']);return;
+            fileChips(e).length>0&&fileChips(e).length<files.length?
+            ['原输入框只接收了部分附件，未发送。请核对。','Only some attachments arrived. Check the composer. Nothing sent.']:
+            ['未能核对附件或顺序，未发送。','Could not verify attachments or order. Nothing sent.']);return;
         }
         checkedFiles=check;
         materialOK=()=>check()==='ready';
@@ -3410,7 +3471,7 @@
       const prior=shadow.activeElement;
       const caret=prior instanceof HTMLTextAreaElement?[prior.selectionStart,prior.selectionEnd,prior.selectionDirection] as const:undefined;
       const allowed=()=>unchanged()&&materialOK()&&quoteMatches(e,d)&&!unavailable(e)&&!populated(e);
-      if(!allowed()||text&&!insert(e,text,allowed)){
+      if(!allowed()||text&&(choosingText()||!insert(e,text,allowed))){
         if(document.activeElement===e)e.blur();
         if(current())notify(['输入内容或材料有变化，未发送。','Input or attachments changed. Nothing sent.']);
         return;
@@ -3499,7 +3560,7 @@
           if(receipt?.draft===d&&receipt.echo&&interrupted&&delivered?.promptId&&
             receipt.echo.promptId===delivered.promptId&&!receipt.before.some(t=>t.promptId===delivered.promptId)&&
             echoMatches(delivered,d,text)&&!occupied(e)){
-            const owned=d.row.contains(shadow.activeElement)||document.activeElement===e;
+            const owned=endContinuation()||d.row.contains(shadow.activeElement)||document.activeElement===e;
             receipt=null;pending=null;d.awaitingDelivery=undefined;drop(d);
             if(owned)settleFocus();
             notify(['问题已送达，请在原对话核对执行结果。','Question received. Check the operation in the original chat.']);
@@ -3514,7 +3575,7 @@
             &&echoMatches(delivered,d,text)&&d.input.value===text
             &&delivered.response==='ready') {
             d.awaitingDelivery=undefined;
-            const owned=d.row.contains(shadow.activeElement)||document.activeElement===e;
+            const owned=endContinuation()||d.row.contains(shadow.activeElement)||document.activeElement===e;
             pending=null;drop(d);
             if(owned)settleFocus();
             return;
@@ -3556,10 +3617,12 @@
         // Do not scroll the reader or pull focus from another draft.
         if(clicked&&files?.length&&current()&&needsReview(d)&&!deliveryReview)
           offerReview(d,from,text,false);
-        abortUpload=undefined;pending=null;continueFrom=undefined;
+        const restore=endContinuation();
+        abortUpload=undefined;pending=null;
         if(files?.length)fileStatus(d,clicked?['待核对','Check delivery']:['未发送','Not sent']);
         updateControls();
         if(active){
+          if(restore&&draftInView(d)&&!d.input.readOnly)focusDraft(d);
           // Cancellation may beat the next frame. Never show an occupied
           // composer alongside the previous model or tool selection.
           if(!clicked)syncConfig();
@@ -4364,7 +4427,7 @@
     beforeLeft=scroller.scrollLeft;
     const moved=followOriginal&&(Math.abs(beforeScroll-originalOffset)>1||Math.abs(window.scrollY-originalWindow)>1);
     const direct=location.hash.slice(1)||new URLSearchParams(location.search).get('message_id');
-    const explicit=direct&&turns.find(t=>[t.promptId,t.replyId,t.id].includes(direct));
+    const explicit=direct&&linkedTurn(direct);
     const last=bookmarks[0];
     const resumed=!direct&&!selected&&last&&turns.find(t=>t.promptId===last[0]&&version(t)===last[1]);
     if(resumed)rememberFor(resumed,bookmarkPlace(resumed,last));
@@ -4496,7 +4559,7 @@
     }
     if(focus){void view(false);entry.focus({preventScroll:true})}
     // Keep the editors alive for undo and re-entry, off the page tree.
-    continueFrom=undefined;composerBlocked=false;uploadOwner=undefined;
+    endContinuation();composerBlocked=false;uploadOwner=undefined;
     cancelText?.();cancelText=undefined;abortUpload=undefined;stagedUpload=undefined;cancelUpload.remove();
     scopeNotice.remove();write.remove();
     main=scroller=composer=null;
@@ -4886,9 +4949,9 @@
       const id=location.hash.slice(1)||new URLSearchParams(location.search).get('message_id');
       if(id)linkFrame=requestAnimationFrame(()=>{
         if(disposed||!active||key!==route()||account!==identity(key))return;
-        const found=turns.filter(t=>[t.promptId,t.replyId,t.id].includes(id));
-        if(found.length===1&&found[0].id!==selected){
-          rememberPosition();choose(found[0].id);revealSelected();
+        const found=linkedTurn(id);
+        if(found&&found.id!==selected){
+          rememberPosition();choose(found.id);revealSelected();
         }
       });
     }

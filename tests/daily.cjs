@@ -1,5 +1,6 @@
 // Repeated use in one persistent local conversation. No account or network.
-// Set TD_DAILY_MINUTES=30 to space the same operations over half an hour.
+// TD_ROUNDS=240 TD_DAILY_MINUTES=120 for the extended run. Only the
+// extended run collects post-GC samples, outside the timed work interval.
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const {chromium}=require('playwright');
@@ -38,7 +39,9 @@ async function daily(p,rounds=24,minutes=0){
     assert.equal(await cards.first().getAttribute('aria-current'),'true');
     assert.ok(Math.abs(await scroll.evaluate(n=>n.scrollTop)-384)<3,'Lost the initial passage');
   };
+  const cdp=minutes>0?await p.context().newCDPSession(p):null;
   for(let i=0;i<rounds;i++){
+    const roundStart=Date.now();
     const other='长稿甲 · '+i;
     await field.first().fill(other);
     await root.locator('[data-td-add]').click();
@@ -91,6 +94,11 @@ async function daily(p,rounds=24,minutes=0){
     assert.ok(await field.first().evaluate(n=>n.getRootNode().activeElement===n),'Keyboard focus shifted');
     await verify();
     console.log('ROUND',i+1,'of',rounds,'elapsed seconds',Math.round((Date.now()-start)/1000));
+    console.log('WORK',i+1,Date.now()-roundStart);
+    if(cdp&&(i%10===0||i+1===rounds)){
+      await cdp.send('HeapProfiler.collectGarbage');
+      console.log('SAMPLE',JSON.stringify({i:i+1,...await cdp.send('Memory.getDOMCounters'),heap:(await cdp.send('Runtime.getHeapUsage')).usedSize,turns:await cards.count()}));
+    }
     const remaining=start+Math.round(minutes*60000*(i+1)/rounds)-Date.now();
     if(remaining>0)await p.waitForTimeout(remaining);
   }
@@ -109,7 +117,9 @@ async function main(){
   try{
     await ctx.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html; charset=utf-8',body:fixture}):r.abort());
     const p=ctx.pages()[0];p.setDefaultTimeout(12000);
-    await daily(p,24,Number(process.env.TD_DAILY_MINUTES||0));
+    const minutes=Number(process.env.TD_DAILY_MINUTES||0),rounds=Number(process.env.TD_ROUNDS||24);
+    assert.ok(Number.isSafeInteger(rounds)&&rounds>=24&&Number.isFinite(minutes)&&minutes>=0);
+    await daily(p,rounds,minutes);
   }finally{await ctx.close()}
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});

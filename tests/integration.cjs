@@ -13,7 +13,7 @@ const later=p=>p.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestA
 async function scenario(ctx,name,test){
   const p=await ctx.newPage(),errors=[];
   p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(6500);
-  const r=p.locator('#turndeck-root'),d=r.locator('textarea'),entry=r.locator('.entry');
+  const r=p.locator('#turndeck-root'),d=r.locator('.draft textarea'),entry=r.locator('.entry');
   const open=async (url='/c/integration-'+name)=>{
     await p.goto(site+url);await require('./enter.cjs')(entry);await later(p);
   };
