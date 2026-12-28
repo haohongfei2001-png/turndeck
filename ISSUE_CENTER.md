@@ -2,6 +2,14 @@
 
 记录已复现的缺陷、最小反例和现在仍需保护的结果。点击编号可查原始记录。复验入口指向现行测试，执行范围与缺口见[当前基线](TASK_CENTER.md#当前基线)。[历史结论](https://github.com/haohongfei2001-png/turndeck/blob/479b1e4f728fc0fab0cf24e7eb14249de80e0b11/ISSUE_CENTER.md)只适用于当时的构建和测试条件。合成表单、模拟执行及本地存储不能证明线上实收或实际任务结果。
 
+<!-- implementation:begin -->
+
+[实现中心](IMPLEMENTATION_CENTER.md) · 同步规则
+
+问题按原编号延续。新版接管尚未解决、尚未验证和仍可能造成损害的事项。已撤销功能只保留仍然存在的风险。旧版通过记录不能替当前构建结案。
+
+<!-- implementation:end -->
+
 <a name="all-versions"></a>
 ## 安全与提交
 

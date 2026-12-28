@@ -4,16 +4,9 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {spawnSync}=require('node:child_process');
 const root=path.resolve(__dirname,'..');
-const read=f=>fs.readFileSync(path.resolve(root,f),'utf8');
-const json=f=>JSON.parse(read(f));
-const manifest=json('extension/manifest.json'),version=manifest.version_name;
-assert.match(version,/^(0|[1-9][0-9]*)$/);
-const lock=json('package-lock.json');
-for(const actual of [manifest.version,json('package.json').version,lock.version,lock.packages[''].version])
-  assert.equal(actual,version+'.0.0','Version mismatch');
-for(const doc of ['README','AGENTS','TASK_CENTER','DESIGN_CENTER','AESTHETIC_CENTER','PERFORMANCE_CENTER','ISSUE_CENTER'])
-  assert.ok(read(doc+'.md').includes('Turndeck '+version),'Inconsistent current version in '+doc);
-assert.ok(read('README.md').includes('Turndeck-'+version+'.zip'));
+require('./center.cjs');
+if(process.exitCode)process.exit(process.exitCode);
+const version=require('../extension/manifest.json').version_name;
 const previous=process.argv[2]&&fs.realpathSync(process.argv[2]);
 assert.ok(previous&&previous!==fs.realpathSync(path.join(root,'extension')),
   'npm run verify -- /path/to/previous/unpacked-extension');
@@ -27,6 +20,7 @@ const run=(name,command,...args)=>{
 };
 const node=process.execPath;
 run('build',node,require.resolve('typescript/bin/tsc'),'-p','.');
+run('center checks',node,'--test','tests/center.test.cjs');
 run('timing checks',node,'--test','tests/performance.test.cjs');
 for(const suite of ['integration','browser','groups','persistence','options-appearance','daily','reentry','restart','activity','print','upgrade','design','multiline'])
   run(suite,node,'tests/'+suite+'.cjs',...(['upgrade','design'].includes(suite)?[previous]:[]));

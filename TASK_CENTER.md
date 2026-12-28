@@ -1,6 +1,16 @@
 # Turndeck 6 任务中心
 
-只跟踪当前版本的工作、验证范围和缺口。[产品规范](DESIGN_CENTER.md#产品规范)决定结果，[问题中心](ISSUE_CENTER.md)保存复现步骤和复验入口。按实际影响选任务，不开逐版本副本。
+[产品规范](DESIGN_CENTER.md#产品规范)决定结果，[问题中心](ISSUE_CENTER.md)保存复现步骤和复验入口。
+
+<!-- implementation:begin -->
+
+[实现中心](IMPLEMENTATION_CENTER.md) · 同步规则
+
+**同一时刻只开发一个版本。** 以 `main` 最新成果为起点，新版在原产品上更新并顶替旧版。保留仍有效的产品定义、已验成果和未结问题。旧版退出开发，不保留并行开发线、独立维护任务或第二套现行规范。历史提交和旧包只用于追溯、升级对照与回退。
+
+问题按原编号延续。新版接管尚未解决、尚未验证和仍可能造成损害的事项。已撤销功能只保留仍然存在的风险。旧版通过记录不能替当前构建结案。
+
+<!-- implementation:end -->
 
 <a name="all-versions"></a>
 ## 当前任务
@@ -45,6 +55,8 @@
 **现行测试范围。** [reading](tests/reading.cjs) 去掉筛选外提示断言，保留查找中提交、异常、授权和窄窗检查。[find-reading](tests/find-reading.cjs)、[deep-list](tests/deep-list.cjs) 检查提示可定位问题、不可自行切答，保留无回程控件和续读检查。[browser](tests/browser.cjs)、[viewport](tests/viewport.cjs)、[shared](tests/shared.cjs) 等核对实际命中与全文边界，不再用可见题数代替命中数。[card-edge](tests/card-edge.cjs) 检查长问命中时保留开头。重复短问和普通追问维持现状，不新增相关任务。
 
 ## 当前基线
+
+<!-- evidence --> 以下记录按实际构建和验证范围使用。
 
 **Turndeck 6 开发版**沿用[第五版构建与验证记录](https://github.com/haohongfei2001-png/turndeck/blob/4f867026791c18e9eeaf8d90e2f770324336c1cf/TASK_CENTER.md#当前基线)中的升级输入和既有反例。代码、规范、问题和验收随 `main` 一起更新。此前版本均通过历史提交追溯。
 
