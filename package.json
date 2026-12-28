@@ -10,6 +10,7 @@
     "test:site": "npm run build && node tests/site.cjs",
     "test:integration": "npm run build && node tests/integration.cjs",
     "perf": "npm run build && node --test tests/performance.test.cjs && node tests/performance.cjs",
+    "perf:mac": "npm run build && node --test tests/performance.test.cjs && /bin/zsh scripts/perf-mac.zsh",
     "package": "npm run build && python3 scripts/package.py"
   },
   "devDependencies": { "typescript": "5.9.3", "playwright": "1.62.1" }

@@ -25,12 +25,14 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   // A four-line question stays clipped at both widths. Rebuilding every
   // disclosure on release would strip its class and reapply it.
   const probe=await nav.locator('.card').nth(4).evaluateHandle(card=>{
-    const state={changes:0,observer:new MutationObserver(records=>state.changes+=records.length)};
+    const state={width:card.offsetWidth,card,changes:0,observer:new MutationObserver(records=>state.changes+=records.length)};
     state.observer.observe(card,{attributes:true,attributeFilter:['class']});
     return state;
   });
   await page.mouse.move(x+55,y,{steps:5});
   await page.mouse.move(x-65,y,{steps:6});
+  assert.ok(await probe.evaluate(({card,width})=>width>0&&card.offsetWidth===width),
+    'A distant question reflowed with the container before it entered the viewport');
   // A distant question changes while the pointer still owns the divider.
   await page.locator('[data-turn=user] .whitespace-pre-wrap').last().evaluate(el=>el.textContent='末题');
   await eventually(async()=>await last.textContent()==='末题','A question failed to update during drag');

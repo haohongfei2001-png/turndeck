@@ -68,10 +68,29 @@ function observe() {
       && answer.hasAttribute('data-td-answer') && rect.top<box.bottom && rect.bottom>box.top
       && document.querySelectorAll('[data-td-answer]').length===1;
   };
+  // Event Timing covers the browser's next presentation, unlike the
+  // geometry samples. Durations are rounded and events below the reporting
+  // threshold may be absent. Never impute zero or mix in synthetic clicks.
+  const events=new Map();
+  result.presentation={};
+  if(PerformanceObserver.supportedEntryTypes.includes('event')){
+    new PerformanceObserver(list=>{
+      for(const event of list.getEntries()){
+        const record=events.get(event.name+':'+event.startTime);
+        if(record){record.times.push(event.duration);events.delete(event.name+':'+event.startTime)}
+      }
+    }).observe({type:'event',durationThreshold:16});
+  }
+  const track=(name,event)=>{
+    const record=result.presentation[name]??={expected:0,times:[]};
+    record.expected++;
+    events.set(event.type+':'+event.timeStamp,record);
+  };
   let drag=false, stream=false, keyAt, typed='', previous=0;
   window.addEventListener('click', event=>{
     const button = event.composedPath().find(el=>el.matches?.('.entry,.turn'));
     if (!button || !event.isTrusted) return;
+    if(button.matches('.turn')&&result.switchReady.length<40)track('switch',event);
     const start = event.timeStamp;
     if (button.matches('.entry')) {
       requestAnimationFrame(function poll(){
@@ -99,7 +118,7 @@ function observe() {
       });
     }
   },true);
-  window.addEventListener('keydown', e=>{ if(stream) keyAt=e.timeStamp; },true);
+  window.addEventListener('keydown', e=>{ if(stream&&e.isTrusted){keyAt=e.timeStamp;track(previous>1?'typingVisible':'typing',e)} },true);
   window.addEventListener('input', e=>{
     if (!stream) return;
     const field=e.composedPath()[0], start=keyAt;
@@ -262,7 +281,11 @@ async function exercise(page,count,enabled,stage) {
     const finalEdge=await root.locator('.resize-handle').boundingBox();
     assert.ok(Math.abs(finalEdge.x-edge.x-48)<2,'Divider did not follow release position');
   }
+  // Allow the final presentation notification to arrive outside the samples.
+  await page.evaluate(()=>bench.next());
   const r=await page.evaluate(()=>bench.result);
+  output.presentation=Object.fromEntries(Object.entries(r.presentation).map(([name,{expected,times}])=>
+    [name,{expected,reported:times.length,observed:times.length?stats(times):null}]));
   assert.deepEqual([...errors,...r.errors],[]);
   if(enabled){
     assert.equal(r.switchReady.length,40);

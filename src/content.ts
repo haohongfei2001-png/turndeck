@@ -133,16 +133,21 @@
        Short questions hug the text. Long ones can use the full reading width. */
     .card { position:relative; --card:var(--bubble); background-color:var(--card); --vertical:9px;
       width:fit-content; min-width:44px; max-width:100%; margin:0 0 12px auto;
-      border-radius:21px; transition:background-color .14s }
+      border-radius:21px; transition:background-color .08s }
     .card:is(.deferred,.clipped,.full),.card:has(.material) { width:100% }
     .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 54px; overflow:clip }
     /* An offscreen row keeps its last height. A fixed inline size also
        keeps a drag from rewrapping distant text. Resume before it enters. */
-    :host(:not([data-narrow])) .card.deferred { width:calc(254px - 2 * var(--pad)); max-width:none }
+    /* Container units on descendants would invalidate every distant turn
+       on each pixel of a resize, even with content-visibility:auto. */
+    :host(:not([data-narrow])) .card.deferred {
+      --pad:12px; --inset:14px; width:calc(254px - 2 * var(--pad)); max-width:none
+    }
     .card:last-child { margin-bottom:0 }
     .card.selected { --card:color-mix(in srgb,var(--bubble) 93%,var(--bubble-text)) }
     @media (hover:hover) {
-      .card:hover { --card:color-mix(in srgb,var(--bubble) 96%,var(--bubble-text)) }
+      /* Highlight immediately. Only soften the exit, never the press. */
+      .card:hover { transition:none; --card:color-mix(in srgb,var(--bubble) 96%,var(--bubble-text)) }
       .card.selected:hover { --card:color-mix(in srgb,var(--bubble) 90%,var(--bubble-text)) }
     }
     .card:has(.turn:active) { --card:color-mix(in srgb,var(--bubble) 87%,var(--bubble-text)); transition:none }
@@ -524,7 +529,13 @@
     };
     // The final words are preferred, unless an earlier difference is decisive.
     while(difference&&last+1<parts.length&&last-i<6&&fits(first,last+1))last++;
-    while(first>0&&fits(first-1,last))first--;
+    // Find the longest suffix that fits without measuring every prefix.
+    let lo=0;
+    while(lo<first){
+      const mid=(lo+first)>>>1;
+      if(fits(mid,last))first=mid;
+      else lo=mid+1;
+    }
     while(last+1<parts.length&&fits(first,last+1))last++;
     let left=base+parts[first].index;
     const right=base+(parts[last+1]?.index??text.length);
@@ -3549,6 +3560,11 @@
         materialOK=()=>check()==='ready';
         fileStatus(d,['已添加','Attached']);
       }
+      // A plain composer can synchronously acknowledge insertion by enabling
+      // its own button. Rich transfers and already-enabled controls need the
+      // full settling path, including any outstanding native placeholders.
+      const originalButton=text&&!quote&&!files?.length&&!e.matches(shellEditor)?nativeSubmit(e):null;
+      const disabledButton=originalButton?.disabled?originalButton:null;
       const prior=shadow.activeElement;
       const caret=prior instanceof HTMLTextAreaElement?[prior.selectionStart,prior.selectionEnd,prior.selectionDirection] as const:undefined;
       const allowed=()=>unchanged()&&materialOK()&&quoteMatches(e,d)&&!unavailable(e)&&!populated(e);
@@ -3577,7 +3593,12 @@
       let stagedText=false;
       const richText=text&&e.matches(shellEditor)&&!!(files?.length||quote);
       for(let first=true;performance.now()<deadline;first=false) {
-        await (first?afterNativeInput():gate.wait(stagedText?40:180));
+        if(first){
+          // Yield to the page's input/change observers. Only skip the paint
+          // wait on a positive native state transition. Recheck everything below.
+          if(disabledButton&&!disabledButton.disabled&&disabledButton===nativeSubmit(e))await delay(0);
+          else await afterNativeInput();
+        }else await gate.wait(stagedText?40:180);
         if(!current())return;
         if(cancelledText||performance.now()>deadline)break;
         const send=nativeSubmit(e);
@@ -3747,12 +3768,19 @@
     if(!active||!panelOpen)return;
     // A streaming answer or a draft growing by one line need not reflow every card.
     const metric=nav.clientWidth-2*parseFloat(getComputedStyle(nav).paddingLeft);
-    const dirty=[...rows.values()].filter(r=>!r.card.hidden&&r.measured!==metric&&!deferredCards.has(r.card));
+    const dirty=[...rows.values()].filter(r=>r.measured!==metric&&!deferredCards.has(r.card)&&!r.card.hidden);
     if(!dirty.length)return;
     const full=dirty.map(({card})=>card.classList.contains('full'));
-    // A collapsed question already longer than three lines cannot fit by
-    // shrinking the same column. Keep its live text, marks and disclosure.
-    const clippedBefore=dirty.map((item,i)=>drag&&!full[i]&&!!item.preview&&metric<item.measured);
+    // Read all leads before changing any DOM. Even on expansion, a prefix
+    // that still fills four lines proves that the full question cannot fit.
+    // Keep its text, marks and disclosure instead of laying out the entire
+    // question a second time. A changed prompt must always be measured.
+    const clippedBefore=dirty.map((item,i)=>{
+      if(!drag||full[i]||!item.preview||!item.measured)return false;
+      if(metric<item.measured)return true;
+      const lead=item.heading.firstElementChild;
+      return !!lead?.classList.contains('lead') && lead.scrollHeight>item.heading.clientHeight+1;
+    });
     const font=getComputedStyle(dirty[0].row);
     if(measure)measure.font=font.fontSize+' '+font.fontFamily;
     const room=metric-parseFloat(font.paddingLeft)-parseFloat(font.paddingRight)-62;
@@ -3768,8 +3796,10 @@
     dirty.forEach((item,i)=>{
       item.measured=metric;
       if(!clipped[i]&&shadow.activeElement===item.expand)item.row.focus({preventScroll:true});
-      item.expand.hidden=!clipped[i];
-      item.card.classList.toggle('clipped',clipped[i]);
+      if(!clippedBefore[i]){
+        item.expand.hidden=!clipped[i];
+        item.card.classList.toggle('clipped',clipped[i]);
+      }
       if(full[i])setExpanded(item,clipped[i]);
       const previous=item.preview;
       item.preview=clipped[i]?preview(item,room):undefined;

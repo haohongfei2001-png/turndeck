@@ -40,6 +40,20 @@ check('finish-key',async({p,r,d,open,wait,sent})=>{
   await p.keyboard.press('Enter');await wait(()=>fixture.sent.length===2);
   await later(p);assert.deepEqual(await sent(),['第一问','下一问']);
 });
+check('sync-enable-revoked',async({p,d,open,sent,wait})=>{
+  await open();await d.fill('只交给原来的对话');
+  await p.evaluate(()=>editor.addEventListener('input',()=>{
+    if(send.disabled)throw Error('Fixture must first enable its send button');
+    queueMicrotask(()=>{
+      send.disabled=true;
+      [...document.querySelectorAll('section [data-message-id]')].at(-1).dataset.messageId='changed-tail';
+      fixture.revoked=true;
+    });
+  },{once:true}));
+  await d.press('Enter');await wait(()=>fixture.revoked);await later(p);
+  assert.deepEqual(await sent(),[]);
+  assert.equal(await d.evaluate(n=>n.value),'只交给原来的对话');
+});
 check('delayed-button',async({p,r,d,open,wait,sent,finish})=>{
   await open();await d.fill('甲');await r.locator('[data-td-add]').click();await d.last().fill('乙');
   await p.evaluate(()=>editor.addEventListener('input',()=>{
