@@ -66,7 +66,7 @@ npm run verify -- /absolute/path/to/previous/extension
 
 检查当前版本、构建、计时判定、网页兼容、主流程、分组、存储、选项、连续使用、重启、活动、打印、升级、界面及多行提交。遇到失败返回非零状态，不为这次运行打包。详细计时、现场操作和真实网页另验。传入目录应来自需要对照的构建，不能指向本次输出目录。
 
-第七版起，集成复验同时检查[本批专项](DEVELOPMENT_CENTER.md#第七版专项)。构建后可用 `node tests/integration.cjs --next-input` 单跑 15 个读写反例，`node scripts/review.cjs` 查看仍需复验的编号和本次构建摘要。
+第七版起，集成复验同时检查[本批专项](DEVELOPMENT_CENTER.md#第七版专项)。构建后可用 `node tests/integration.cjs --next-input` 单跑 25 个读写与状态切换反例，`node scripts/review.cjs` 查看仍需复验的编号和本次构建摘要。
 
 局部改动可按范围单独复验。
 

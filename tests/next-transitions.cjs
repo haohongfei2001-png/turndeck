@@ -1,0 +1,128 @@
+// I138–I144. Same installed extension and intercepted origins as integration.cjs.
+'use strict';
+const assert=require('node:assert/strict'),enter=require('./enter.cjs');
+const worker=p=>p.context().serviceWorkers().find(w=>w.url().endsWith('/session.js'));
+const active=p=>p.locator('#turndeck-root .turn').evaluateAll(ns=>ns.findIndex(n=>n.getAttribute('aria-current')==='true'));
+module.exports=check=>{
+  for(const field of ['userId','workspaceId'])check('I138-conflict-'+field,async({p,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      const root=document.documentElement.dataset,el=document.createElement('button');
+      root.themeUserId=root.userId=el.dataset.userId='account-one';
+      root.themeAccountId=root.workspaceId=el.dataset.workspaceId='space-one';
+      el.dataset.testid='profile-button';document.querySelector('header').append(el);
+    }));
+    await open();
+    const text='私稿-'+field;await d.fill(text);await p.waitForTimeout(450);
+    const saved=()=>worker(p).evaluate(async()=>Object.entries(await chrome.storage.local.get(null))
+      .filter(([k])=>k.startsWith('draft.')).flatMap(([,r])=>r.items));
+    assert.ok((await saved()).includes(text));
+    await p.evaluate(field=>{
+      const marker=document.querySelector('[data-testid=profile-button]');
+      marker.dataset[field]=document.documentElement.dataset[field]='another-owner';
+      marker.textContent='changed';fixture.loadThread();
+    },field);
+    await p.waitForTimeout(550);
+    const exposed=await d.evaluateAll((ns,text)=>ns.some(n=>n.value===text&&n.checkVisibility()),text);
+    await p.keyboard.type('B');await p.keyboard.press('Enter');await p.waitForTimeout(450);
+    assert.deepEqual({exposed,retained:(await saved()).includes(text),submitted:await sent()},
+      {exposed:false,retained:true,submitted:[]});
+  });
+
+  for(const key of ['Enter','x'])check('I139-clipped-'+key,async({p,r,d,open,sent})=>{
+    await open();const a=d.first();await a.fill('还没写完');
+    for(const x of ['乙','丙']){await r.locator('[data-td-add]').click();await d.last().fill((x+'\n').repeat(8))}
+    await a.click();
+    const values=()=>d.evaluateAll(ns=>ns.map(n=>n.value));
+    const original=await values();
+    const box=await a.boundingBox();await p.mouse.move(box.x+5,box.y+5);
+    const delta=await a.evaluate(n=>n.closest('.draft').getBoundingClientRect().bottom-n.closest('.drafts').getBoundingClientRect().top-20);
+    await p.mouse.wheel(0,delta);await p.waitForTimeout(500);
+    const [bottom,edge]=await a.evaluate(n=>{
+      const top=n.closest('.drafts').getBoundingClientRect().top;
+      return [n.getBoundingClientRect().bottom-top,n.closest('.draft').getBoundingClientRect().bottom-top];
+    });
+    assert.ok(bottom<0&&edge>0,'The editor should be clipped with a visible card edge');
+    await p.keyboard.press(key);await p.waitForTimeout(450);
+    assert.deepEqual(await sent(),[]);assert.deepEqual(await values(),original);
+  });
+
+  check('I140-commit-on-frame',async({p,d,open,wait,sent})=>{
+    // The DOM button reacts synchronously. The form consumes the committed value.
+    // Settle before measuring to keep initial page load out of the comparison.
+    for(let i=0;i<6;i++){
+      await open('/c/integration-late-model-'+i);
+      await p.evaluate(()=>{
+        const e=document.querySelector('#prompt-textarea');let model='';
+        e.addEventListener('input',()=>{
+          const value=e.innerText;requestAnimationFrame(()=>{model=value});
+        });
+        document.querySelector('form').onsubmit=event=>{event.preventDefault();fixture.sent.push(model)};
+      });
+      const text='新指令 '+i;await d.fill(text);await d.press('Enter');
+      await wait(()=>fixture.sent.length>0);await p.waitForTimeout(120);
+      assert.deepEqual(await sent(),[text],'Form received stale content or repeated the action');
+    }
+  });
+
+  check('I141-stale-reader',async({p,open})=>{
+    await open();const url=p.url(),other=await p.context().newPage();
+    const place=async(pg,idx,y)=>{
+      await pg.locator('#turndeck-root .turn').nth(idx).click();
+      await pg.locator('#scroll').evaluate((n,y)=>n.scrollTop=y,y);await pg.waitForTimeout(650);
+      assert.equal(await active(pg),idx);assert.equal(await pg.locator('#scroll').evaluate(n=>n.scrollTop),y);
+    };
+    try{
+      await place(p,0,220);await other.goto(url);await enter(other.locator('#turndeck-root .entry'));
+      await place(other,1,425);await p.close();await other.waitForTimeout(500);
+      const fresh=await other.context().newPage();
+      try{
+        await fresh.goto(url);await enter(fresh.locator('#turndeck-root .entry'));await fresh.waitForTimeout(500);
+        assert.equal(await active(fresh),1);
+        assert.ok(Math.abs(await fresh.locator('#scroll').evaluate(n=>n.scrollTop)-425)<4);
+      }finally{await fresh.close()}
+    }finally{await other.close()}
+  });
+
+  for(const route of ['hash','query'])check('I142-link-'+route,async({p,d,open,sent})=>{
+    await open();await p.locator('#turndeck-root .turn').first().click();await d.fill('原稿');
+    await p.evaluate(route=>{
+      if(route==='hash')location.hash='message-4';
+      else{history.pushState({},'','?message_id=message-6');dispatchEvent(new PopStateEvent('popstate'))}
+    },route);
+    await p.waitForTimeout(650);assert.equal(await active(p),route==='hash'?1:2);
+    assert.equal(await d.inputValue(),'原稿');assert.deepEqual(await sent(),[]);
+  });
+
+  check('I143-inner-scroll',async({p,r,open,entry})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      const code=document.createElement('pre');code.id='wide-code';
+      code.style.cssText='white-space:pre;overflow:auto;width:280px;height:120px';
+      code.textContent=('abc'.repeat(120)+'\n').repeat(24);
+      document.querySelector('.markdown').prepend(code);
+    }));
+    await open();await r.locator('.turn').first().click();const code=p.locator('#wide-code');
+    const pos=()=>code.evaluate(n=>[n.scrollLeft,n.scrollTop]);
+    await code.evaluate(n=>{n.scrollLeft=777;n.scrollTop=140});await p.waitForTimeout(600);
+    assert.deepEqual(await pos(),[777,140]);await p.reload();await enter(entry);await p.waitForTimeout(600);
+    assert.equal(await active(p),0);assert.deepEqual(await pos(),[777,140]);
+  });
+
+  check('I144-clear-notice',async({p,d,open})=>{
+    // Only the disposable browser profile. Run last so clearing cannot mask other fixtures.
+    await open();await d.fill('保留当前输入');await p.waitForTimeout(450);
+    const w=worker(p),opts=await p.context().newPage();
+    try{
+      await opts.route('chrome-extension://**/*',route=>route.continue());
+      await opts.goto(new URL('options.html',w.url()).href);
+      opts.once('dialog',dialog=>dialog.accept());await opts.locator('#clear').click();
+      await opts.waitForFunction(()=>document.querySelector('output').textContent.includes('已清除'));
+      await p.waitForTimeout(450);
+      assert.equal(await d.inputValue(),'保留当前输入');
+      const get=()=>w.evaluate(async()=>Object.keys(await chrome.storage.local.get(null)).filter(k=>/^(draft|reading)\./.test(k)));
+      assert.deepEqual(await get(),[]);
+      const notice=await d.evaluate(n=>[n.title,n.getAttribute('aria-description'),n.closest('.draft').innerText].join(' '));
+      assert.doesNotMatch(notice,/保留\s*7\s*天/);assert.match(notice,/暂停|未保存|仅本页|刷新前/);
+      await d.fill('旧页不能写回');await p.waitForTimeout(450);assert.deepEqual(await get(),[]);
+    }finally{await opts.close()}
+  });
+};

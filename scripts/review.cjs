@@ -6,7 +6,7 @@ const runtime=n=>fs.readFileSync(path.join(__dirname,'../extension',n));
 const version=Number(require('../extension/manifest.json').version_name);
 function records(issues,tasks){
   const result=new Map();
-  for(let i=124;i<=137;i++){
+  for(let i=124;i<=144;i++){
     const id='I'+i,anchor='td-i'+i;
     const rows=issues.split('\n').filter(s=>s.startsWith('| <a name="'+anchor+'"></a>'+id+' · '));
     assert.equal(rows.length,1,id+' 需要唯一问题记录');
