@@ -58,7 +58,8 @@ module.exports=check=>{
         });
         document.querySelector('form').onsubmit=event=>{event.preventDefault();fixture.sent.push(model)};
       });
-      const text='新指令 '+i;await d.fill(text);await d.press('Enter');
+      const text='新指令 '+i;await d.fill(text);
+      if(i%2)await p.locator('#turndeck-root .send').click();else await d.press('Enter');
       await wait(()=>fixture.sent.length>0);await p.waitForTimeout(120);
       assert.deepEqual(await sent(),[text],'Form received stale content or repeated the action');
     }

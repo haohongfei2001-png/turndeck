@@ -529,7 +529,7 @@ async function run(page) {
       await context.serviceWorkers()[0].evaluate(()=>chrome.storage.local.remove('split'));
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
-      try { await require('./'+name+'.cjs')(page, url, otherUrl, assert, eventually); }
+      try { await require('./'+name+'.cjs')(page, url, otherUrl, assert, eventually); console.log('CHECKED · '+name); }
       finally { await page.close(); }
     }
   } finally {

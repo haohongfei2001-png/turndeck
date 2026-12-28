@@ -1,48 +1,84 @@
-// The acceptance record lives in the issue center. No separate status file.
+// Human decisions live in the centers. Evidence comes from completed test cases.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
-const runtime=n=>fs.readFileSync(path.join(__dirname,'../extension',n));
-const version=Number(require('../extension/manifest.json').version_name);
-function records(issues,tasks){
-  const result=new Map();
-  for(let i=124;i<=144;i++){
-    const id='I'+i,anchor='td-i'+i;
-    const rows=issues.split('\n').filter(s=>s.startsWith('| <a name="'+anchor+'"></a>'+id+' · '));
-    assert.equal(rows.length,1,id+' 需要唯一问题记录');
-    const row=rows[0].split('|').map(s=>s.trim());
-    assert.ok(row.length===5&&row[2]&&row[3]&&!row[4],id+' 缺少反例或状态');
-    const links=tasks.split('\n').filter(s=>s.startsWith('| ['+id+'](ISSUE_CENTER.md#'+anchor+') · '));
-    assert.ok(links.length===1&&links[0].includes('TD-')&&links[0].includes('](tests/'),id+' 缺少唯一任务或联验入口');
-    result.set(id,row[3]);
+const root=path.resolve(__dirname,'..'),read=n=>fs.readFileSync(path.join(root,n),'utf8');
+const version=require('../extension/manifest.json').version_name;
+const archive='.local/Turndeck-'+version+'.zip';
+const suites=['integration','browser','groups','persistence','options-appearance','daily','reentry','restart','activity','print','upgrade','design','multiline'];
+const proof=path.join(root,'.local/verification.json');
+function records(issues=read('ISSUE_CENTER.md'),tasks=read('TASK_CENTER.md')){
+  const cases=[],required=new Set(),p0=new Set(),work=new Map();
+  require('../tests/next-input.cjs')(name=>cases.push(name));
+  require('../tests/next-transitions.cjs')(name=>cases.push(name));
+  assert.equal(new Set(cases).size,cases.length,'Duplicate test name');
+  const critical=issues.split('## 安全与提交\n')[1].split('\n## ')[0];
+  const dispatcher=read('tests/browser.cjs');
+  for(const line of critical.split('\n').filter(s=>s.startsWith('| <a '))){
+    const id=line.match(/\[(I\d+)\]/)?.[1];
+    assert.ok(id&&!p0.has(id)&&tasks.includes('['+id+'](ISSUE_CENTER.md#td-'+id.toLowerCase()+')'),'Missing or duplicate P0 '+id);
+    p0.add(id);
+    const checks=[...line.matchAll(/\(tests\/([\w-]+)\.cjs\)/g)].map(m=>m[1]);
+    assert.ok(checks.length,id+' missing regression');
+    for(const test of checks){
+      assert.ok(suites.includes(test)||dispatcher.includes("'"+test+"'"),id+' unregistered '+test);
+      required.add(test);
+    }
   }
-  assert.equal(issues.match(/^\*\*复验构建\*\* · .+$/gm)?.length,1,'需要唯一复验构建');
-  return result;
+  for(const [,id,key,priority,row] of tasks.matchAll(/^\| \[(I\d+)\]\(ISSUE_CENTER.md#td-(i\d+)\) · (P[0-2]|风险) (.*)$/gm)){
+    assert.ok(key===id.toLowerCase()&&!work.has(id)&&/TD-\d+/.test(row)&&row.includes('](tests/'),id+' invalid task');
+    work.set(id,priority);
+    if(priority==='P0'){assert.ok(!p0.has(id),id);p0.add(id)}
+  }
+  const states=new Map();
+  for(const [,key,id,state] of issues.matchAll(/^\| <a name="td-(i\d+)"><\/a>(I\d+) · [^|\n]+\| [^|\n]+\| ([^|\n]+) \|$/gm)){
+    assert.ok(id.toLowerCase()===key&&work.has(id)&&!states.has(id),id+' missing task or duplicate issue');
+    if(/^(通过|排除|离线通过)/.test(state))
+      assert.ok(/^(通过|排除|离线通过) · .{12,}/u.test(state)&&!/(已检查|待填写|TODO|实测环境与实际结果)/.test(state)&&
+        (!state.startsWith('排除')||work.get(id)==='风险'),id+' give the environment, outcome and limits');
+    states.set(id,state);
+  }
+  for(const id of work.keys())assert.ok(states.has(id)&&cases.some(n=>n.startsWith(id+'-')),id+' missing record or test');
+  for(const n of cases)assert.ok(work.has(n.split('-')[0]),'Unassigned '+n);
+  assert.equal(p0.size,Number(issues.match(/共 (\d+) 项 P0/)?.[1]),'Check P0 inventory');
+  return {states,p0,cases,required};
 }
-function verify(){
-  const read=name=>fs.readFileSync(path.join(__dirname,'../'+name+'_CENTER.md'),'utf8');
-  const issues=read('ISSUE'),rows=records(issues,read('TASK'));
-  const pending=[];
-  for(const [id,state] of rows){
-    const proof=state.match(/^(通过|排除) · (.+)$/u);
-    if(!proof||/^(待|未|TODO|TBD|实测环境与实际结果|对照条件和证据)/iu.test(proof[2])||
-       (proof[1]==='排除'&&!['I134','I135','I136'].includes(id)))pending.push(id);
-  }
+function digest(names){
   const hash=createHash('sha256');
-  for(const name of ['manifest.json','session.js','page.css','content.js','options.html','options.js'])
-    hash.update(name).update(createHash('sha256').update(runtime(name)).digest());
-  const stamp=version+' / '+hash.digest('hex');
-  console.log('复验构建 · '+stamp);
-  if(pending.length)console.log('未结或缺证 · '+pending.join(' '));
-  if(version<7)return;
-  assert.ok(!pending.length,'第七版专项未完成，见 ISSUE_CENTER.md');
-  const previous=issues.match(/^\*\*复验构建\*\* · (\d+) \/ ([a-f0-9]{64})$/m);
-  // A completed milestone remains historical after replacement. Do not
-  // re-label its evidence or use it for the current build's regression run.
-  if(previous&&Number(previous[1])>=7&&Number(previous[1])<version)return;
-  assert.ok(previous&&previous[1]+' / '+previous[2]===stamp,'缺少同一构建的复验证据');
+  for(const name of names.sort())hash.update(name).update(createHash('sha256').update(fs.readFileSync(path.join(root,name))).digest());
+  return hash.digest('hex');
 }
-module.exports={records,verify};
+function stamp(){
+  const inputs=['src','scripts','tests'].flatMap(dir=>fs.readdirSync(path.join(root,dir)).filter(n=>!n.startsWith('.')).map(n=>dir+'/'+n));
+  return {version,runtime:digest(['manifest.json','session.js','page.css','content.js','options.html','options.js'].map(n=>'extension/'+n)),
+    checks:digest([...inputs,'package.json','package-lock.json','tsconfig.json'])};
+}
+function packageHash(){return createHash('sha256').update(fs.readFileSync(path.join(root,archive))).digest('hex')}
+function verify(data,beforePackaging=false){
+  const {states,p0,cases,required}=records();
+  assert.deepEqual(data.build,stamp(),'Runtime or tests changed');
+  for(const test of ['center','timing',...suites])assert.ok(data.completed.includes(test),'Missing suite '+test);
+  for(const test of required)assert.ok(data.completed.includes(test)||data.browser.includes(test),'Did not execute '+test);
+  for(const test of cases)assert.equal(data.integration.filter(n=>n===test).length,1,'Did not execute once: '+test);
+  if(beforePackaging)return;
+  console.log('Offline coverage · '+p0.size+' P0 · '+cases.length+' focused cases');
+  // A new development build may ship to the test directory. Never transfer
+  // manual site results to different bytes, even within a single version.
+  const live=read('ISSUE_CENTER.md').match(/^\*\*复验构建\*\* · Turndeck (\d+).*?现场复验包 `([a-f0-9]{64})`/m);
+  if(!data.zip||live?.[1]!==version||live?.[2]!==data.zip){
+    console.log('Live evidence belongs to a different or unverified build.');
+    return [...states.keys()];
+  }
+  return [...states].filter(([,s])=>!s.startsWith('通过 · ')&&!s.startsWith('排除 · ')).map(([id])=>id);
+}
+module.exports={records,stamp,verify,suites,proof,packageHash};
 if(require.main===module){
-  try{verify()}catch(error){console.error(error.message);process.exitCode=1}
+  try{
+    const data=JSON.parse(fs.readFileSync(proof,'utf8'));
+    const pending=verify(data);
+    assert.equal(data.zip,packageHash(),'Archive changed');
+    console.log('Verified offline package · '+data.zip);
+    if(pending.length)console.log('Open or real-site evidence pending · '+pending.join(' '));
+    console.log('Review live interaction, design and timings separately.');
+  }catch(e){console.error(e.message);process.exitCode=1}
 }

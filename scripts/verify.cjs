@@ -1,29 +1,44 @@
-// Check a single development build against a read-only previous package.
-// No production network request, publication, version branch or live profile.
+// Keep local builds available while checking a single immutable candidate.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const {spawnSync}=require('node:child_process');
+const {spawnSync}=require('node:child_process'),review=require('./review.cjs');
 const root=path.resolve(__dirname,'..');
 require('./center.cjs');
 if(process.exitCode)process.exit(process.exitCode);
-const version=require('../extension/manifest.json').version_name;
-const previous=process.argv[2]&&fs.realpathSync(process.argv[2]);
-assert.ok(previous&&previous!==fs.realpathSync(path.join(root,'extension')),
-  'npm run verify -- /path/to/previous/unpacked-extension');
-for(const file of ['manifest.json','content.js','session.js','page.css'])
-  assert.ok(fs.statSync(path.join(previous,file)).isFile(),'Missing previous build');
-const run=(name,command,...args)=>{
-  console.log('\n['+name+']');
-  const result=spawnSync(command,args,{cwd:root,stdio:'inherit'});
-  if(result.error)throw result.error;
-  if(result.status!==0)throw Error('Failed '+name+' ('+(result.signal||result.status)+')');
+const baseline=arg=>{
+  const dir=arg&&fs.realpathSync(arg);
+  assert.ok(dir&&dir!==fs.realpathSync(path.join(root,'extension')),'npm run verify -- /path/to/previous/unpacked-extension [approved-visual]');
+  for(const f of ['manifest.json','content.js','session.js','page.css'])assert.ok(fs.statSync(path.join(dir,f)).isFile());
+  return dir;
 };
-const node=process.execPath;
+const previous=baseline(process.argv[2]),visual=process.argv[3]?baseline(process.argv[3]):previous;
+const node=process.execPath,data={platform:process.platform,node:process.version,completed:[],browser:[],integration:[]};
+function run(name,command,...args){
+  console.log('['+name+']');
+  const result=spawnSync(command,args,{cwd:root,encoding:'utf8',maxBuffer:8*1024*1024});
+  process.stdout.write(result.stdout||'');process.stderr.write(result.stderr||'');
+  if(result.error)throw result.error;
+  assert.equal(result.status,0,'Failed '+name);
+  if(name==='browser'||name==='integration'){
+    const prefix=name==='browser'?'CHECKED · ':'PASS · ';
+    data[name]=result.stdout.split('\n').filter(s=>s.startsWith(prefix)).map(s=>s.slice(prefix.length));
+  }
+  data.completed.push(name);
+}
+fs.rmSync(review.proof,{force:true});
 run('build',node,require.resolve('typescript/bin/tsc'),'-p','.');
-run('center checks',node,'--test','tests/center.test.cjs');
-run('timing checks',node,'--test','tests/performance.test.cjs');
-for(const suite of ['integration','browser','groups','persistence','options-appearance','daily','reentry','restart','activity','print','upgrade','design','multiline'])
-  run(suite,node,'tests/'+suite+'.cjs',...(['upgrade','design'].includes(suite)?[previous]:[]));
-if(Number(version)>=7)run('review evidence',node,'scripts/review.cjs');
+data.build=review.stamp();
+run('center',node,'--test','tests/center.test.cjs');
+run('timing',node,'--test','tests/performance.test.cjs');
+for(const suite of review.suites){
+  run(suite,node,'tests/'+suite+'.cjs',...(suite==='upgrade'?[previous]:suite==='design'?[visual]:[]));
+  assert.deepEqual(review.stamp(),data.build,'Inputs changed during '+suite);
+}
+review.verify(data,true);
 run('package','python3','scripts/package.py');
-console.log('Completed offline verification of Turndeck '+version+'. Review timings separately.');
+assert.deepEqual(review.stamp(),data.build);
+data.zip=review.packageHash();
+const pending=review.verify(data);
+fs.writeFileSync(review.proof+'.tmp',JSON.stringify(data,null,2)+'\n');
+fs.renameSync(review.proof+'.tmp',review.proof);
+console.log('Offline checks only · '+data.zip+' · see issue center for live verification',pending);

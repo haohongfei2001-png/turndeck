@@ -31,41 +31,6 @@ test('verify keeps its own baseline argument and rejects the live output directo
   assert.match(log,/npm run verify --/);
   assert.doesNotMatch(log,/Usage: node scripts/);
 });
-test('one edit updates all and only affected centers, then retires the prior rule',t=>{
-  const {read,write,sync,check,pack}=fixture(t);
-  check();
-  const original=read(master),design=read('DESIGN_CENTER.md');
-  write(master,original+'\n<!-- to TASK_CENTER ISSUE_CENTER -->\nTemporary decision.\n<!-- /to -->\n');
-  assert.match(check(false),/TASK_CENTER/);assert.match(pack(false),/ISSUE_CENTER/);
-  sync();check();assert.doesNotMatch(sync(),/Updated/);
-  assert.equal(read('DESIGN_CENTER.md'),design);
-  for(const n of ['TASK_CENTER.md','ISSUE_CENTER.md'])assert.match(read(n),/Temporary decision/);
-  write(master,original);sync();check();
-  for(const n of ['TASK_CENTER.md','ISSUE_CENTER.md'])assert.doesNotMatch(read(n),/Temporary decision/);
-});
-test('definition changes propagate without overwriting specialist notes',t=>{
-  const {read,write,sync,check}=fixture(t);
-  write('DESIGN_CENTER.md',read('DESIGN_CENTER.md')+'\nSpecialist note.\n');
-  write(master,read(master).replace('<!-- to DESIGN_CENTER -->','<!-- to DESIGN_CENTER -->\nNew commitment.'));
-  sync();check();
-  assert.match(read('DESIGN_CENTER.md'),/New commitment/);
-  assert.match(read('DESIGN_CENTER.md'),/Specialist note/);
-  write('DESIGN_CENTER.md',read('DESIGN_CENTER.md').replace('New commitment.','Drift.'));
-  check(false);
-});
-test('typos, incomplete routes and missing markers stop before writing',t=>{
-  const {read,write,sync,check}=fixture(t);
-  const raw=read(master),old=read('README.md');
-  write(master,raw+'\n<!-- to NO_SUCH_CENTER -->\nx\n<!-- /to -->\n');sync(false);
-  write(master,raw+'\n<!-- to AGENTS -->\nx\n');sync(false);
-  write(master,raw+'\n<!-- to README -->\nx\n<!-- /to -->\n');
-  write('TASK_CENTER.md',read('TASK_CENTER.md').replace('<!-- development:end -->',''));
-  sync(false);assert.equal(read('README.md'),old);
-});
-test('new centers cannot silently miss shared decisions',t=>{
-  const {write,check}=fixture(t);
-  write('NEW_CENTER.md','# New');assert.match(check(false),/NEW_CENTER/);
-});
 test('replace the current version in place, retain evidence, dependencies and old packages',t=>{
   const {file,read,write,sync,check,pack}=fixture(t);
   const manifest=()=>JSON.parse(read('extension/manifest.json'));
@@ -95,40 +60,46 @@ test('replace the current version in place, retain evidence, dependencies and ol
   sync(false);assert.equal(manifest().version_name,next);
 });
 
-test('handoff keeps all issues and tasks, even when changing versions',t=>{
-  const {read,write,sync,check}=fixture(t);
-  const issues=read('ISSUE_CENTER.md'),rule=read(master);
-  const row=issues.split('\n').find(x=>x.startsWith('| <a name="td-i124"'));
-  assert.ok(row);
-  write('ISSUE_CENTER.md',issues.replace(row,''));
-  assert.match(check(false),/I124/);
-  write('ISSUE_CENTER.md',issues+'\n'+row+'\n');
-  assert.match(sync(false),/I124/);
-  write('ISSUE_CENTER.md',issues);
-  write(master,rule.replace(/^\| \[I144\].+$/m,''));
-  assert.match(sync(false),/I144/);
-  write(master,rule);check();
+test('AI edits remain authoritative; version sync never rewrites professional content',t=>{
+  const {read,write,check,sync}=fixture(t);
+  const file='DESIGN_CENTER.md',text=read(file)+'\n新增的局部设计结论。\n';
+  write(file,text);sync();check();assert.equal(read(file),text);
+  write(master,read(master).replace('## 产品定义','## 产品定义\n未发稿只保存 3 天。'));
+  assert.match(check(false),/Retention/);sync(false);assert.equal(read(file),text);
 });
-test('v7 blocks open issues, unsupported exclusions, empty evidence and different binaries',t=>{
-  const {read,write,sync,run}=fixture(t);
-  const name='ISSUE_CENTER.md',review=ok=>run(process.execPath,['scripts/review.cjs'],ok);
-  write('extension/content.js','// fixture v7');
-  // Simulate the milestone in a temporary copy without changing real results.
-  if(JSON.parse(read('extension/manifest.json')).version_name==='6'){
-    write(master,read(master).replace('# Turndeck 6 ','# Turndeck 7 '));sync();
+test('conflicting development lines, policies, and unassigned centers are detected',t=>{
+  const {read,write,check}=fixture(t);
+  for(const [name,before,after] of [['TASK_CENTER.md','## 当前任务','## 当前任务\n同时维护第五版和第六版两条开发线。'],
+    ['extension/options.html','保留 7 天','保留 4 天'],['README.md','保留 7 天','保留 9 天'],
+    ['DESIGN_CENTER.md','## 产品规范','## 产品规范\n[失效](missing.md)']]){
+    const text=read(name);write(name,text.replace(before,after));check(false);write(name,text);
   }
-  const initial=read(name).replace(/^\*\*复验构建\*\* · .+$/m,'**复验构建** · 待复验')
-    .replace(/^(\| <a name="td-i(?:12[4-9]|13[0-9]|14[0-4])".+ \| )[^|]+ \|$/gm,'$1待复验 |');
-  write(name,initial);
-  const log=review(false);assert.match(log,/I124 .* I137 .* I144/);
-  const stamp=log.match(/复验构建 · (\d+ \/ [a-f0-9]{64})/)[1];
-  const done=initial.replace('复验构建** · 待复验','复验构建** · '+stamp)
-    .replaceAll(' | 待复验 |',' | 通过 · 隔离测试的模拟结果 |');
-  write(name,done.replace('通过 · 隔离测试的模拟结果','通过'));assert.match(review(false),/I124/);
-  write(name,done.replace(' | 通过 ·',' | 排除 ·'));assert.match(review(false),/I124/);
-  write(name,done.replace(/(td-i140".+? )通过 ·/,'$1排除 ·'));assert.match(review(false),/I140/);
-  write(name,done.replace(/(td-i144".+? )通过 ·/,'$1待复验 ·'));assert.match(review(false),/I144/);
-  write(name,done.replace(/(td-i135".+? )通过 ·/,'$1排除 ·'));review(true);
-  write('extension/content.js','// different build');
-  assert.match(review(false),/同一构建/);
+  write('NEW_CENTER.md','# Turndeck 7 新中心');assert.match(check(false),/NEW_CENTER/);
+});
+test('original P0 and new handoff need a task, executable scenario and concrete evidence',t=>{
+  const {read,write,check}=fixture(t);
+  for(const [file,pattern,change] of [
+    ['TASK_CENTER.md',/\[I61\]\(ISSUE_CENTER.md#td-i61\)/,''],
+    ['tests/browser.cjs',"'retry-owner',",''],
+    ['ISSUE_CENTER.md',/^\| <a name="td-i124".+$/m,''],
+    ['TASK_CENTER.md',/^\| \[I137\].+$/m,''],
+    ['tests/next-input.cjs',"check('I127-unexpected-file'","if(false)check('I127-unexpected-file'"],
+    ['ISSUE_CENTER.md',/^(\| <a name="td-i124".+? \| )[^|]+ \|$/m,'$1通过 · 已检查 |']]){
+    const raw=read(file);write(file,raw.replace(pattern,change));check(false);write(file,raw);
+  }
+  check();
+});
+test('changing tests or runtime invalidates evidence, and an unexecuted P0 cannot pass',t=>{
+  const {file,write,read}=fixture(t);write('extension/content.js','// build');
+  const review=require(file('scripts/review.cjs')),set=review.records();
+  const data={build:review.stamp(),completed:['center','timing',...review.suites],integration:set.cases,browser:[...set.required]};
+  const recorded=read('ISSUE_CENTER.md').match(/现场复验包 `([a-f0-9]{64})`/)?.[1];
+  data.zip=recorded;
+  review.verify(data);
+  assert.equal(review.verify({...data,zip:'0'.repeat(64)}).length,set.states.size);
+  assert.throws(()=>review.verify({...data,browser:data.browser.filter(n=>n!=='retry-owner')}),/retry-owner/);
+  assert.throws(()=>review.verify({...data,integration:data.integration.slice(1)}),/I124/);
+  for(const n of ['extension/content.js','tests/next-input.cjs']){
+    const old=read(n);write(n,old+'\n');assert.throws(()=>review.verify(data),/changed/);write(n,old);
+  }
 });

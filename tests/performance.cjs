@@ -56,7 +56,7 @@ function inspect(output,period) {
 
 // Per-document probes. Use event timestamps rather than timing Playwright round trips.
 // The first frame callback with valid geometry is a readiness proxy, NOT a paint timestamp.
-function observe() {
+function observe(split) {
   const host = document.querySelector('#turndeck-root');
   const root = host?.shadowRoot;
   const scroll = document.querySelector('#scroll');
@@ -134,7 +134,7 @@ function observe() {
       const present=visible(field);
       result.keyReady.push(performance.now()-start);
       check(present && content.startsWith(expected) && field.getRootNode().activeElement===field, 'Text or focus lost');
-      check(Math.abs(scroll.scrollTop-248)<2 && (!root || selected(previous)), 'Stream disturbed reading');
+      check(Math.abs(scroll.scrollTop-248)<2 && (split ? selected(previous) : !document.documentElement.hasAttribute('data-td-active') && !document.querySelector('[data-td-answer]')), 'Stream disturbed reading');
     });
   },true);
   // Sample the handler path separately from frame cadence. Browser dispatch includes the extension.
@@ -215,20 +215,21 @@ function observe() {
   };
 }
 
-async function exercise(page,count,enabled,stage) {
+async function exercise(page,count,mode,stage) {
+  const enabled=mode==='split';
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(8000);
   await page.goto(url);
   const root=page.locator('#turndeck-root');
-  if(enabled) await root.locator('.entry').waitFor();
+  if(mode!=='native')await root.locator('.entry').waitFor();
   else assert.equal(await root.count(),0);
-  await page.evaluate(observe);
+  await page.evaluate(observe,enabled);
   stage('frame clock');
   const idle=await page.evaluate(()=>bench.frames(25));
   const period=percentile(idle,.5);
   const cadenceOK=period>0 && period<=18 && percentile(idle,.95)<=period*1.5;
-  const output={ fixture: enabled?'split':'no extension', turns:count, idleFrameMs:ms(period),
+  const output={ fixture: mode, turns:count, idleFrameMs:ms(period),
     cadence:cadenceOK?'diagnostic only':'unstable or throttled — retest' };
   if(enabled) {
     stage('open reader and draft');
@@ -315,7 +316,8 @@ async function exercise(page,count,enabled,stage) {
   return output;
 }
 
-async function run(enabled) {
+async function run(mode,count) {
+  const enabled=mode!=='native';
   const context=await chromium.launchPersistentContext('',{
     channel:'chromium', executablePath:process.env.CHROMIUM_PATH || undefined,
     headless:process.env.TD_HEADFUL!=='1', locale:'zh-CN', viewport,
@@ -323,7 +325,7 @@ async function run(enabled) {
   });
   try {
     console.log('Offline fixture,',context.browser()?.version(),viewport,'ms. Readiness proxies only.');
-    let count;
+
     const isWorker=w=>w.url().startsWith('chrome-extension://') && w.url().endsWith('/session.js');
     let loaded=context.serviceWorkers().some(isWorker);
     context.on('serviceworker',w=>{ if(isWorker(w))loaded=true; });
@@ -338,20 +340,15 @@ async function run(enabled) {
             answer.append(line);
           }
         }</script>`)}):route.abort());
-    for(count of rounds) {
-      // Each measured first open starts in the site's ordinary view.
-      // Isolate the prior run's remembered preference before navigation.
-      if(enabled&&count!==rounds[0]){
-        const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
-        await worker.evaluate(()=>chrome.storage.local.remove('split'));
-      }
+    {
+      // A fresh profile isolates cached preferences and the previous workload.
       const page=await bounded(()=>context.newPage(),15000,()=> 'new page');
       let phase='load fixture';
       try {
-        const record=await bounded(()=>exercise(page,count,enabled,name=>{phase=name}),90000,()=>phase);
+        const record=await bounded(()=>exercise(page,count,mode,name=>{phase=name}),90000,()=>phase);
         console.log(JSON.stringify(record));
       } catch(error) {
-        console.error(JSON.stringify({turns:count,enabled,phase,incomplete:error.message}));
+        console.error(JSON.stringify({turns:count,fixture:mode,enabled,phase,incomplete:error.message}));
         process.exitCode=1;
       } finally { await bounded(()=>page.close(),5000,()=> 'page cleanup'); }
     }
@@ -359,7 +356,8 @@ async function run(enabled) {
   } finally { await bounded(()=>context.close(),10000,()=> 'profile cleanup'); }
 }
 module.exports={stats,inspect,bounded};
-if(require.main===module) (async()=>{await run(false); await run(true)})().catch(e=>{
+if(require.main===module) (async()=>{const modes=['native','installed','split'];
+  for(const [i,n] of rounds.entries())for(const mode of [...modes.slice(i),...modes.slice(0,i)])await run(mode,n)})().catch(e=>{
   console.error(e);
   // Only the disposable test process can reach this point if cleanup also hung.
   process.exitCode=1;

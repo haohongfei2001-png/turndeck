@@ -66,4 +66,30 @@ namespace TurndeckPage {
       stop:()=>{signal();mo.disconnect();window.removeEventListener('offline',signal)}
     };
   }
+  export const desktopFile='form[data-thread-find-composer] [data-composer-attachments][data-visible-attachments] > div > span:has(button[aria-label]):not(:has([data-annotation-attachment]))';
+  export const desktopPreview='button[aria-label][aria-keyshortcuts="Alt+Enter"]:enabled';
+  export const fileSelector=desktopFile+',[data-composer-image-attachment],[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment],'+
+    '[data-composer-attachment-pill]:not([data-annotation-attachment]),[data-composer-tool-parameter],[data-composer-material]';
+  export const failedFile='[aria-invalid=true],[data-status=error],[data-status=failed],[data-status=cancelled],[data-status=canceled],[data-status=rejected],[role=alert]';
+  export const uploadingFile='progress,[role=progressbar],[aria-busy=true],[data-uploading=true],'+
+    '[data-status=uploading],[data-status=pending],[data-status=processing],[data-status=queued],[data-loading=true]';
+  // An explicit upload status overrides the presence of a filename. The
+  // normal native submit button must also be enabled after all checks.
+  export function uploadStatus(node:HTMLElement){
+    if(hasState(node,failedFile))return 'failed';
+    let waiting=hasState(node,uploadingFile);
+    const preview=node.matches(desktopFile)&&node.querySelector<HTMLElement>(desktopPreview);
+    let ready=!!(preview&&preview.ariaLabel&&[...node.querySelectorAll<HTMLElement>('button[aria-label]')].some(b=>
+      b!==preview&&b.ariaLabel?.endsWith(preview.ariaLabel!)))||node.dataset.uploaded==='true'||!!(node.matches('[data-composer-image-attachment]')&&
+      node.querySelector('img[data-composer-image-attachment-preview]'));
+    for(const value of [node.dataset.uploadStatus??node.dataset.status,
+      ...[...node.querySelectorAll<HTMLElement>('[data-upload-status]')].map(el=>el.dataset.uploadStatus)]){
+      if(value===undefined)continue;
+      if(/^(ready|done|complete|completed|uploaded|success|succeeded)$/i.test(value)){ready=true;continue}
+      if(!/^(uploading|pending|processing|queued|scanning|loading)$/i.test(value))return 'failed';
+      waiting=true;
+    }
+    return waiting?'waiting':ready?'ready':'unknown';
+  }
+  export const hasState=(node:HTMLElement,selector:string)=>node.matches(selector)||!!node.querySelector(selector);
 }

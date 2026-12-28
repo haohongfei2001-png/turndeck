@@ -22,34 +22,13 @@ function plan(){
   const targets=new Set(['README','AGENTS','DESIGN_CENTER','AESTHETIC_CENTER','PERFORMANCE_CENTER','ISSUE_CENTER','TASK_CENTER']);
   for(const name of fs.readdirSync(root))
     if(name!==source&&name.endsWith('_CENTER.md'))targets.add(name.slice(0,-3));
-  const parts=new Map([...targets].map(n=>[n,[]]));
-  let group,body;
-  for(const line of master.split(/\r?\n/)){
-    if(/^<!-- to\b/.test(line)){
-      const m=line.match(/^<!-- to ([A-Z_]+(?: [A-Z_]+)*) -->$/);
-      assert.ok(!group&&m,'Invalid or nested routing instruction: '+line);
-      group=m[1].split(' ');body=[];
-      assert.equal(group.length,new Set(group).size,'Duplicate target: '+line);
-      for(const n of group)assert.ok(parts.has(n),'Unknown target: '+n);
-    }else if(line.startsWith('<!-- /to')){
-      assert.ok(group&&line==='<!-- /to -->'&&body.join('\n').trim(),'Invalid end or empty rule');
-      for(const n of group)parts.get(n).push(body.join('\n').trim());
-      group=null;
-    }else if(group)body.push(line);
-  }
-  assert.ok(!group,'Unclosed routing instruction');
   const files=new Map([[source,master]]);
-  for(const [key,rules] of parts){
+  for(const key of targets){
     const n=key+'.md';
-    assert.ok(rules.length,'Unassigned center: '+n);
     let s=read(n);
     assert.match(s,/^# Turndeck \d+(?= |\r?\n)/,'Missing current title in '+n);
     s=s.replace(/^# Turndeck \d+/,'# Turndeck '+v);
-    const begin='<!-- development:begin -->',end='<!-- development:end -->';
-    assert.equal(s.split(begin).length,2,'Check sync start in '+n);
-    assert.equal(s.split(end).length,2,'Check sync end in '+n);
-    const block=[begin,'[开发中心](DEVELOPMENT_CENTER.md) · 同步规则',...rules,end].join('\n\n');
-    s=once(s,/<!-- development:begin -->[\s\S]*?<!-- development:end -->/g,block,n);
+    assert.ok(master.includes(n)&&s.includes('DEVELOPMENT_CENTER.md'),'Unassigned center: '+n);
     if(key==='README'){
       assert.ok(s.includes('Turndeck-')&&/Turndeck-\d+\.zip/.test(s),'Missing package name');
       s=s.replace(/Turndeck-\d+\.zip/g,'Turndeck-'+v+'.zip');
@@ -81,6 +60,22 @@ function plan(){
     assert.deepEqual(JSON.parse(next),data,'Check metadata layout in '+n);
     files.set(n,next);
   }
+  // Check concrete contradictions. Meaning and product choices remain with the developer.
+  const days=master.match(/未发稿默认在本机保留 (\d+) 天/)?.[1];
+  assert.ok(days&&Number(days)>0,'Check retention in product definition');
+  for(const [n,s] of files)if(n.endsWith('.md')){
+    const current=s.split('<!-- evidence -->')[0];
+    assert.doesNotMatch(current,/(?:同时|并行)(?:开发|维护).{0,20}(?:两条|多个版本|版和第)|另开旧版开发线/,'Conflicting development lines in '+n);
+    for(const m of current.matchAll(/(?:未发稿|草稿|普通稿)[^。\n]{0,35}?(?:保留|保存)\s*(\d+)\s*天/g))
+      assert.equal(m[1],days,'Retention conflict in '+n);
+    assert.doesNotMatch(s,/<!-- (?:to |development:)/,'AI must edit the affected sections directly: '+n);
+  }
+  for(const [fileName,needle] of [
+    ['extension/session.js','const ttl = '+days+' * 24 * 60 * 60 * 1000'],
+    ['extension/options.html','保留 '+days+' 天'],['extension/options.js','for '+days+' days'],
+    ['src/content.ts','Date.now()+'+days+'*86400000'],['tests/restart.cjs','-'+days+'*86400000'],
+    ['README.md','保留 '+days+' 天'],['DESIGN_CENTER.md','保留 '+days+' 天']])
+    assert.ok(read(fileName).includes(needle),'Check retention in '+fileName);
   require('./review.cjs').records(files.get('ISSUE_CENTER.md'),files.get('TASK_CENTER.md'));
   // Validate the prospective pages before touching files, including routed links.
   for(const [n,s] of files)if(n.endsWith('.md')){
@@ -102,7 +97,7 @@ try{
   assert.ok(!args.length||args.length===1&&args[0]==='--write','Usage: node scripts/center.cjs [--write]');
   const changes=plan();
   if(changes.length&&!args.length)
-    throw Error('Run npm run center:sync and review: '+changes.map(([n])=>n).join(', '));
+    throw Error('Review version metadata with npm run center:sync: '+changes.map(([n])=>n).join(', '));
   for(const [n,s] of changes){fs.writeFileSync(file(n),s);console.log('Updated '+n)}
   if(!changes.length)console.log('Turndeck rules and version agree.');
 }catch(e){console.error(e.message);process.exitCode=1}

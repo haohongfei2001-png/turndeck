@@ -17,7 +17,7 @@
   type Turn = {id: string; question: string; user: El; answers: El[]; promptId?: string; replyId?: string;
     assistant?: El; segments?: El[]; shared?: Turn[]; ambiguous?: boolean; response?: 'waiting'|'ready'|'failed'};
   type Draft = {originalOnly?:boolean;storageId:string;pageOnly?:boolean;awaitingDelivery?:string;expires:number; quote?:Quote|null; source?:QuoteSource; files?:File[]|null; filesMissing?:number; order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
-  type Policy={epoch:string;prior?:string;enabled:boolean};
+  type Policy={epoch:string;prior?:string;enabled:boolean;erased?:string;clear?:boolean};
   type PolicyListener=(message:Policy&{op:string},sender:{id?:string;tab?:unknown})=>void;
   type Session = {id?:string; onMessage?:{addListener(fn:PolicyListener):void;removeListener(fn:PolicyListener):void}; sendMessage(message: unknown): Promise<unknown>};
   const runtime = (globalThis as typeof globalThis & {chrome?: {runtime?: Session}}).chrome?.runtime;
@@ -1191,7 +1191,8 @@
   let resizeTimer=0, answerTimer=0, refreshFrame=0, noticeTimer=0;
   // Keep a text position as well as a pixel offset. Line wrapping can change
   // while another answer is selected or while the panel is being resized.
-  type Place = {y:number; left:number; anchor?:{node:Text; index:number; dy:number}};
+  type InnerOffset=[number,number,number,number];
+  type Place = {inner?:InnerOffset[];y:number; left:number; anchor?:{node:Text; index:number; dy:number}};
   const positions = new Map<string,Place>();
   let appliedScroll=-1;
   // A shrinking image can clamp the old scroll offset to the new bottom.
@@ -1219,7 +1220,7 @@
   const listen = {signal:live.signal};
   // Save offsets and message identities only. The text node is reconstructed
   // from its ordinal in the original answer, never from stored reply text.
-  type Bookmark=[string,string,number,number,number,number];
+  type Bookmark=[string,string,number,number,number,number,InnerOffset[]?];
   let bookmarks:Bookmark[]=[],placeTimer=0;
   type RecoveryContext=Policy&{slot:string;places?:Bookmark[]};
   type StoredDrafts={epoch?:string;ids?:string[];items?:unknown;expires?:number[];pending?:number[];receipts?:number[];quotes?:number[];sources?:(QuoteSource|null)[];files?:number[]};
@@ -1229,6 +1230,7 @@
   function recoveryId(){return {scope,key,slot:draftSlot,epoch:recoveryEpoch}}
   function useContext(data:RecoveryContext){
     if(recoveryEpoch!==data.epoch){
+      parked.clear();
       // Never let a pre-clear in-memory cache repopulate the new storage.
       known.clear();draftIds.clear();originalRows.clear();deadlines.clear();quotedRows.clear();sourceRows.clear();fileRows.clear();detachedGroups.clear();pendingRows.clear();
     }
@@ -1287,7 +1289,7 @@
   }
   const version=(t:Turn)=>t.replyId||'';
   function bookmarkPlace(turn:Turn,b:Bookmark):Place{
-    const place:Place={y:b[2],left:b[3]};
+    const place:Place={y:b[2],left:b[3],inner:b[6]};
     if(b[4]>=0&&turn.assistant){
       const walker=document.createTreeWalker(turn.assistant,NodeFilter.SHOW_TEXT);
       let offset=b[4],node;
@@ -1312,11 +1314,14 @@
       while((node=walker.nextNode())&&node!==a.node)offset+=(node as Text).length;
     }
     const record:Bookmark=[turn.promptId,version(turn),place?.y||0,place?.left||0,offset,a?.dy??0];
-    bookmarks=[record,...bookmarks.filter(b=>(b[2]||b[3])&&!matches(turn,b)).slice(0,24)];
-    try{runtime.sendMessage({op:'place',...recoveryId(),place:record,peers:turn.shared?.map(x=>x.promptId)}).catch(()=>{})}catch{}
+    if(place?.inner?.length)record.push(place.inner);
+    bookmarks=[record,...bookmarks.filter(b=>(b[2]||b[3]||b[6])&&!matches(turn,b)).slice(0,24)];
+    try{runtime.sendMessage({op:'place',...recoveryId(),at:lastReadAt,place:record,peers:turn.shared?.map(x=>x.promptId)}).catch(()=>{})}catch{}
   }
+  let lastReadAt=0;
   function saveLater(){
     if(!scope)return;
+    lastReadAt=performance.timeOrigin+performance.now();
     clearTimeout(placeTimer);placeTimer=window.setTimeout(storePlace,220);
   }
   // The trailing timer can be throttled or the renderer can exit before it
@@ -1326,7 +1331,7 @@
   }
   function flushReading(){
     if(!active)return;
-    rememberPosition();storePlace();
+    rememberPosition();if(placeTimer)storePlace();
   }
   window.addEventListener('pagehide',flushReading,listen);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)flushReading()},listen);
@@ -1367,7 +1372,7 @@
       restorePosition();return;
     }
     const y=scroller.scrollTop, box=scroller.getBoundingClientRect();
-    const place:Place={y,left:scroller.scrollLeft};
+    const place:Place={y,left:scroller.scrollLeft,inner:saved?.inner};
     if(y>0)place.anchor=textAnchor(box,node=>!!node.parentElement?.closest('[data-td-answer]'));
     const current=turns[rows.get(selected)?.index??-1];
     if(current?.id===selected)rememberFor(current,place);
@@ -1382,6 +1387,22 @@
     const rect=marker.getBoundingClientRect();
     if(rect.height>0)return rect.top;
   }
+  // Offsets only, scoped to the matching question and answer version.
+  const codeBlocks=(turn:Turn)=>turn.answers.flatMap(answer=>all('pre',answer));
+  document.addEventListener('scroll',event=>{
+    const el=event.target;
+    if(!active||!(el instanceof HTMLPreElement)||!el.closest('[data-td-answer]')||!scroller)return;
+    const turn=turns[rows.get(selected)?.index??-1];
+    if(!turn||turn.id!==selected||!turn.replyId)return;
+    const index=codeBlocks(turn).indexOf(el);
+    if(index<0)return;
+    const place:Place=positions.get(selected)??{y:scroller.scrollTop,left:scroller.scrollLeft};
+    const old=place.inner?.find(v=>v[0]===index);
+    if((old?.[2]??0)===el.scrollLeft&&(old?.[3]??0)===el.scrollTop)return;
+    place.inner=(place.inner??[]).filter(v=>v[0]!==index).slice(0,15);
+    if(el.scrollLeft||el.scrollTop)place.inner.unshift([index,el.textContent?.length??0,el.scrollLeft,el.scrollTop]);
+    rememberFor(turn,place);saveLater();
+  },{...listen,capture:true,passive:true});
   function restorePosition(){
     if(!scroller||!selected)return;
     if(!positions.has(selected)&&bookmarks.length){
@@ -1390,6 +1411,17 @@
       if(point&&turn.id===selected)rememberFor(turn,bookmarkPlace(turn,point));
     }
     const place=positions.get(selected);
+    if(place?.inner?.length){
+      const turn=turns[rows.get(selected)?.index??-1];
+      if(turn?.id===selected){
+        const blocks=codeBlocks(turn);
+        for(const [index,length,x,y] of place.inner){
+          const block=blocks[index];
+          if(!block||block.textContent?.length!==length)continue;
+          block.scrollLeft=x;block.scrollTop=y;
+        }
+      }
+    }
     const anchor=place?.anchor;
     let y=place?.y??0;
     if(anchor&&anchor.node.parentElement?.closest('[data-td-answer]')){
@@ -1453,15 +1485,33 @@
   const pageOnly=new Set<string>();
   // Hold actual editors, including their File objects and undo stacks, only
   // in this document. Never use the URL alone to recover a private draft.
+  const parked=new Map<string,{scope:string;epoch:string;audience:string;retained:Draft[]}>();
   const privateEditors=new Map<string,{retained:Draft[];order:Map<string,number>}>();
   const privateKey=()=>JSON.stringify([account.replace(/^temporary:/,''),key]);
   function parkPrivateEditors(){
     if(!key||!account||!drafts.length)return;
+    if(scope&&draftSlot&&writerAudience&&!privateTab&&persistDrafts){
+      const retained=drafts.filter(d=>!d.pageOnly&&!needsReview(d)&&!d.originalOnly&&d!==pending);
+      if(retained.length)parked.set(draftSlot,{scope,epoch:recoveryEpoch,audience:writerAudience,retained});
+    }
     const retained=drafts.filter(d=>d.pageOnly&&(d.input.value||d.quote!==undefined||hasFiles(d)));
     if(retained.length)privateEditors.set(privateKey(),{retained,order:new Map(drafts.map(d=>[d.storageId,d.order]))});
   }
   function resumePrivateEditors(){
     if(!account||identity(key)!==account||key!==route()||!writerAudience||writerAudience!==audience())return;
+    const held=parked.get(draftSlot);
+    parked.delete(draftSlot);
+    if(held&&held.scope===scope&&held.epoch===recoveryEpoch&&held.audience===writerAudience&&persistDrafts){
+      drafts=drafts.map(d=>{
+        const saved=held.retained.find(row=>row.storageId===d.storageId&&row.expires===d.expires&&
+          row.input.value===d.input.value&&row.expires>Date.now()&&!d.originalOnly&&!needsReview(d)&&
+          (row.files?.length??0)+(row.filesMissing??0)===(d.filesMissing??0));
+        if(!saved)return d;
+        if(saved.quote!==undefined)restoreQuote(saved,saved.source);
+        return saved;
+      });
+      group.replaceChildren(...drafts.map(d=>d.row));
+    }
     const previous=privateEditors.get(privateKey());
     if(!previous)return;
     privateEditors.delete(privateKey());
@@ -1491,7 +1541,8 @@
       d.pageOnly&&scope&&(d.input.value||d.quote!==undefined||hasFiles(d))?
         t('仅本页 · 刷新或关页后不保留','This page only · Lost on reload or close'):'';
     if(!text){
-      if(existing){existing.remove();describeRetention(d.input,d.pageOnly)}
+      if(existing)existing.remove();
+      describeRetention(d.input,d.pageOnly);
       return;
     }
     const note=existing??create('small','draft-state');
@@ -1509,9 +1560,51 @@
     }
     if(d.pageOnly)showStorage(d);
   }
+  // Deletion needs both a trusted confirmation and a subsequent site receipt
+  // naming the same conversation. A redirect, timeout or missing item is never proof.
+  document.addEventListener('click',event=>{
+    if(!event.isTrusted||!scope||!draftSlot||!runtime||privateTab||!account||identity(key)!==account||
+       key!==route()||!(event.target instanceof Element))return;
+    const confirm=event.target.closest('[data-testid="delete-conversation-confirm-button"]');
+    const dialog=confirm?.closest('[role="dialog"],[role="alertdialog"],dialog');
+    if(!dialog||dialog.closest('main [data-message-author-role]'))return;
+    const id=key.slice(3);
+    if(dialog.getAttribute('data-conversation-id')!==id)return;
+    const request={...recoveryId(),op:'erase-conversation',confirmed:id},owner=account;
+    const observer=new MutationObserver(records=>{
+      if(ownerIdentity(request.key)!==owner){stop();return}
+      for(const record of records)for(const n of record.addedNodes){
+        if(!(n instanceof Element)||!n.isConnected)continue;
+        const selector='[role="status"][data-deleted-conversation-id],[role="alert"][data-deleted-conversation-id]';
+        const proof=n.matches(selector)?n:n.querySelector(selector);
+        if(!proof||proof.closest('[data-message-author-role],[data-turn],form')||
+            proof.getAttribute('data-deleted-conversation-id')!==id)continue;
+        stop();void runtime.sendMessage(request).catch(()=>{});return;
+      }
+    });
+    const stop=()=>{observer.disconnect();clearTimeout(timer)};
+    const timer=window.setTimeout(stop,15000);
+    observer.observe(document.body,{subtree:true,childList:true});
+    live.signal.addEventListener('abort',stop,{once:true});
+  },{capture:true,...listen});
   const retentionChanged:PolicyListener=(msg,sender)=>{
-    if(disposed||sender.tab||sender.id!==extensionId||msg?.op!=='retention'||msg.prior!==recoveryEpoch)return;
-    recoveryEpoch=msg.epoch;persistDrafts=msg.enabled;
+    if(disposed||sender.tab||sender.id!==extensionId||msg?.op!=='retention')return;
+    if(msg.erased){
+      for(const [id,item] of parked)if(item.scope===msg.erased)parked.delete(id);
+      for(const id of detachedGroups.keys())if(id.startsWith('draft.'+msg.erased+'.'))detachedGroups.delete(id);
+      if(scope!==msg.erased)return;
+      for(const map of [known,draftIds,originalRows,deadlines,quotedRows,sourceRows,fileRows,pendingRows])map.delete(key);
+      privateEditors.delete(privateKey());forgetRemoval();readEpoch++;sendAttempt++;
+      closeReader(false);drafts=[];group.replaceChildren();draftSlot='';bookmarks=[];pending=null;receipt=null;
+      scope=undefined;writerAudience='';return;
+    }
+    if(msg.prior!==recoveryEpoch)return;
+    if(msg.clear){
+      parked.clear();detachedGroups.clear();privateEditors.clear();known.clear();
+      for(const d of drafts){d.pageOnly=true;showStorage(d)}
+      return;
+    }
+    parked.clear();recoveryEpoch=msg.epoch;persistDrafts=msg.enabled;
     for(const d of drafts)describeRetention(d.input,d.pageOnly);
   };
   runtime?.onMessage?.addListener(retentionChanged);
@@ -1708,7 +1801,7 @@
   // scrolling draft group. Check the actual target, never choose a substitute.
   function draftInView(d:Draft){
     if(!active||!d.row.isConnected||d.row.hidden)return false;
-    const row=d.row.getBoundingClientRect(),area=group.getBoundingClientRect(),frame=write.getBoundingClientRect();
+    const row=d.input.getBoundingClientRect(),area=group.getBoundingClientRect(),frame=write.getBoundingClientRect();
     const left=Math.max(0,row.left,area.left,frame.left),right=Math.min(innerWidth,row.right,area.right,frame.right);
     const top=Math.max(0,row.top,area.top,frame.top),bottom=Math.min(innerHeight,row.bottom,area.bottom,frame.bottom);
     if(right<=left||bottom<=top)return false;
@@ -1805,9 +1898,31 @@
   // Chromium can direct a native history command at the last changed
   // control, even while a different textarea owns the caret. Intercept only
   // while editing a draft. A browser menu action also emits beforeinput.
-  type DraftEdit={value:string;start:number;end:number;direction:'forward'|'backward'|'none'};
+  // Measure only programmatic edits. A mirror respects wrapping, bidi and tabs without moving the selection.
+  function revealCaret(field:HTMLTextAreaElement){
+    if(!field.isConnected||field.scrollHeight<=field.clientHeight)return;
+    const end=field.selectionDirection==='backward'?field.selectionStart:field.selectionEnd;
+    if(!end){field.scrollTop=0;return}
+    if(end===field.value.length){field.scrollTop=field.scrollHeight;return}
+    const mirror=create('div'),css=getComputedStyle(field);
+    mirror.style.cssText='position:fixed;visibility:hidden;pointer-events:none;left:0;top:0;box-sizing:border-box';
+    for(const prop of ['font','line-height','letter-spacing','white-space','overflow-wrap','word-break','tab-size','padding','direction'])
+      mirror.style.setProperty(prop,css.getPropertyValue(prop));
+    mirror.style.width=field.clientWidth+'px';
+    const mark=create('span');
+    mark.textContent='\u200b';
+    mirror.append(field.value.slice(0,end),mark,field.value.slice(end));shadow.append(mirror);
+    const y=mark.offsetTop,h=parseFloat(css.lineHeight)||mark.offsetHeight;
+    mirror.remove();
+    if(y<field.scrollTop)field.scrollTop=Math.max(0,y-2);
+    else if(y+h>field.scrollTop+field.clientHeight)field.scrollTop=y+h-field.clientHeight+2;
+  }
+  type PasteFiles={added:File[];missing:number;restored:number};
+  const pasteEdits=new WeakMap<HTMLTextAreaElement,PasteFiles>();
+  type DraftEdit={paste?:PasteFiles;value:string;start:number;end:number;direction:'forward'|'backward'|'none'};
   const historyFor=new WeakMap<HTMLTextAreaElement,(redo:boolean)=>void>();
-  function bindHistory(field:HTMLTextAreaElement){
+  function bindHistory(d:Draft){
+    const field=d.input;
     const back:DraftEdit[]=[],forward:DraftEdit[]=[];
     const snapshot=():DraftEdit=>({value:field.value,start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection});
     let prior=snapshot(),before:DraftEdit|undefined,composing=false,replaying=false,kind='',time=0;
@@ -1815,7 +1930,9 @@
     const record=(from:DraftEdit,type:string)=>{
       const next=snapshot(),now=performance.now();
       if(from.value!==prior.value){back.length=forward.length=0;kind=''}
-      if(from.value!==next.value){
+      const paste=pasteEdits.get(field);
+      if(paste){from.paste=paste;pasteEdits.delete(field)}
+      if(paste||from.value!==next.value){
         const merge=type===kind&&now-time<1000&&from.start===from.end&&from.start===prior.end&&
           /^(insertText|deleteContentBackward|deleteContentForward)$/.test(type);
         if(!merge){
@@ -1843,7 +1960,7 @@
       event.preventDefault();
       field.setRangeText(text.replace(/\r\n?/g,'\n'),before.start,before.end,'end');
       field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertFromPaste',data:text}));
-      if(field.selectionEnd===field.value.length)field.scrollTop=field.scrollHeight;
+      revealCaret(field);
     });
     field.addEventListener('compositionstart',()=>{composing=true;before=snapshot();kind=''});
     field.addEventListener('compositionend',()=>{composing=false;record(before??prior,'composition')});
@@ -1856,11 +1973,20 @@
       if(prior.value!==field.value){back.length=forward.length=0;prior=snapshot();reset();return}
       const state=(redo?forward:back).pop();
       if(!state)return;
-      (redo?back:forward).push(snapshot());reset();
+      (redo?back:forward).push({...snapshot(),paste:state.paste});reset();
+      if(state.paste){
+        const {added,missing,restored}=state.paste;
+        const files=d.files??[];
+        const next=redo?[...files,...added]:files.filter(f=>!added.includes(f));
+        const left=(d.filesMissing??0)===(redo?missing:restored)?(redo?restored:missing):d.filesMissing;
+        showFiles(d,next.length?next:undefined,left);
+        if(stagedUpload?.draft===d){stagedUpload=undefined;uploadOwner=undefined}
+      }
       field.value=state.value;field.setSelectionRange(state.start,state.end,state.direction);
       prior=snapshot();replaying=true;
       try{field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:redo?'historyRedo':'historyUndo'}))}
       finally{replaying=false}
+      revealCaret(field);
     });
   }
   function draftHistory(event:Event,redo:boolean){
@@ -1887,10 +2013,11 @@
     input.rows=1;
     input.placeholder=t('继续提问…','Ask a follow-up…');
     input.value=value;
-    bindHistory(input);
+
     const send=button(['发送到当前对话','Send to the current conversation'],'M12 20V4 M5 11l7-7 7 7',event=>{if(event.isTrusted)void submit(draft)});
     send.dataset.tdSend=''; send.classList.add('send');
     const draft:Draft={row,input,send,storageId:crypto.randomUUID(),pageOnly:temporary,order:draftOrder++,expires:Date.now()+7*86400000};
+    bindHistory(draft);
     // Cover keyboard commands and editing paths that bypass keydown.
     const guard=(event:Event)=>{
       if(event instanceof KeyboardEvent&&['Tab','Escape'].includes(event.key))return;
@@ -1947,8 +2074,13 @@
         group.scrollTop+=row.getBoundingClientRect().bottom-group.getBoundingClientRect().bottom;
     });
     input.addEventListener('keydown',e=>{
+      // Put new typing in its own editor before the native key's default action.
+      if(e.isTrusted&&draft===pending&&continueFrom===draft&&drafts.length===1&&
+         !e.metaKey&&!e.ctrlKey&&!e.altKey&&(e.key.length===1||e.key==='Process'||e.keyCode===229)){
+        continueFrom=undefined;makeDraft('',true);return;
+      }
       if(e.key==='Enter')e.stopPropagation();
-      if(e.isTrusted && e.key==='Enter' && !e.shiftKey && !e.isComposing && e.keyCode!==229) {
+      if(e.isTrusted && e.key==='Enter' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && e.keyCode!==229) {
         e.preventDefault();
         if(!e.repeat && !send.disabled) void submit(draft);
       }
@@ -2639,9 +2771,22 @@
       if(!editable(d)||!draftInView(d))return;
       editing=d;
       const files=list?[...list]:[];
-      const incomplete=Math.max(0,(d.filesMissing??0)-files.length,
-        (expected??files.length)-files.length,files.length?0:1);
       const next=[...(d.files??[]),...files];
+      // Restored slots are counts, not original file identities. If two
+      // selections cannot be distinguished, keep the unfilled reminder
+      // until the user chooses a replacement or explicitly dismisses it.
+      let credited=files.length;
+      if(d.filesMissing){
+        const seen=new Set<string>();
+        credited=0;
+        for(const [i,file] of next.entries()){
+          const meta=JSON.stringify([file.name,file.type,file.size,file.lastModified]);
+          if(i>=(d.files?.length??0)&&!seen.has(meta))credited++;
+          seen.add(meta);
+        }
+      }
+      const incomplete=Math.max(0,(d.filesMissing??0)-credited,
+        (expected??files.length)-files.length,files.length?0:1);
       const e=editor();
       if(e&&guestPhotosOnly(e)&&!photoSet(next)){
         // Keep a visible blocked material so Enter cannot send only the text.
@@ -2658,11 +2803,23 @@
       const field=d.input,text=data.getData('text/plain');
       if(!editable(d)||!draftInView(d))return;
       const start=field.selectionStart,end=field.selectionEnd;
+      const missing=d.filesMissing??0,old=d.files?.length??0;
+      const rows=text.trim().split(/\r?\n/);
+      // Never drop a whole instruction because one line starts with / or //.
+      const pathOnly=rows.every(line=>/^(?:file:\/\/|[a-z]:\\|\\\\|\/(?!\/))/i.test(line.trim()));
+      const implicit=pathOnly&&rows.length===data.files.length&&rows.every((line,i)=>{
+        try{return decodeURIComponent(line.trim().split(/[\\/]/).pop()!)===data.files[i].name}catch{return false}
+      });
+      if(text&&pathOnly&&!implicit){
+        showFiles(d,d.files,(d.filesMissing??0)+Math.max(1,data.files.length));materialChanged(d);
+        notify(['无法区分文字与路径，请分别粘贴。','Paste text and files separately to avoid including a path.']);return;
+      }
       accept(data.files,[...data.items].filter(i=>i.kind==='file').length);
-      // Files and explicit clipboard text are one paste. Never turn the
-      // clipboard's file URI or an implicit local path into a prompt.
-      if(text&&event.target===field&&!/^(?:file:|\/|[a-z]:\\|\\\\)/im.test(text.trim())&&editable(d))
+      if(text&&!implicit&&event.target===field&&editable(d)){
+        pasteEdits.set(field,{added:d.files?.slice(old)??[],missing,restored:d.filesMissing??0});
         replaceSelection(field,text,start,end,'insertFromPaste');
+        revealCaret(field);
+      }
     });
     d.row.addEventListener('dragover',event=>{
       if(!event.dataTransfer?.types.includes('Files'))return;
@@ -2689,10 +2846,7 @@
     attach.classList.add('attach');
     return attach;
   }
-  const desktopFile='form[data-thread-find-composer] [data-composer-attachments][data-visible-attachments] > div > span:has(button[aria-label]):not(:has([data-annotation-attachment]))';
-  const desktopPreview='button[aria-label][aria-keyshortcuts="Alt+Enter"]:enabled';
-  const fileSelector=desktopFile+',[data-composer-image-attachment],[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment],'+
-    '[data-composer-attachment-pill]:not([data-annotation-attachment]),[data-composer-tool-parameter],[data-composer-material]';
+  const {desktopFile,desktopPreview,fileSelector,uploadStatus}=TurndeckPage;
   function fileFields(owner:Element){
     const fields=owner instanceof HTMLFormElement?owner.elements:owner.querySelectorAll('input');
     return [...fields].filter((f):f is HTMLInputElement=>f instanceof HTMLInputElement&&f.type==='file');
@@ -2701,28 +2855,7 @@
     return all(fileSelector,materialRoot(e)).filter(p=>!p.closest(quoteMarker)&&!p.parentElement?.closest(fileSelector));
   }
   const hasAttachments=(e:El)=>!!fileChips(e).length||fileFields(form(e)).some(f=>f.files?.length);
-  const failedFile='[aria-invalid=true],[data-status=error],[data-status=failed],[data-status=cancelled],[data-status=canceled],[data-status=rejected],[role=alert]';
-  const uploadingFile='progress,[role=progressbar],[aria-busy=true],[data-uploading=true],'+
-    '[data-status=uploading],[data-status=pending],[data-status=processing],[data-status=queued],[data-loading=true]';
-  // An explicit upload status overrides the presence of a filename. The
-  // normal native submit button must also be enabled after all checks.
-  function uploadStatus(node:El){
-    if(hasState(node,failedFile))return 'failed';
-    let waiting=hasState(node,uploadingFile);
-    const preview=node.matches(desktopFile)&&$(desktopPreview,node);
-    let ready=!!(preview&&preview.ariaLabel&&all('button[aria-label]',node).some(b=>
-      b!==preview&&b.ariaLabel?.endsWith(preview.ariaLabel!)))||node.dataset.uploaded==='true'||!!(node.matches('[data-composer-image-attachment]')&&
-      $('img[data-composer-image-attachment-preview]',node));
-    for(const value of [node.dataset.uploadStatus??node.dataset.status,
-      ...all('[data-upload-status]',node).map(el=>el.dataset.uploadStatus)]){
-      if(value===undefined)continue;
-      if(/^(ready|done|complete|completed|uploaded|success|succeeded)$/i.test(value)){ready=true;continue}
-      if(!/^(uploading|pending|processing|queued|scanning|loading)$/i.test(value))return 'failed';
-      waiting=true;
-    }
-    return waiting?'waiting':ready?'ready':'unknown';
-  }
-  const hasState=(node:El,selector:string)=>node.matches(selector)||!!$(selector,node);
+  const {hasState,failedFile,uploadingFile}=TurndeckPage;
   const fileNameMatches=(pill:El,file:File)=>{
     if(pill.matches(desktopFile))return $(desktopPreview,pill)?.ariaLabel===file.name;
     const name=pill.dataset.fileName||$('[data-file-name]',pill)?.dataset.fileName||pill.title;
@@ -3157,11 +3290,12 @@
   // the reader. A reload retains the retry warning, never this evidence.
   type Stamp=Pick<Turn,'id'|'promptId'|'question'|'replyId'>;
   const stamp=({id,promptId,question,replyId}:Turn):Stamp=>({id,promptId,question,replyId});
-  let receipt:{draft:Draft;text:string;from:string;before:Stamp[];native:El;echo?:Stamp}|null=null;
+  let receipt:{draft:Draft;text:string;from:string;before:Stamp[];native:El;echo?:Stamp;wake?:()=>void}|null=null;
   // A text echo alone is not a receipt for mixed text and attachments.
   function filesReceived(turn:Turn,draft:Draft){
     const files=draft.files;
-    if(!files?.length)return true;
+    if(!files?.length)return !all(receivedFile+',[data-file-name],[data-testid="file-name"],[data-composer-attachment]',turn.user)
+      .some(p=>!p.closest(quoteMarker)&&!p.closest('[aria-hidden=true],[role=presentation]'));
     const marker=receivedFile+',[data-file-name],[data-testid="file-name"],a[download],img[alt]';
     const actual=all(marker,turn.user).filter(p=>!p.closest(quoteMarker)&&!p.parentElement?.closest(marker));
     return files.length===actual.length&&actual.every((p,i)=>
@@ -3189,7 +3323,15 @@
       receipt=null;
       return;
     }
-    if(!appended||!filesReceived(last,draft))return;
+    if(!appended)return;
+    if(!filesReceived(last,draft)){
+      if(!draft.files?.length&&text&&text===last.question&&last.promptId&&
+         !before.some(t=>t.promptId===last.promptId)&&needsReview(draft)&&!occupied(native)){
+        receipt=null;if(pending===draft)pending=null;
+        keepOriginal(draft);updateControls();save();
+      }
+      return;
+    }
     receipt.echo=stamp(last);
     // Do not treat a lossy echo as faithful delivery. A confirmed copy
     // follows the draft's original storage policy and is never sendable.
@@ -3202,6 +3344,9 @@
       }
       return;
     }
+    // Wake the existing owner. Removing the editor here would expose an enabled
+    // next submit before the first submit has released its Web Lock.
+    if(pending===draft&&last.response==='ready')receipt.wake?.();
     // Normal sends use the live completion path. For a late result require
     // both fresh native message identities and an actual assistant reply.
     if(pending||last.response!=='ready'||!last.promptId||!last.replyId||occupied(native)
@@ -3362,11 +3507,26 @@
   // A Web Lock is shared by same-origin tabs and dies with the document.
   // Never queue a send. The successful click can be acknowledged before
   // the stream finishes, so keep ownership through the native busy state.
-  let held:{from:string;user:string;release:()=>void}|undefined;
+  // Web Locks disappear on navigation. Keep only a session-scoped generation
+  // receipt in the extension worker, never text or files. A stale idle tab
+  // cannot retire it until its own transcript includes that completed turn.
+  type Flight={key:string;scope:string;token:string;prompt:string};
+  let held:{from:string;user:string;release:()=>void;flight?:Flight}|undefined;
+  function finishFlight(flight:Flight|undefined){
+    if(flight)void runtime?.sendMessage({...flight,op:'flight-end'}).catch(()=>{});
+  }
+  function rememberFlight(flight:Flight,tail?:Turn){
+    if(!tail?.promptId||flight.prompt===tail.promptId)return;
+    flight.prompt=tail.promptId;
+    void runtime?.sendMessage({...flight,op:'flight-start'}).catch(()=>{});
+  }
   function checkRelease(){
     if(!held)return;
     if(!disposed&&held.from===route()&&held.user===identity(held.from)&&
         (pending||streaming()||active&&waitingForAnswer))return;
+    if(!disposed&&held.from===route()&&held.user===identity(held.from)&&main===conversation()&&
+       (!held.flight?.prompt||turns.some(t=>t.promptId===held!.flight!.prompt&&t.response!=='waiting')))
+      finishFlight(held.flight);
     held.release();held=undefined;
   }
   function claimSend(name:string){
@@ -3377,6 +3537,7 @@
       }).catch(reject);
     });
   }
+  const otherBusy:Copy=['另一页正在发送或生成，结束后请手动发送。','Another tab is busy. Send again when it finishes.'];
   let sendAttempt=0;
   // Only release an untouched text transfer known to have started empty,
   // with no submit, quote, unverified file or competing native edit. Never use
@@ -3405,6 +3566,7 @@
   }
   async function submit(d:Draft) {
     const text=d.input.value, e=editor(), from=key;
+    if(identity(from)!==account||account==='conflict')return;
     if(nativeOpen || voice || d.originalOnly || d.input.readOnly || !validReader() || !active || !drafts.includes(d) || !draftInView(d) || (!text.trim()&&!hasFiles(d)) || pending || streaming() || waitingForAnswer || busy || from!==route())return;
     if(!navigator.onLine) {
       notify(offline);
@@ -3505,15 +3667,30 @@
     const lastId=snapshot.at(-1)?.id;
     const previous=new Set(snapshot.map(x=>x.id));
     let release:(()=>void)|undefined,clicked=false;
+    const flight:Flight|undefined=scope&&runtime&&!privateTab?
+      {key:from,scope,token:crypto.randomUUID(),prompt:''}:undefined;
     let owns:(()=>boolean)|undefined, gate:ReturnType<typeof TurndeckPage.changes>|undefined;
     let cancelledText=false,sawSend=false,checkedFiles:FileCheck|undefined;
     try {
       release=await claimSend(scope??from);
       if(!current())return;
       if(!release){
-        notify(['另一页正在发送或生成，结束后请手动发送。','Another tab is busy. Send again when it finishes.']);
+        notify(otherBusy);
         return;
       }
+      if(flight&&runtime){
+        const barrier=await runtime.sendMessage({...flight,op:'flight-read'}) as Flight|false|null;
+        if(!current())return;
+        if(barrier!==false){
+          const confirmed=barrier&&snapshot.some(t=>t.promptId===barrier.prompt&&t.replyId&&
+            (t.response==='ready'||t.response==='failed')&&!streaming());
+          if(!barrier||!confirmed){
+            notify(['请刷新原对话，核实上一问已结束后再发送。','Refresh the original chat to verify the previous reply before sending.']);return;
+          }
+          finishFlight({...flight,token:barrier.token});
+        }
+      }
+      if(statusCopy===otherBusy){clearTimeout(noticeTimer);status.textContent=''}
       if(!boundComposer(e)||configState()!==configuration||
           blocked(e)||configPending()||streaming()||!navigator.onLine)return;
       if(!validDestination())return;
@@ -3560,11 +3737,6 @@
         materialOK=()=>check()==='ready';
         fileStatus(d,['已添加','Attached']);
       }
-      // A plain composer can synchronously acknowledge insertion by enabling
-      // its own button. Rich transfers and already-enabled controls need the
-      // full settling path, including any outstanding native placeholders.
-      const originalButton=text&&!quote&&!files?.length&&!e.matches(shellEditor)?nativeSubmit(e):null;
-      const disabledButton=originalButton?.disabled?originalButton:null;
       const prior=shadow.activeElement;
       const caret=prior instanceof HTMLTextAreaElement?[prior.selectionStart,prior.selectionEnd,prior.selectionDirection] as const:undefined;
       const allowed=()=>unchanged()&&materialOK()&&quoteMatches(e,d)&&!unavailable(e)&&!populated(e);
@@ -3594,10 +3766,9 @@
       const richText=text&&e.matches(shellEditor)&&!!(files?.length||quote);
       for(let first=true;performance.now()<deadline;first=false) {
         if(first){
-          // Yield to the page's input/change observers. Only skip the paint
-          // wait on a positive native state transition. Recheck everything below.
-          if(disabledButton&&!disabledButton.disabled&&disabledButton===nativeSubmit(e))await delay(0);
-          else await afterNativeInput();
+          // A synchronous button change may precede the site's own model.
+          // Let the frame registered by the editor run before inspecting it.
+          await afterNativeInput();
         }else await gate.wait(stagedText?40:180);
         if(!current())return;
         if(cancelledText||performance.now()>deadline)break;
@@ -3626,12 +3797,20 @@
         receipt={draft:d,text,from,before:snapshot.map(stamp),native:e};
         clicked=true;send.click(); // exactly once, only following a manual draft submission
         if(!current())return;
+        if(flight&&streaming()){
+          const tail=main&&collect(main).at(-1);
+          if(tail&&!previous.has(tail.id))rememberFlight(flight,tail);
+        }
         for(let j=0;j<100;) {
-          await delay(75);
+          await new Promise<void>(resolve=>{
+            const timer=window.setTimeout(resolve,75);
+            if(receipt?.draft===d)receipt.wake=()=>{clearTimeout(timer);resolve()};
+          });
           if(!current())return;
           // A prepended historical question, whitespace-altered code or a
           // local echo without a reply is not confirmation of this send.
           const delivered=turns.at(-1);
+          if(flight&&receipt?.echo&&busy)rememberFlight(flight,delivered);
           const interrupted=delivered&&(delivered.response==='failed'||
             delivered.id===stoppedId&&!busy&&delivered.response!=='ready');
           // A failed answer says nothing about the operation. A newly
@@ -3709,8 +3888,12 @@
       }
       if(release){
         if(clicked&&!disposed&&route()===from&&user===account&&(streaming()||active&&waitingForAnswer)){
-          held={from,user,release};
-        }else release();
+          if(flight&&receipt?.echo)rememberFlight(flight,turns.at(-1));
+          held={from,user,release,flight};
+        }else{
+          if(!disposed&&route()===from&&user===account&&flight?.prompt)finishFlight(flight);
+          release();
+        }
       }
     }
   }
@@ -4017,8 +4200,20 @@
     if(answer&&narrow&&panelOpen)setPanel(false);
     markAnswers();
     if(!answer){revealHit(item.card);return}
-    const box=hit.range!.getBoundingClientRect(),view=scroller?.getBoundingClientRect();
-    if(!box.height||!scroller||!view)return;
+    const range=hit.range!;
+    const origin=range.startContainer.parentElement;
+    for(let el=origin;el&&el!==scroller;el=el.parentElement)
+      if(el instanceof HTMLDetailsElement)el.open=true;
+    for(let el=origin;el&&el!==scroller;el=el.parentElement){
+      if(el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight)continue;
+      const box=range.getBoundingClientRect(),clip=el.getBoundingClientRect(),style=getComputedStyle(el);
+      if(/auto|scroll/.test(style.overflowX)&&(box.left<clip.left||box.right>clip.right))
+        el.scrollLeft+=box.left-clip.left-12;
+      if(/auto|scroll/.test(style.overflowY)&&(box.top<clip.top||box.bottom>clip.bottom))
+        el.scrollTop+=box.top-clip.top-12;
+    }
+    const box=range.getBoundingClientRect(),view=scroller?.getBoundingClientRect();
+    if(!box.height||!scroller||!view){atMatch=-1;markAnswers();return}
     pauseFollow();scroller.scrollTop+=box.top-view.top-Math.min(140,view.height*.28);
     rememberPosition();
   }
@@ -4371,16 +4566,19 @@
       currentElement('main[data-temporary-chat="false"],form[data-temporary-chat="false"]'))){
       temporaryPaths.delete(path);
     }
+    if(owner==='conflict')return owner;
     return owner&&temporaryPaths.has(path)?'temporary:'+owner:owner;
   }
   function ownerIdentity(path:string){
     if(path.startsWith('/uc/')||currentElement('form[data-logged-out]:not([data-logged-out="false"])'))return 'guest';
     const marker=currentElement('[data-testid="accounts-profile-button"],[data-testid="profile-button"],#accounts-profile-button');
-    const uid=html.dataset.themeUserId || marker?.dataset.userId || marker?.querySelector<El>('[data-user-id]')?.dataset.userId ||
-      $('meta[name="user-id"]')?.getAttribute('content') || html.dataset.userId || document.body.dataset.userId;
+    const users=[html.dataset.themeUserId,marker?.dataset.userId,marker?.querySelector<El>('[data-user-id]')?.dataset.userId,
+      $('meta[name="user-id"]')?.getAttribute('content'),html.dataset.userId,document.body.dataset.userId].filter(Boolean);
+    const workspaces=[html.dataset.themeAccountId,marker?.dataset.workspaceId,html.dataset.workspaceId,document.body.dataset.workspaceId].filter(Boolean);
+    if(new Set(users).size>1||new Set(workspaces).size>1)return 'conflict';
+    const uid=users[0],workspace=workspaces[0]||'';
     if(!uid&&active&&account==='guest'&&key===path&&main===conversation()&&!editor())return 'guest';
-    if(!uid || !/^[\w-]{6,128}$/.test(uid))return '';
-    const workspace=html.dataset.themeAccountId||marker?.dataset.workspaceId||html.dataset.workspaceId||'';
+    if(!uid||!/^[-\w]{6,128}$/.test(uid))return '';
     return JSON.stringify([uid,workspace]);
   }
   let account='',scope:string|undefined;
@@ -4668,10 +4866,11 @@
         const reopen=active&&!changing&&!pending;
         // A hop through the empty home route does not prove the transcript
         // has changed. Keep its binding until the next surface is coherent.
+        if(switched)parked.clear();
         if(switched||!recoverable()){
           known.clear();draftIds.clear();originalRows.clear();deadlines.clear();pageOnly.clear();quotedRows.clear();sourceRows.clear();fileRows.clear();unreadable.clear();pendingRows.clear();
         }
-        if(!switched)storePlace();
+        if(!switched&&placeTimer)storePlace();
         bookmarks=[];draftSlot='';lateContext=undefined;detachedGroups.clear();account=user;scope=undefined;scopeEpoch++;
         if(conversation())beginAudience();else {writerAudience='pending';waitingProject=undefined}
         identifying=user.startsWith('[');
@@ -4687,6 +4886,7 @@
         pickText.textContent=query.value='';
         group.replaceChildren();dock.replaceChildren(actions);nav.replaceChildren();
       }
+      if(user==='conflict'){entry.hidden=true;return}
       const e=editor();
       const m=conversation();
       const covered=host.hasAttribute('data-covered');
@@ -4960,7 +5160,19 @@
   if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
   observer.observe(html,{childList:true,attributes:true,attributeOldValue:true,attributeFilter:[...audienceKeys,'class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});
   // SPA history changes can arrive before (or without) a DOM mutation.
+  let linkFrame=0;
   function onNavigation(){
+    if(linkFrame)cancelAnimationFrame(linkFrame);
+    if(active&&key===route()){
+      const id=location.hash.slice(1)||new URLSearchParams(location.search).get('message_id');
+      if(id)linkFrame=requestAnimationFrame(()=>{
+        if(disposed||!active||key!==route()||account!==identity(key))return;
+        const found=turns.filter(t=>[t.promptId,t.replyId,t.id].includes(id));
+        if(found.length===1&&found[0].id!==selected){
+          rememberPosition();choose(found[0].id);revealSelected();
+        }
+      });
+    }
     if(key!==route()){
       // Detach the old controls synchronously, before a new input event. The
       // page can keep showing its previous transcript while loading history.
@@ -4970,7 +5182,7 @@
     schedule();
   }
   (window as Window & {navigation?:EventTarget}).navigation?.addEventListener('currententrychange',onNavigation,listen);
-  window.addEventListener('hashchange',schedule,listen);
+  window.addEventListener('hashchange',onNavigation,listen);
   window.addEventListener('pageshow',validReader,listen);
   document.addEventListener('visibilitychange',validReader,listen);
   document.addEventListener('pointerdown',validReader,{...listen,capture:true});

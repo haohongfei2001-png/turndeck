@@ -160,6 +160,8 @@ async function available(scope){
   return groups.sort((a,b)=>b.record.until-a.record.until);
 }
 async function leaseFor(tab,scope){
+  const erased='erased.'+scope;
+  if((await storage.get(erased))[erased])throw Error('Conversation removed');
   const lease=tabKey(tab)+'lease.'+scope;
   let slot=(await storage.get(lease))[lease];
   if(!slot){
@@ -204,9 +206,11 @@ async function metadata(tab,message){
   }
   // Keep one offset per confirmed reply. Last selection may be a short
   // question, or a different prompt for the same shared answer.
+  const at=Number.isFinite(message.at)?Math.min(message.at,Date.now()+1):Date.now();
+  if(row?.until>Date.now()&&row.at>at)return false;
   const peers=Array.isArray(message.peers)?message.peers:[];
   const rest=list.filter(p=>p[1]!==place[1]||p[0]!==place[0]&&!peers.includes(p[0]));
-  const next={last:place,list:[place,...rest].filter(p=>p[2]||p[3]).slice(0,24),until:Date.now()+lifetime};
+  const next={at,last:place,list:[place,...rest].filter(p=>p[2]||p[3]||p[6]).slice(0,24),until:Date.now()+lifetime};
   await local.set({[key]:next});
   return true;
 }
@@ -216,6 +220,7 @@ async function manage(message){
   if(message.epoch!==prefs.epoch)return;
   const clear=message.op==='clear';
   const next={enabled:clear?prefs.enabled:message.enabled,epoch:crypto.randomUUID()};
+  const beforeClear=clear?Object.keys(await storage.get(null)):[];
   if(clear){
     const keys=local.getKeys?await local.getKeys():Object.keys(await local.get(null));
     const remove=keys.filter(k=>k.startsWith(prefix)||k.startsWith(blockPrefix)||/^(reading|activity)\./.test(k));
@@ -228,12 +233,12 @@ async function manage(message){
     blocked.clear();
   }
   await storePolicy(next);
-  if(!clear&&chrome.tabs.sendMessage){
-    const keys=storage.getKeys?await storage.getKeys():Object.keys(await storage.get(null));
+  if(chrome.tabs.sendMessage){
+    const keys=clear?beforeClear:storage.getKeys?await storage.getKeys():Object.keys(await storage.get(null));
     const tabs=new Set(keys.map(key=>/^tab\.(\d+)\./.exec(key)?.[1]).filter(Boolean));
     // Never send draft text, account IDs or conversation identifiers to other tabs.
     await Promise.allSettled([...tabs].map(tab=>
-      chrome.tabs.sendMessage(Number(tab),{op:'retention',prior:prefs.epoch,...next})));
+      chrome.tabs.sendMessage(Number(tab),{op:'retention',prior:prefs.epoch,clear,...next})));
   }
   return next;
 }
@@ -386,12 +391,44 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const {scope,op}=message;
   if (scope!==undefined && (!/^[0-9a-f]{64}$/.test(scope) || typeof scope!=='string' ||
       !message.key.startsWith('/c/') || !local))return;
+  if(scope&&!privateTab&&op==='erase-conversation'){
+    run(serial,async()=>{
+      if(message.confirmed!==message.key.slice(3)||!message.slot||message.epoch!==(await policy()).epoch)return false;
+      const leases=await storage.get(null);
+      if(leases[tabKey(id)+'lease.'+scope]!==message.slot)return false;
+      const draft=prefix+scope+'.',withdraw=blockPrefix+draft;
+      const related=k=>k.startsWith(draft)||k.startsWith(withdraw)||k==='reading.'+scope||k==='activity.'+scope;
+      const keys=local.getKeys?await local.getKeys():Object.keys(await local.get(null));
+      const owners=Object.keys(leases).filter(k=>k.startsWith('tab.')&&k.endsWith('.lease.'+scope));
+      await storage.set({['erased.'+scope]:true});
+      await local.remove(keys.filter(related));
+      await storage.remove([...owners,...Object.keys(leases).filter(k=>related(k)||k==='flight.'+scope)]);
+      for(const k of blocked.keys())if(k.startsWith(draft))blocked.delete(k);
+      if(chrome.tabs.sendMessage)await Promise.allSettled(owners.map(k=>
+        chrome.tabs.sendMessage(Number(k.split('.')[1]),{op:'retention',erased:scope})));
+      return true;
+    }).then(respond,()=>respond(false));
+    return true;
+  }
+  if(scope&&!privateTab&&['flight-read','flight-start','flight-end'].includes(op)){
+    const {token,prompt}=message,marker='flight.'+scope;
+    if(typeof token!=='string'||token.length!==36||typeof prompt!=='string'||prompt.length>256)return;
+    run(serial,async()=>{
+      const state=(await storage.get(marker))[marker];
+      if(op==='flight-read')return state||false;
+      if(op==='flight-start'&&prompt)await storage.set({[marker]:{token,prompt}});
+      if(op==='flight-end'&&state?.token===token)await storage.remove(marker);
+      return true;
+    }).then(respond,()=>respond(null));
+    return true;
+  }
   if (scope && !privateTab) {
     if(['context','place','groups','switch'].includes(op)){
       const {place}=message;
-      if(place!==undefined&&(!Array.isArray(place)||place.length!==6||
+      if(place!==undefined&&(!Array.isArray(place)||![6,7].includes(place.length)||
         !place.slice(0,2).every(x=>typeof x==='string'&&x.length<=256)||
-        !place.slice(2).every(Number.isFinite)))return;
+        !place.slice(2,6).every(Number.isFinite)||place.length===7&&(!Array.isArray(place[6])||place[6].length>16||
+          !place[6].every(r=>Array.isArray(r)&&r.length===4&&r.every(Number.isFinite)))))return;
       run(serial,()=>metadata(id,message)).then(respond,()=>respond(null));
       return true;
     }

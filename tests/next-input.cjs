@@ -51,11 +51,32 @@ module.exports=check=>{
       await d.fill('乙稿');await r.locator('textarea').first().fill('甲在生成');
       await r.locator('textarea').first().press('Enter');await owner.waitForFunction(()=>fixture.pending);
       await d.press('Enter');await p.waitForTimeout(300);assert.deepEqual(await sent(),[]);
+      const pair=await owner.evaluate(()=>[...document.querySelectorAll('#thread-list > section')].slice(-2).map(n=>n.outerHTML));
       if(exit==='close')await owner.close();
       else await owner.evaluate(()=>{history.pushState({},'','/c/other-project-123');fixture.loadThread()});
       await p.waitForTimeout(900);await d.press('Enter');await p.waitForTimeout(850);
       assert.deepEqual(await sent(),[],'No end signal for the first question');
       assert.equal(await d.inputValue(),'乙稿');
+      const other=await p.context().newPage();
+      try{
+        await other.goto(p.url()+'-separate');
+        const ui=other.locator('#turndeck-root');
+        await require('./enter.cjs')(ui.locator('.entry'));
+        await ui.locator('textarea').first().fill('独立会话');
+        await ui.locator('textarea').first().press('Enter');await other.waitForFunction(()=>fixture.pending);
+        await other.evaluate(()=>fixture.finish());
+      }finally{await other.close()}
+      assert.deepEqual(await sent(),[]);
+      // Only a matching completed turn permits another manual send.
+      await p.evaluate(parts=>{
+        const list=document.querySelector('#thread-list');
+        list.insertAdjacentHTML('beforeend',parts.join(''));
+        const body=list.lastElementChild.querySelector('.markdown');
+        body.classList.remove('result-streaming');body.textContent='完成';
+      },pair);
+      await p.waitForTimeout(650);assert.deepEqual(await sent(),[]);
+      await d.press('Enter');await wait(()=>fixture.pending);
+      assert.deepEqual(await sent(),['乙稿']);
     }finally{if(!owner.isClosed())await owner.close()}
   });
   check('I127-unexpected-file',async({p,r,d,open,sent,wait})=>{
@@ -95,7 +116,10 @@ module.exports=check=>{
     }
     assert.equal(await d.inputValue(),file?'旧文说明':'旧文ABC');
     if(file){
-      assert.match(await r.locator('.draft-file').innerText(),/proof\.txt/);
+      const name=r.locator('.draft-file .file-name');
+      assert.equal(await name.textContent(),'proof.txt');
+      assert.equal(await name.getAttribute('title'),'proof.txt');
+      assert.ok(await name.isVisible());
       assert.ok(await r.locator('.send').isEnabled());
     }else{
       await d.focus();await p.keyboard.press(undo+'+z');assert.equal(await d.inputValue(),'旧文');
@@ -161,5 +185,83 @@ module.exports=check=>{
       const notices=await r.locator('.status,.composer-note,.check-delivery').allTextContents();
       assert.doesNotMatch(notices.join(' '),/另一页正在发送或生成|Another tab is busy/);
     }finally{await owner.close()}
+  });
+  check('I136-modified-return',async({p,d,open,sent})=>{
+    await open();await d.fill('保留组合键');
+    for(const key of ['Alt+Enter','Control+Enter','Meta+Enter','Shift+Enter']){
+      await d.press(key);await p.waitForTimeout(80);
+      assert.deepEqual(await sent(),[],key);
+    }
+    assert.match(await d.inputValue(),/\n/);
+    await d.evaluate(n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true})));
+    assert.deepEqual(await sent(),[]);
+  });
+  check('I135-confirmed-removal',async({p,d,open,wait})=>{
+    await open();
+    const owner=p.url().split('/').pop(),ctx=p.context(),worker=ctx.serviceWorkers()[0];
+    const other=await ctx.newPage(),third=await ctx.newPage();
+    try{
+      await other.goto(p.url());const ui=other.locator('#turndeck-root');
+      await require('./enter.cjs')(ui.locator('.entry'));
+      await ui.locator('textarea').first().fill('ERASE-SIBLING');
+      await d.fill('ERASE-CURRENT');
+      await third.goto(p.url()+'-untouched');
+      const t=third.locator('#turndeck-root');await require('./enter.cjs')(t.locator('.entry'));
+      await t.locator('textarea').first().fill('KEEP-OTHER');
+      const stillHere=()=>worker.evaluate(async()=>Object.values(await chrome.storage.local.get(null))
+        .some(x=>(x.items||[]).includes('KEEP-OTHER')));
+      for(let i=0;i<25&&!await stillHere();i++)await p.waitForTimeout(80);
+      assert.ok(await stillHere());
+      const copies=()=>worker.evaluate(async()=>Object.values(await chrome.storage.local.get(null))
+        .flatMap(x=>x.items||[]).filter(s=>s.startsWith('ERASE-')).sort());
+      await p.evaluate(id=>{
+        const dialog=document.createElement('div');
+        dialog.setAttribute('role','dialog');dialog.dataset.conversationId=id;
+        dialog.style.cssText='position:fixed;left:40%;top:30%;z-index:2147483647';
+        dialog.innerHTML='<button data-testid="delete-conversation-confirm-button">Test delete</button>';
+        document.body.append(dialog);
+        fixture.receipt=(id,ok)=>{
+          const result=document.createElement('div');result.setAttribute('role','status');
+          if(ok)result.dataset.deletedConversationId=id;
+          result.innerText=ok?'done':'failed';document.body.append(result);
+        };
+      },owner);
+      await p.locator('[data-testid=delete-conversation-confirm-button]').click();
+      await p.evaluate(id=>{fixture.receipt('other',true);fixture.receipt(id,false)},owner);
+      assert.deepEqual(await copies(),['ERASE-CURRENT','ERASE-SIBLING']);
+      await p.evaluate(id=>fixture.receipt(id,true),owner);
+      for(let i=0;i<25&&(await copies()).length;i++)await p.waitForTimeout(80);
+      assert.deepEqual(await copies(),[]);
+      await other.reload();await p.waitForTimeout(250);assert.deepEqual(await copies(),[]);assert.ok(await stillHere());
+    }finally{await third.close();await other.close()}
+  });
+  for(const clear of [false,true])check('I134-duplicates-'+(clear?'ambiguous':'identified'),async({p,d,r,open,sent,wait})=>{
+    await open();
+    await p.evaluate(clear=>{
+      const form=document.querySelector('form'),file=document.createElement('input');
+      file.type='file';file.multiple=true;form.append(file);
+      file.onchange=()=>{
+        for(const f of file.files){
+          const chip=document.createElement('span');
+          Object.assign(chip.dataset,{composerAttachment:'',status:'ready',fileName:f.name});
+          chip.textContent=f.name;form.append(chip);
+        }
+        if(clear)file.value='';
+      };
+      form.addEventListener('submit',()=>{fixture.bytes=Promise.all([...file.files].map(f=>f.text()))},true);
+    },clear);
+    await d.fill('原文');
+    const choice=p.waitForEvent('filechooser');await r.locator('.attach').click();
+    await (await choice).setFiles(['left','right'].map(s=>({name:'image.png',mimeType:'image/png',buffer:Buffer.from(s)})));
+    await d.press('Enter');
+    if(clear){
+      await p.waitForTimeout(550);assert.deepEqual(await sent(),[]);
+      assert.equal(await d.inputValue(),'原文');assert.equal(await r.locator('.draft-file').count(),2);
+      await p.evaluate(()=>document.querySelectorAll('[data-composer-attachment]').forEach(n=>n.remove()));
+      await r.locator('.send:enabled').waitFor();assert.deepEqual(await sent(),[]);
+    }else{
+      await wait(()=>fixture.sent.length===1);
+      assert.deepEqual(await p.evaluate(()=>fixture.bytes),['left','right']);assert.deepEqual(await sent(),['原文']);
+    }
   });
 };

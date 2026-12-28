@@ -1,4 +1,4 @@
-# Turndeck 6
+# Turndeck 7
 
 在 ChatGPT 网页里，按问题读回答。读到一半想到下一问，随手写下，选一稿发出，接着读刚才那句话。
 
@@ -29,7 +29,7 @@
 
 ## 安装开发包
 
-解压 `Turndeck-6.zip`，在 Chromium 浏览器扩展管理页打开开发者模式，加载直接含 `manifest.json` 的目录，再刷新 ChatGPT。原地升级时先另存重要内容，用新包的六个运行文件替换原目录中的对应文件，重新加载同一个扩展并刷新网页。另选目录可能改变扩展身份。
+解压 `Turndeck-7.zip`，在 Chromium 浏览器扩展管理页打开开发者模式，加载直接含 `manifest.json` 的目录，再刷新 ChatGPT。原地升级时先另存重要内容，用新包的六个运行文件替换原目录中的对应文件，重新加载同一个扩展并刷新网页。另选目录可能改变扩展身份。
 
 ## 构建与复验
 
@@ -42,23 +42,13 @@ npx playwright install chromium
 npm run package
 ```
 
-构建后可直接加载 `extension` 目录，压缩包位于 `.local/Turndeck-6.zip`。macOS 上双击 `preview.command` 可在独立的 Chrome for Testing 中预览。浏览器配置保存在 `~/Library/Application Support/Turndeck/Preview`。测试新构建前请完全退出该测试浏览器再打开。
+构建后可直接加载 `extension` 目录，压缩包位于 `.local/Turndeck-7.zip`。macOS 上双击 `preview.command` 可在独立的 Chrome for Testing 中预览。浏览器配置保存在 `~/Library/Application Support/Turndeck/Preview`。测试新构建前请完全退出该测试浏览器再打开。
 
 ### 唯一开发线
 
-<!-- development:begin -->
+由 [开发中心](DEVELOPMENT_CENTER.md#版本顶替与更新)统筹版本顶替、归档和升级。AI 负责同步调整所有相关规则和实现。仅换版时运行 `npm run center:sync` 更新版号。
 
-[开发中心](DEVELOPMENT_CENTER.md) · 同步规则
-
-**同一时刻只开发一个版本。** 以 `main` 最新成果为起点，新版在原产品上更新并顶替旧版。保留仍有效的产品定义、已验成果和未结问题。旧版退出开发，不保留并行开发线、独立维护任务或第二套现行规范。历史提交和旧包只用于追溯、升级对照与回退。
-
-开发包以整数标识，扩展和 npm 内部号统一为相应的 `N.0.0`，同号修订按提交区分。打包成功后，`.local/` 顶层只保留当前开发包，旧包移至 `.local/archive/`。沿用同一扩展身份和数据，升级时核对草稿、附件归属、读点与原生未发内容。未经所有者授权不发布、不上架、不替换日用浏览器。
-
-<!-- development:end -->
-
-开发规范由[开发中心](DEVELOPMENT_CENTER.md)统筹。修改共用规则后执行 `npm run center:sync`，用 `npm run center:check` 检查同步结果。构建和打包只检查，不自动改写工作区里的规范。
-
-集成复验只需提供上一次解压后的扩展目录。它只用于升级和七种界面对照，不会被改写。
+集成复验只需提供上一次解压后的扩展目录。默认沿用它作视觉参考，也可传入第二个独立的认可界面目录。两个目录都只读。
 
 ```sh
 npm run verify -- /absolute/path/to/previous/extension
@@ -66,7 +56,7 @@ npm run verify -- /absolute/path/to/previous/extension
 
 检查当前版本、构建、计时判定、网页兼容、主流程、分组、存储、选项、连续使用、重启、活动、打印、升级、界面及多行提交。遇到失败返回非零状态，不为这次运行打包。详细计时、现场操作和真实网页另验。传入目录应来自需要对照的构建，不能指向本次输出目录。
 
-第七版起，集成复验同时检查[本批专项](DEVELOPMENT_CENTER.md#第七版专项)。构建后可用 `node tests/integration.cjs --next-input` 单跑 25 个读写与状态切换反例，`node scripts/review.cjs` 查看仍需复验的编号和本次构建摘要。
+第七版起，集成复验同时检查[本批专项](DEVELOPMENT_CENTER.md#第七版专项)。构建后可用 `node tests/integration.cjs --next-input` 单跑 29 个读写与状态切换场景。完整复验通过后，`node scripts/review.cjs` 按 `.local/verification.json` 核对实际执行、源码、测试、运行文件和包，列出仍需复验的编号。源码、测试或包发生变化时旧记录失效。现场体验由 AI 另行核实。
 
 局部改动可按范围单独复验。
 
@@ -89,7 +79,7 @@ node tests/multiline.cjs
 
 `npm test` 包含原有浏览器回归及新增的网页兼容测试。单独复验兼容性可用 `npm run test:integration`。
 
-在 Mac 上用 `npm run perf:mac` 复测。它从系统应用入口启动临时前台测试，依次测量无扩展和分栏状态，再交错测量单行与 500 行的提交。退出时清理临时启动器，测试页面只接收合成输入。若普通命令继承后台调度，即使窗口可见，帧回调和定时器也可能一起降频。对照[性能与体验中心](PERFORMANCE_CENTER.md#速度与稳定性)中的判据解读结果。
+在 Mac 上用 `npm run perf:mac` 复测。它从系统应用入口启动临时前台测试，按对话长度轮换测量无扩展、已装未开和分栏状态，再交错测量单行与 500 行的提交。退出时清理临时启动器，测试页面只接收合成输入。若普通命令继承后台调度，即使窗口可见，帧回调和定时器也可能一起降频。对照[性能与体验中心](PERFORMANCE_CENTER.md#速度与稳定性)中的判据解读结果。
 
 可选的 `npm run test:site` 会联网，在临时浏览器配置打开真实访客首页，核对两种宽度下原输入框是否可点、可编辑，分栏是否错误接管。若原生侧边栏遮住输入框，检查程序只在临时窗口关闭该侧栏。它不会登录、提交、上传或录音。默认在桌面打开独立窗口。无窗口访问可能被网站拒绝，访问受阻和结构不匹配都会报告未验证。
 
