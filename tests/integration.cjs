@@ -30,8 +30,16 @@ check('delayed-button',async({p,r,d,open,wait,sent,finish})=>{
     send.disabled=true;setTimeout(()=>send.disabled=false,2100);
   },{once:true}));
   await d.first().press('Enter');await d.last().fill('乙稿');
-  await wait(()=>fixture.sent.length===1);await finish();
+  await wait(()=>fixture.sent.length===1);
+  // Removing the accepted question can precede the end of its answer.
+  // A key during generation must never be queued, even for the other draft.
   await r.locator('textarea').nth(1).waitFor({state:'detached'});assert.equal(await d.inputValue(),'乙稿');
+  assert.ok(await r.locator('.send').isDisabled());
+  await d.press('Enter');assert.deepEqual(await sent(),['甲']);
+  assert.ok(await p.evaluate(()=>fixture.pending));
+  await finish();
+  await r.locator('.send:enabled').waitFor({timeout:1500});
+  assert.deepEqual(await sent(),['甲']);assert.equal(await d.inputValue(),'乙稿');
   await d.press('Enter');await wait(()=>fixture.sent.length===2);assert.deepEqual(await sent(),['甲','乙稿']);
 });
 check('history-and-receipt',async({p,d,open,sent,wait})=>{
