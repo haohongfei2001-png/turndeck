@@ -46,17 +46,17 @@ npm run package
 
 ### 唯一开发线
 
-<!-- implementation:begin -->
+<!-- development:begin -->
 
-[实现中心](IMPLEMENTATION_CENTER.md) · 同步规则
+[开发中心](DEVELOPMENT_CENTER.md) · 同步规则
 
 **同一时刻只开发一个版本。** 以 `main` 最新成果为起点，新版在原产品上更新并顶替旧版。保留仍有效的产品定义、已验成果和未结问题。旧版退出开发，不保留并行开发线、独立维护任务或第二套现行规范。历史提交和旧包只用于追溯、升级对照与回退。
 
 开发包以整数标识，扩展和 npm 内部号统一为相应的 `N.0.0`，同号修订按提交区分。打包成功后，`.local/` 顶层只保留当前开发包，旧包移至 `.local/archive/`。沿用同一扩展身份和数据，升级时核对草稿、附件归属、读点与原生未发内容。未经所有者授权不发布、不上架、不替换日用浏览器。
 
-<!-- implementation:end -->
+<!-- development:end -->
 
-开发规范由[实现中心](IMPLEMENTATION_CENTER.md)统筹。修改共用规则后执行 `npm run center:sync`，用 `npm run center:check` 检查同步结果。构建和打包只检查，不自动改写工作区里的规范。
+开发规范由[开发中心](DEVELOPMENT_CENTER.md)统筹。修改共用规则后执行 `npm run center:sync`，用 `npm run center:check` 检查同步结果。构建和打包只检查，不自动改写工作区里的规范。
 
 集成复验只需提供上一次解压后的扩展目录。它只用于升级和七种界面对照，不会被改写。
 

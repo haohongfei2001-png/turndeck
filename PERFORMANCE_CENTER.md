@@ -2,13 +2,13 @@
 
 **读长答时随时能写，写到一半可以换题，自己重选原题就能接着读原来那句话。** 按[设计中心](DESIGN_CENTER.md)核对操作结果，按[审美中心](AESTHETIC_CENTER.md)检查整页。这里只看从开始动作到下一步能继续的实际体验，无需在产品内加入指标或面板。
 
-<!-- implementation:begin -->
+<!-- development:begin -->
 
-[实现中心](IMPLEMENTATION_CENTER.md) · 同步规则
+[开发中心](DEVELOPMENT_CENTER.md) · 同步规则
 
 只对当前实现作判断。上一次认可的界面与测量只作对照。保留仍有效的设计和预算，按最新裁决检查受影响的状态与相邻操作，不再维护旧版专属标准。
 
-<!-- implementation:end -->
+<!-- development:end -->
 
 ## 怎样判定
 

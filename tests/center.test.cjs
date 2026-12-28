@@ -3,7 +3,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawnSync}=require('node:child_process');
-const source=path.resolve(__dirname,'..'),master='IMPLEMENTATION_CENTER.md';
+const source=path.resolve(__dirname,'..'),master='DEVELOPMENT_CENTER.md';
 function fixture(t){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-center-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
@@ -59,7 +59,7 @@ test('typos, incomplete routes and missing markers stop before writing',t=>{
   write(master,raw+'\n<!-- to NO_SUCH_CENTER -->\nx\n<!-- /to -->\n');sync(false);
   write(master,raw+'\n<!-- to AGENTS -->\nx\n');sync(false);
   write(master,raw+'\n<!-- to README -->\nx\n<!-- /to -->\n');
-  write('TASK_CENTER.md',read('TASK_CENTER.md').replace('<!-- implementation:end -->',''));
+  write('TASK_CENTER.md',read('TASK_CENTER.md').replace('<!-- development:end -->',''));
   sync(false);assert.equal(read('README.md'),old);
 });
 test('new centers cannot silently miss shared decisions',t=>{

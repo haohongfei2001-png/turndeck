@@ -1,7 +1,7 @@
-// Source of shared rules: IMPLEMENTATION_CENTER.md. No network or npm dependencies.
+// Source of shared rules: DEVELOPMENT_CENTER.md. No network or npm dependencies.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const root=path.resolve(__dirname,'..'), source='IMPLEMENTATION_CENTER.md';
+const root=path.resolve(__dirname,'..'), source='DEVELOPMENT_CENTER.md';
 const file=n=>path.join(root,n);
 function read(n){
   assert.ok(fs.lstatSync(file(n)).isFile(),'Expected regular file: '+n);
@@ -13,7 +13,7 @@ function once(text,pattern,replacement,name){
 }
 function plan(){
   const master=read(source);
-  const v=master.match(/^# Turndeck (0|[1-9]\d*) 实现中心\r?\n/)?.[1];
+  const v=master.match(/^# Turndeck (0|[1-9]\d*) 开发中心\r?\n/)?.[1];
   assert.ok(v&&Number(v)<=65535,'Check the title of '+source);
   const build=v+'.0.0';
   for(const h of ['产品宪法','产品定义','版本顶替与更新','开发规范']){
@@ -45,11 +45,11 @@ function plan(){
     let s=read(n);
     assert.match(s,/^# Turndeck \d+(?= |\r?\n)/,'Missing current title in '+n);
     s=s.replace(/^# Turndeck \d+/,'# Turndeck '+v);
-    const begin='<!-- implementation:begin -->',end='<!-- implementation:end -->';
+    const begin='<!-- development:begin -->',end='<!-- development:end -->';
     assert.equal(s.split(begin).length,2,'Check sync start in '+n);
     assert.equal(s.split(end).length,2,'Check sync end in '+n);
-    const block=[begin,'[实现中心](IMPLEMENTATION_CENTER.md) · 同步规则',...rules,end].join('\n\n');
-    s=once(s,/<!-- implementation:begin -->[\s\S]*?<!-- implementation:end -->/g,block,n);
+    const block=[begin,'[开发中心](DEVELOPMENT_CENTER.md) · 同步规则',...rules,end].join('\n\n');
+    s=once(s,/<!-- development:begin -->[\s\S]*?<!-- development:end -->/g,block,n);
     if(key==='README'){
       assert.ok(s.includes('Turndeck-')&&/Turndeck-\d+\.zip/.test(s),'Missing package name');
       s=s.replace(/Turndeck-\d+\.zip/g,'Turndeck-'+v+'.zip');

@@ -1,10 +1,10 @@
 # Turndeck 6 开发入口
 
-每次接手先读[实现中心](IMPLEMENTATION_CENTER.md)，由当前开发者负责执行。收到“修改实现中心”或任何改变产品定义、开发方式的要求，直接执行[一次修改的范围](IMPLEMENTATION_CENTER.md#一次修改的范围)。用户只需说明结果，无需指定文件或逐个确认。修改源规则后执行 `npm run center:sync`，核对受影响的行为、测试和各中心正文，再执行 `npm run center:check`。
+每次接手先读[开发中心](DEVELOPMENT_CENTER.md)，由当前开发者负责执行。收到“修改开发中心”或任何改变产品定义、开发方式的要求，直接执行[一次修改的范围](DEVELOPMENT_CENTER.md#一次修改的范围)。用户只需说明结果，无需指定文件或逐个确认。修改源规则后执行 `npm run center:sync`，核对受影响的行为、测试和各中心正文，再执行 `npm run center:check`。
 
-<!-- implementation:begin -->
+<!-- development:begin -->
 
-[实现中心](IMPLEMENTATION_CENTER.md) · 同步规则
+[开发中心](DEVELOPMENT_CENTER.md) · 同步规则
 
 **同一时刻只开发一个版本。** 以 `main` 最新成果为起点，新版在原产品上更新并顶替旧版。保留仍有效的产品定义、已验成果和未结问题。旧版退出开发，不保留并行开发线、独立维护任务或第二套现行规范。历史提交和旧包只用于追溯、升级对照与回退。
 
@@ -18,4 +18,4 @@
 4. 界面改动按[审美中心](AESTHETIC_CENTER.md)看完整窗口。按[性能与体验中心](PERFORMANCE_CENTER.md#怎样判定)复验受影响的操作、相邻状态和已知反例。小改复用有效证据，集成候选在同一份构建上执行 `npm run verify -- 旧包解压目录`，逐项核对 P0。旧测试与新裁决冲突时，按[任务取舍](TASK_CENTER.md#边界与取舍)更新受影响的断言，保留安全反例。不逐版本回补。网页变体先保留最小复现，核对 [原生兼容](tests/integration.cjs) 及受影响的真实页面。
 5. 按[构建与复验](README.md#构建与复验)核对最终差异、远端与开发包。区分合成回归、真实网页、真实上传及实屏体验。仅在授权范围内测试，不公开私人输入、聊天、账号、凭据或未授权截图。
 
-<!-- implementation:end -->
+<!-- development:end -->
