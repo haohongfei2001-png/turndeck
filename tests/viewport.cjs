@@ -94,7 +94,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   });
   await root.locator('.turn').last().waitFor();
   await root.locator('.more').click();await root.locator('.search-action').click();
-  const query=root.locator('.search input'),matches=root.locator('.turn:visible');
+  const query=root.locator('.search input'),matches=root.locator('.turn.matched');
   for(const q of ['0.2317','仪器故障','苹果手机']){
     await query.fill(q);assert.equal(await matches.count(),0,q);
   }

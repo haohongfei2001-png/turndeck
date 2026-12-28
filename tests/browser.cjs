@@ -167,21 +167,23 @@ async function run(page) {
   await menu('.search-action');
   const query = root.locator('.search input');
   await query.fill('尘埃');
-  const hit = root.locator('nav .card:visible mark');
+  assert.equal(await root.locator('nav .turn:visible').count(),3);
+  assert.ok((await longText.innerText()).startsWith('那日落'));
+  await query.press('Enter');
+  const hit = root.locator('nav mark.current');
   await hit.waitFor();
   const hitY=(await hit.boundingBox()).y;
   const hitCard=await turns.nth(1).boundingBox();
-  assert.ok(hitY>=hitCard.y && hitY<hitCard.y+hitCard.height, 'A hit past the third line must be readable');
-  await expand.click();
-  assert.ok((await longText.innerText()).startsWith('那日落'));
-  await expand.click();
+  assert.ok(hitY>=hitCard.y && hitY<hitCard.y+hitCard.height, 'An explicit hit must be readable');
+  if(await expand.getAttribute('aria-expanded')==='true')await expand.click();
   await query.fill('月球');
-  const matches = root.locator('nav .card:visible');
-  await eventually(async () => await matches.count() === 1, 'Only show matching questions');
+  const matches = root.locator('nav .turn.matched');
+  assert.equal(await matches.count(),1);
   assert.equal(await matches.locator('mark').first().textContent(), '月球');
   await query.fill('[没有匹配的提问]*');
   await root.locator('.empty').waitFor();
-  assert.equal(await matches.count(), 0);
+  assert.equal(await matches.count(),0);
+  assert.equal(await turns.count(),3);
   await checkPosition(196);
   await answer(1).waitFor();
   await query.press('Escape');
@@ -192,6 +194,8 @@ async function run(page) {
   await query.fill('月球');
   await query.press('Enter');
   await answer(2).waitFor();
+  assert.equal(await query.inputValue(),'月球');
+  await query.press('Escape');
   await query.waitFor({state:'hidden'});
   assert.equal(await root.locator('nav mark').count(), 0);
   await turns.nth(1).click();
@@ -199,7 +203,7 @@ async function run(page) {
   await menu('.search-action');
   await query.fill('日落');
   await root.locator('.clear-search').click();
-  await eventually(async () => await matches.count() === 3, 'Closing search restores the list');
+  await eventually(async () => await matches.count() === 0&&await turns.count()===3, 'Closing search clears only matches');
   await menu('.collapse-action');
   await root.locator('.restore').waitFor();
   assert.equal(await turns.first().isVisible(), false);
@@ -208,7 +212,7 @@ async function run(page) {
   await turns.nth(1).waitFor();
   await checkPosition(196);
   assert.equal(await drafts.first().inputValue(), first);
-  console.log('PASS · filtering and hiding the question rail preserve the selected answer, draft and reading position');
+  console.log('PASS · in-place search and hiding the question rail preserve the selected answer, draft and reading position');
 
   await add.click();
   await drafts.nth(1).fill(second);
@@ -286,7 +290,9 @@ async function run(page) {
   await native.fill('我在原输入框写的文字');
   await enable();
   await drafts.first().fill('草稿中的文字');
-  await buttons.first().click();
+  assert.ok(await buttons.first().isDisabled(),'Block before clicking when the native composer has text');
+  await root.locator('.composer-note:enabled').waitFor();
+  await drafts.first().press('Enter');
   assert.equal(await native.innerText(), '我在原输入框写的文字');
   assert.equal(await drafts.first().inputValue(), '草稿中的文字');
   await drafts.first().dispatchEvent('keydown', {key:'Enter',isComposing:true});
@@ -304,7 +310,8 @@ async function run(page) {
   await drafts.first().dispatchEvent('keydown', {key:'Enter',isComposing:true});
   await native.evaluate(el => el.closest('form').insertAdjacentHTML('afterbegin',
     '<div data-composer-attachment>fixture.txt</div>'));
-  await buttons.first().click();
+  await eventually(async()=>await buttons.first().isDisabled(),'An independent upload should disable Send immediately');
+  await drafts.first().press('Enter');
   await page.waitForTimeout(200);
   assert.equal((await sent()).length, 2);
   assert.equal((await native.innerText()).trim(), '', 'A pending attachment must block insertion');
@@ -368,7 +375,8 @@ async function run(page) {
   await drafts.first().waitFor();
   assert.equal(await native.count(),1,'Exactly one original composer remains mounted');
   assert.equal(await page.locator('[data-td-form]').count(),1);
-  assert.equal(await matches.count(), 5, 'A new conversation must not inherit the old filter');
+  assert.equal(await turns.count(),5,'All questions are present after navigation');
+  assert.equal(await matches.count(),0,'A new conversation must not inherit old highlights');
   assert.equal(await query.isVisible(), false);
   assert.equal(await drafts.first().inputValue(), '');
   await drafts.first().fill('另一段对话的草稿');

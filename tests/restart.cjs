@@ -34,12 +34,16 @@ async function visit(user,run,temporary=false){
 }
 (async()=>{
   try{
-    await visit('account-one',async({root,draft,stored,data,page})=>{
+    await visit('account-one',async({root,draft,stored,data,page,worker})=>{
       await root.locator('.entry').click();await draft.first().fill('保留甲');
       await root.locator('[data-td-add]').click();await draft.last().fill('保留乙');
       await stored(d=>d[0]?.[1].items.join()==='保留甲,保留乙');
       await root.locator('.turn').nth(1).click();await page.locator('#scroll').evaluate(n=>n.scrollTop=340);
       await page.waitForTimeout(500);
+      // Distinguish a missed write from an incorrect choice after restart.
+      const saved=await worker.evaluate(async()=>Object.entries(await chrome.storage.local.get(null))
+        .find(([name])=>name.startsWith('reading.'))?.[1].last?.slice(0,3));
+      assert.deepEqual(saved,['message-3','message-4',340],'Selected question and scroll position before exit');
       const records=await data();assert.equal(records.length,1);
       assert.doesNotMatch(JSON.stringify(records),/account-one|restart-test|月球/);
       assert.ok(Math.abs(records[0][1].until-Date.now()-7*86400000)<30000);

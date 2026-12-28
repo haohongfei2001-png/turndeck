@@ -126,6 +126,7 @@ html[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-turn-tra
 html[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-td-answer]) {
   margin-top: 0 !important;
 }
+html[data-td-active] [data-td-answer] ::highlight(turndeck-results) { background-color: rgb(232 179 47 / 22%); }
 html[data-td-active] [data-td-answer] ::highlight(turndeck-passage) { background-color: rgb(232 179 47 / 38%); }
 html[data-td-active] [data-app-shell-main-surface] [data-td-scroll] :is([data-thread-user-message-nav], [data-thread-user-message-nav] > *, div:has(> [data-thread-user-message-nav])) {
   min-height: 0 !important;

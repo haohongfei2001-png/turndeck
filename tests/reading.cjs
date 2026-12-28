@@ -47,44 +47,44 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   const current=await root.locator('.turn[aria-current=true]').getAttribute('data-td-turn');
   const saved=await y();
   await draft.fill('再举一个例子');await draft.press('Enter');
-  const state=async re=>eventually(async()=>re.test(await outside.textContent()),'Missing filter status '+re);
-  await state(/筛选外.*正在回答/);
+  const last=root.locator('.turn').last();
+  await eventually(async()=>await last.textContent()==='再举一个例子'&&await last.evaluate(n=>n.classList.contains('busy')),'Generating question remains visible');
   assert.deepEqual(await page.evaluate(()=>fixture.sent),['再举一个例子']);
-  await page.evaluate(()=>fixture.finish());await state(/筛选外.*有新回答/);
-  // Wait for our receipt before injecting a second, unrelated question.
-  // The filtered status can appear one frame before the draft is retired.
-  await eventually(async()=>await draft.isEditable()&&await draft.inputValue()==='',
+  await page.evaluate(()=>fixture.finish());
+  await eventually(async()=>await last.evaluate(n=>n.classList.contains('new')),'Unread appended question');
+  await eventually(async()=>await root.locator('textarea').count()===1&&await draft.isEditable()&&await draft.inputValue()==='',
     'The submitted draft must clear exactly once before the next question');
   await page.evaluate(()=>{append('user','补充一下')});
-  await state(/等待回答/);
+  await eventually(async()=>await last.textContent()==='补充一下'&&await last.evaluate(n=>n.classList.contains('busy')),'Waiting after append');
   await page.evaluate(()=>{
     const answer=append('assistant','要继续吗？');
     const prompt=document.createElement('button');
     prompt.textContent='确定';prompt.onclick=()=>fixture.actions++;answer.append(prompt);
     window.promptControl=prompt;
   });
-  await state(/有新回答/);
-  assert.doesNotMatch(await outside.textContent(),/×|[0-9]/,'Do not show counts for filtered questions');
+  await eventually(async()=>await last.evaluate(n=>n.classList.contains('new')),'New answer');
+  assert.equal(await outside.count(),0);
   assert.ok(await root.locator('.need').isHidden());
   await page.evaluate(()=>promptControl.dataset.requiresUserAction='true');
-  await state(/需要操作|需操作/);assert.ok(await root.locator('.need').isVisible());
-  assert.doesNotMatch(await outside.textContent(),/有新回答/,'Only the most relevant state belongs in the filter');
+  await root.locator('.need').waitFor();assert.equal(await page.evaluate(()=>fixture.actions),0);
   assert.equal(await query.inputValue(),'散射');
   assert.equal(await root.locator('.turn[aria-current=true]').getAttribute('data-td-turn'),current);
   assert.ok(Math.abs(await y()-saved)<2);
   await page.evaluate(()=>{delete promptControl.dataset.requiresUserAction;promptControl.dataset.messageStatus='failed'});
-  await state(/异常/);assert.equal(await page.evaluate(()=>fixture.actions),0);
-  await query.fill('找不到这个词');await root.locator('.empty').waitFor();await state(/异常/);
-  await query.fill('补充一下');await eventually(async()=>!/异常/.test(await outside.textContent()),'A visible result was reported outside the filter');
-  await query.fill('散射');await state(/异常/);
+  const error=async()=>eventually(async()=>/异常/.test(await root.locator('.need').textContent()),'Error action remains available');
+  await error();assert.equal(await page.evaluate(()=>fixture.actions),0);
+  await query.fill('找不到这个词');await root.locator('.empty').waitFor();await error();
+  assert.equal(await root.locator('.turn:visible').count(),5);
+  await query.fill('补充一下');assert.equal(await root.locator('.matched').count(),1);await error();
+  await query.fill('散射');await error();
   await page.setViewportSize({width:700,height:800});await root.locator('.dismiss').click();
-  assert.match(await pick.innerText(),/筛选外/);
+  assert.ok(await pick.isVisible());assert.doesNotMatch(await pick.innerText(),/筛选外/);
   await pick.click();assert.equal(await query.inputValue(),'散射');
   await root.locator('.clear-search').click();
-  assert.equal(await outside.textContent(),'');
+  assert.equal(await outside.count(),0);
   await root.locator('.turn').last().click();assert.ok(await root.locator('.shade').isHidden());
   assert.deepEqual(await page.evaluate(()=>fixture.sent),['再举一个例子']);
-  console.log('PASS · I73 filtered send, waiting, unread, requests, errors, zero hits and compact state');
+  console.log('PASS · I73 in-place send, waiting, unread, requests, errors, zero hits and compact state');
   // A native pause, steering or takeover choice belongs to the current task.
   // Returning to that composer must not transfer the next draft or click a choice.
   await page.setViewportSize({width:1240,height:800});await settle();

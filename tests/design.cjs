@@ -9,7 +9,7 @@ async function render(extension){
   const ctx=await chromium.launchPersistentContext('',{
     executablePath:process.env.CHROMIUM_PATH,channel:'chromium',headless:true,locale:'zh-CN',
     viewport:{width:1280,height:814},deviceScaleFactor:2,
-    args:['--disable-extensions-except='+extension,'--load-extension='+extension,'--host-resolver-rules=MAP * ~NOTFOUND']
+    args:['--disable-gpu-rasterization','--disable-extensions-except='+extension,'--load-extension='+extension,'--host-resolver-rules=MAP * ~NOTFOUND']
   });
   try{
     await ctx.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html; charset=utf-8',body:html}):r.abort());
@@ -19,7 +19,28 @@ async function render(extension){
     async function frame(name){
       await p.mouse.move(1,2);
       await p.evaluate(async()=>{await document.fonts.ready;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))});
-      out.set(name,await p.screenshot({animations:'disabled',caret:'hide'}));
+      // The approved change is contained within the long prompt. Compare
+      // its geometry and every pixel outside it against the prior build.
+      const heading=ui('.turn').nth(1).locator('span').first();
+      if(process.env.TD_SHOTS){
+        fs.mkdirSync(process.env.TD_SHOTS,{recursive:true});
+        await p.screenshot({path:path.join(process.env.TD_SHOTS,(extension===here?'new-':'old-')+name+'.png'),animations:'disabled',caret:'hide'});
+      }
+      const box=await heading.boundingBox();
+      // A single rasterization of the rounded editor can differ from the
+      // very next frame by one grey level. Settle each build independently.
+      // Never use the other build to pick a frame or allow a pixel tolerance.
+      const capture=()=>p.screenshot({animations:'disabled',caret:'hide',mask:box?[heading]:[]});
+      let image=await capture(),stable=false;
+      for(let i=0;i<4&&!stable;i++){
+        const next=await capture();
+        stable=image.equals(next);image=next;
+      }
+      if(process.env.TD_SHOTS)
+        fs.writeFileSync(path.join(process.env.TD_SHOTS,(extension===here?'new-':'old-')+name+'-checked.png'),image);
+      assert.ok(stable,'Unstable rendering: '+name);
+      assert.deepEqual(await heading.boundingBox(),box,'Moving long prompt: '+name);
+      out.set(name,{box,image});
     }
     await ui('.entry').click();await ui('.turn').nth(1).click();
     const fields=ui('textarea');
@@ -52,7 +73,8 @@ async function render(extension){
   const ref=await render(baseline),candidate=await render(here);
   assert.equal(ref.size,7);
   for(const [name,original] of ref){
-    assert.ok(original.equals(candidate.get(name)),'Compare the rendered view with the approved baseline: '+name);
-    console.log('PASS · matching 2x rendering · '+name);
+    assert.deepEqual(original.box,candidate.get(name).box,'Changed long-prompt bounds: '+name);
+    assert.ok(original.image.equals(candidate.get(name).image),'Compare the rendered view with the approved baseline: '+name);
+    console.log('PASS · matching prompt geometry and surrounding 2x rendering · '+name);
   }
 })().catch(e=>{console.error(e);process.exitCode=1});

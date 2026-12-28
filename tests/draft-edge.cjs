@@ -15,14 +15,17 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   });
   await file.setInputFiles({name:'offline.txt',mimeType:'text/plain',buffer:Buffer.from('test')});
   await first.fill('text-only');
+  await root.locator('.composer-note').waitFor();
+  assert.ok(await root.locator('.send').isDisabled());
   await first.press('Enter');
-  await root.locator('.status:not(:empty)').waitFor();
   assert.equal(await editor.textContent(),'');
   assert.equal(await first.inputValue(),'text-only');
   assert.deepEqual(await sent(),[]);
   assert.equal(await file.evaluate(f=>new FormData(f.form).get('file').name),'offline.txt');
   // An upload can finish between insertion into the editor and the actual click.
   await file.setInputFiles([]);
+  await root.locator('.send:enabled').waitFor();
+  assert.deepEqual(await sent(),[]);
   await editor.evaluate(e=>e.addEventListener('input',()=>{
     const dt=new DataTransfer();
     dt.items.add(new File(['test'],'late.txt'));
@@ -47,12 +50,23 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
 
   await start('https://chatgpt.com/uc/test-guest-reader');
   const native=page.locator('#mobile-composer-prompt');
-  await native.evaluate(e=>e.value='    \n');
+  const websiteInput=v=>native.evaluate((e,v)=>{e.value=v;e.dispatchEvent(new InputEvent('input',{bubbles:true}))},v);
+  await websiteInput('    \n');
   await first.fill('只发文字');
+  await root.locator('.composer-note').waitFor();
+  assert.ok(await root.locator('.send').isDisabled());
   await first.press('Enter');
-  await root.locator('.status:not(:empty)').waitFor();
+  assert.deepEqual(await sent(),[]);
   assert.equal(await native.inputValue(),'    \n');
-  await native.evaluate(e=>e.value='');
+  await websiteInput('');
+  await root.locator('.send:enabled').waitFor();
+  // A site edit without events is still checked again at handoff.
+  await native.evaluate(e=>e.value='    \n');
+  await first.press('Enter');
+  await root.locator('.status:not(:empty),.composer-note').first().waitFor();
+  assert.deepEqual(await sent(),[]);
+  assert.equal(await native.inputValue(),'    \n');
+  await websiteInput('');await root.locator('.send:enabled').waitFor();
   for(const [name,caption] of [['开始语音','语音'],['发送','录音']]){
     await page.locator('form button').evaluate((b,[name,caption])=>{
       b.type='button';

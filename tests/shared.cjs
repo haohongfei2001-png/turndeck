@@ -6,7 +6,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const settle=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
   const jump=async(y,x)=>{await scroll.evaluate((n,[y,x])=>{n.scrollTop=y;n.scrollLeft=x},[y,x]);await settle()};
   const unread=root.locator('.turn.new'),generating=root.locator('.turn.busy');
-  const query=root.locator('.search input'),visible=root.locator('.turn:visible');
+  const query=root.locator('.search input'),visible=root.locator('.turn.matched');
   await p.setViewportSize({width:1150,height:760});
   await p.goto(url);await require('./enter.cjs')(root.locator('.entry'));
   await cards.first().click();await jump(315,0);

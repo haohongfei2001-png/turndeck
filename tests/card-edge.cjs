@@ -32,10 +32,13 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     }),'A control covers the match');
     assert.ok(await focus(query),'Continue typing after revealing a search hit');
   };
-  await query.fill('天气');await hitVisible();
+  await query.fill('天气');
   const expand=nav.locator('.expand:visible');
+  assert.ok((await turns.nth(1).innerText()).startsWith('日落时'));
+  assert.equal(await turns.count(),3);
   await expand.click();await hitVisible();
-  await query.fill('日落');await hitVisible();
+  await query.fill('日落');
+  assert.equal(await scroll.evaluate(el=>el.scrollTop),245);
   await query.fill('天气');await hitVisible();
   await expand.click();await hitVisible();
   await query.press('Escape');
@@ -96,8 +99,13 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     assert.equal(await selected.getAttribute('data-td-turn'),'turn-1');
     const above=await nav.evaluate(el=>[...el.querySelectorAll('.turn.new')].filter(t=>t.getBoundingClientRect().bottom<=el.getBoundingClientRect().top+22).map(t=>t.dataset.tdTurn));
     assert.ok(above.length);
-    assert.equal(await newest.evaluate(el=>el.tabIndex),-1);
+    assert.equal(await newest.evaluate(el=>el.tabIndex),0);
+    const target=await newest.getAttribute('data-target');
     await newest.click();
+    assert.ok(await nav.evaluate((n,t)=>{
+      const row=n.querySelector('[data-td-turn="'+t+'"].new'),box=n.getBoundingClientRect(),b=row?.getBoundingClientRect();
+      return !!b&&b.top>=box.top-1&&b.bottom<=box.bottom+1;
+    },target),'Reveal the earlier bubble, keeping it unread');
     assert.equal(await selected.getAttribute('data-td-turn'),'turn-1');
     await root.locator('[data-td-turn="'+above[0]+'"]').click();
     assert.ok(above.includes(await selected.getAttribute('data-td-turn')));

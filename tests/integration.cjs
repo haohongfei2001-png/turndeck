@@ -232,6 +232,386 @@ check('shell-viewer',async({p,r,d,open,wait,sent})=>{
   await wait(()=>document.documentElement.style.getPropertyValue('--td-right')==='0px');
   assert.deepEqual(await sent(),[]);
 });
+// These cases use a real extension in an isolated browser profile. No account
+// data or network access is required, including for the long transcript.
+for(const kind of ['repurposed','two-targets','shadow-target','detached-form']){
+  check('native-action-'+kind,async({p,d,r,open,sent})=>{
+    await open();await d.fill('只有这份可以提交');
+    await p.evaluate(kind=>{
+      const trap=send.cloneNode(true);trap.disabled=false;
+      const unexpected=event=>{event.preventDefault();fixture.actions++};
+      if(kind==='repurposed'){
+        send.ariaLabel='确认授权';send.textContent='确认授权';send.onclick=unexpected;
+      }else if(kind==='detached-form'){
+        const other=document.createElement('form');other.id='export';document.body.append(other);
+        send.setAttribute('form',other.id);send.onclick=unexpected;
+      }else{
+        trap.onclick=unexpected;send.before(trap);
+        if(kind==='shadow-target')trap.style.visibility='hidden';
+      }
+    },kind);
+    await d.press('Enter');await p.waitForTimeout(470);
+    assert.equal(await p.evaluate(()=>fixture.actions),0,'Never click a stale or ambiguous action');
+    if(kind==='shadow-target'){
+      await p.waitForFunction(()=>fixture.sent.length===1);
+    }else{
+      assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'只有这份可以提交');
+    }
+  });
+}
+for(const kind of ['model','workspace','shared','scope-id','switchback','last-question','last-answer','modal']){
+  check('transient-'+kind,async({p,d,r,open,wait,sent})=>{
+    await open();await d.fill('不要越过授权变化');
+    await p.evaluate(()=>{
+      const config=document.createElement('button');config.type='button';config.dataset.modelSelector='A';
+      config.textContent='A';config.id='config';editor.closest('form').append(config);
+      editor.addEventListener('input',()=>send.disabled=true,{once:true});
+    });
+    await r.locator('.configuration button').waitFor();await d.press('Enter');
+    await r.locator('.cancel-upload').waitFor();
+    await p.evaluate(kind=>{
+      const main=document.querySelector('main'),root=document.documentElement;
+      if(kind==='model'){
+        const c=document.getElementById('config');c.dataset.modelSelector='B';c.dataset.modelSelector='A';
+      }else if(kind==='workspace'){
+        root.dataset.themeAccountId='different';delete root.dataset.themeAccountId;
+      }else if(kind==='switchback'){
+        editor.closest('form').dataset.conversationId='elsewhere';
+        delete editor.closest('form').dataset.conversationId;
+      }else if(kind==='last-question'||kind==='last-answer'){
+        const msg=Array.from(main.querySelectorAll('[data-message-id]')).at(kind==='last-question'?-2:-1);
+        const old=msg.dataset.messageId;msg.dataset.messageId='different';msg.dataset.messageId=old;
+      }else if(kind==='modal'){
+        main.inert=true;main.inert=false;
+      }else if(kind==='scope-id'){
+        main.dataset.projectId='g-p-different';delete main.dataset.projectId;
+      }else{
+        main.dataset.conversationVisibility='shared';delete main.dataset.conversationVisibility;
+      }
+      send.disabled=false;
+    },kind);
+    await p.waitForTimeout(440);assert.deepEqual(await sent(),[]);
+    if(kind==='shared'||kind==='scope-id'){
+      await r.locator('.scope-notice').waitFor();assert.equal(await d.count(),0);
+    }else{
+      assert.equal(await d.inputValue(),'不要越过授权变化');
+      assert.equal(await d.evaluate(n=>n.readOnly),false);
+    }
+  });
+}
+check('unbound-project',async({p,d,r,open,sent})=>{
+  await open();await d.fill('只留在本地');
+  await p.evaluate(()=>{
+    const m=document.querySelector('main');
+    history.replaceState({},'','/g/g-p-other'+location.pathname);
+    m.dataset.projectVisibility='private';
+  });
+  await r.locator('.scope-notice').waitFor();assert.equal(await d.count(),0);assert.deepEqual(await sent(),[]);
+});
+check('site-navigation',async({p,r,d,open,sent,wait})=>{
+  await open();await d.fill('下一问');await d.evaluate(n=>n.setSelectionRange(1,2));
+  await p.evaluate(()=>{
+    const nav=document.getElementById('ds-sidebar');nav.role='dialog';nav.ariaModal='true';
+    nav.style.cssText='position:fixed;z-index:10;inset:0;width:100vw;height:100vh';
+    const m=document.querySelector('main');m.inert=true;
+    const b=document.createElement('button');b.id='keep-native';b.textContent='返回';
+    b.onclick=()=>{m.inert=false;nav.removeAttribute('role');nav.removeAttribute('aria-modal');nav.removeAttribute('style');b.remove()};
+    nav.append(b);b.focus();
+  });
+  await later(p);assert.ok(!await d.isVisible(),'Native modal retains control');
+  assert.equal(await p.evaluate(()=>document.activeElement.id),'keep-native');
+  await p.locator('#keep-native').click();await d.waitFor();
+  assert.equal(await d.inputValue(),'下一问');assert.deepEqual(await sent(),[]);
+  assert.deepEqual(await d.evaluate(n=>[n.selectionStart,n.selectionEnd]),[1,2]);
+});
+check('multi-file-cancel-after-upload',async({p,r,d,open,wait,sent})=>{
+  await open();await d.fill('附上甲乙');
+  await p.evaluate(()=>{
+    const form=editor.closest('form'),picker=document.createElement('input'),normal=form.onsubmit;
+    picker.type='file';picker.multiple=true;form.append(picker);
+    fixture.picks=0;fixture.ready=false;picker.onchange=()=>{
+      fixture.picks++;
+      for(const file of picker.files){
+        const chip=document.createElement('span');
+        Object.assign(chip.dataset,{composerAttachment:'',fileName:file.name,uploadId:'upload-'+file.name,status:'ready'});
+        chip.textContent=file.name;form.append(chip);
+      }
+    };
+    editor.addEventListener('input',()=>send.disabled=!fixture.ready);
+    form.onsubmit=ev=>{
+      normal(ev);const user=list.querySelector('[data-turn=user]:nth-last-child(2)');
+      form.querySelectorAll('[data-composer-attachment]').forEach(node=>user.append(node));picker.value='';
+    };
+  });
+  const pick=p.waitForEvent('filechooser');await r.locator('.attach').click();
+  await (await pick).setFiles(['a.txt','b.txt'].map(name=>({name,mimeType:'text/plain',buffer:Buffer.from(name)})));
+  await d.press('Enter');await wait(()=>readText()==='附上甲乙');
+  const abort=r.locator('.cancel-upload');await abort.waitFor({timeout:2300});await abort.click();
+  await wait(()=>!readText());assert.equal(await d.inputValue(),'附上甲乙');
+  await r.locator('[data-td-add]').click();await d.last().fill('不要夹带');await d.last().press('Enter');
+  await later(p);assert.deepEqual(await sent(),[]);
+  await p.evaluate(()=>{fixture.ready=true;send.disabled=false});await d.first().press('Enter');
+  await wait(()=>fixture.sent.length===1);await p.evaluate(()=>fixture.finish());
+  await d.nth(1).waitFor({state:'detached'});
+  assert.deepEqual(await sent(),['附上甲乙']);assert.equal(await p.evaluate(()=>fixture.picks),1);
+  assert.equal(await d.inputValue(),'不要夹带');
+});
+check('native-context-ownership',async({p,r,d,open,sent})=>{
+  await open();await d.fill('此稿不借用站点的素材');
+  await p.evaluate(()=>{
+    const element=document.createElement('span');element.dataset.composerToolParameter='1';
+    element.textContent='关联资料';editor.before(element);
+  });
+  await r.locator('.composer-note').waitFor();await d.press('Enter');await later(p);
+  assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'此稿不借用站点的素材');
+});
+// A desktop file preview and the send button have independent lifetimes.
+// The editor may leave Send disabled while it commits the inserted text.
+for(const action of ['release','cancel','replace']){
+  check('desktop-after-input-'+action,async({p,r,d,open,sent,wait})=>{
+    await open();await d.fill('第二阶段只交付原材料');
+    await p.evaluate(()=>{
+      const form=editor.closest('form');form.dataset.threadFindComposer='';
+      editor.dataset.composerMarkdown='';
+      const tray=document.createElement('div');
+      tray.dataset.composerAttachments='';tray.dataset.visibleAttachments='';form.append(tray);
+      fixture.imports=0;
+      for(const accept of ['image/*','']){
+        const field=document.createElement('input');field.type='file';field.accept=accept;form.append(field);
+        field.onchange=()=>{
+          fixture.imports++;field.value='';
+          tray.innerHTML='<div><span><button type="button" aria-label="proof.txt" aria-keyshortcuts="Alt+Enter"></button>'+
+            '<button type="button" aria-label="移除 proof.txt"></button></span></div>';
+          send.disabled=false;
+        };
+      }
+      editor.addEventListener('input',()=>{if(readText()&&!fixture.release)send.disabled=true});
+      form.onsubmit=ev=>{ev.preventDefault();fixture.sent.push(readText());send.disabled=true};
+    });
+    const pick=p.waitForEvent('filechooser');await r.locator('.attach').click();
+    await (await pick).setFiles({name:'proof.txt',mimeType:'text/plain',buffer:Buffer.from('6')});
+    await d.press('Enter');await wait(()=>readText()==='第二阶段只交付原材料');
+    await p.waitForTimeout(660);assert.deepEqual(await sent(),[]);
+    if(action==='cancel'){
+      await r.locator('.cancel-upload').click({timeout:2400});await wait(()=>!readText());
+      assert.equal(await d.inputValue(),'第二阶段只交付原材料');
+    }
+    await p.evaluate(action=>{
+      if(action==='replace'){
+        const chip=document.querySelector('[data-composer-attachments] span');chip.replaceWith(chip.cloneNode(true));
+      }
+      fixture.release=true;send.disabled=false;
+    },action);
+    if(action==='replace'){
+      await later(p);await p.waitForTimeout(440);assert.deepEqual(await sent(),[]);
+      assert.equal(await d.inputValue(),'第二阶段只交付原材料');return;
+    }
+    if(action==='cancel'){await later(p);assert.deepEqual(await sent(),[]);await d.press('Enter')}
+    await wait(()=>fixture.sent.length===1);
+    assert.deepEqual(await sent(),['第二阶段只交付原材料']);assert.equal(await p.evaluate(()=>fixture.imports),1);
+  });
+}
+for(const method of ['Enter','arrow','changed-focus']){
+  check('one-draft-'+method,async({p,r,d,open,wait,sent,finish})=>{
+    await open();await d.fill('问完就写');await d.focus();
+    if(method==='changed-focus')await p.evaluate(()=>{
+      const f=editor.closest('form'),original=f.onsubmit;
+      f.onsubmit=ev=>{ev.preventDefault();setTimeout(()=>original(ev),530)};
+    });
+    if(method==='arrow')await r.locator('.send').click();
+    else await p.keyboard.press('Enter');
+    if(method==='changed-focus')await r.locator('.turn').first().click();
+    await wait(()=>fixture.sent.length===1);
+    await r.locator('textarea:visible:not([readonly])').waitFor();
+    const active=await r.locator('textarea:visible').evaluate(n=>n===n.getRootNode().activeElement);
+    assert.equal(active,method!=='changed-focus','No click to continue, no focus stolen');
+    if(active){
+      await p.keyboard.insertText('首字');await p.keyboard.press('Enter');
+      await p.keyboard.down('Enter');await p.keyboard.down('Enter');await p.keyboard.up('Enter');
+      assert.equal(await r.locator('textarea:visible').inputValue(),'首字');
+    }
+    await finish();await d.nth(1).waitFor({state:'detached'});
+    assert.equal(await d.inputValue(),active?'首字':'');assert.deepEqual(await sent(),['问完就写']);
+  });
+}
+check('original-occupancy',async({p,r,d,open,wait,sent})=>{
+  await open();await d.fill('留下的追问');
+  const arrow=r.locator('.send');
+  for(const content of ['text','file','quote']){
+    await p.evaluate(content=>{
+      const f=editor.closest('form');
+      if(content==='text')editor.textContent='尚未发送的半句';
+      else {
+        const el=document.createElement('div');el.id='native-input';
+        el.setAttribute(content==='file'?'data-composer-attachment':'data-composer-quote','');
+        el.textContent='网页材料';f.append(el);
+      }
+      editor.dispatchEvent(new InputEvent('input',{bubbles:true}));
+    },content);
+    await r.locator('.composer-note').waitFor();
+    assert.ok(await arrow.isDisabled(),content);await d.press('Enter');assert.deepEqual(await sent(),[]);
+    assert.ok(await d.isEditable());assert.equal(await d.inputValue(),'留下的追问');
+    await p.evaluate(()=>{
+      editor.replaceChildren();document.querySelector('#native-input')?.remove();
+      editor.dispatchEvent(new InputEvent('input',{bubbles:true}));
+    });
+    await r.locator('.send:enabled').waitFor();assert.deepEqual(await sent(),[]);
+  }
+  await arrow.click();await wait(()=>fixture.sent.length===1);assert.deepEqual(await sent(),['留下的追问']);
+});
+check('long-openings',async({p,r,d,open})=>{
+  await open();
+  await p.evaluate(()=>{
+    for(const end of ['引用','听写','附件']){append('user','从第一行开始，'+'保持开头不变，'.repeat(24)+'隐蔽词，'+'继续检查。'.repeat(12)+'请处理'+end);append('assistant','好')}
+  });
+  const last=r.locator('.card').last();await last.locator('.ending').waitFor();
+  for(const width of [1340,1030,600,1340]){
+    await p.setViewportSize({width,height:840});await later(p);
+    if(width===600&&!await last.isVisible())await r.locator('.pick').click();
+    await later(p);
+    const content=await r.locator('.turn span').evaluateAll(ns=>ns.slice(-3).map(n=>[
+      n.innerText.startsWith('从第一行开始'),n.innerText.slice(-2),n.clientHeight,
+      n.querySelector('.ending')?.scrollWidth<=n.querySelector('.ending')?.clientWidth+1]));
+    assert.deepEqual(content,['引用','听写','附件'].map(v=>[true,v,72,true]),'Width '+width+' '+JSON.stringify(content));
+  }
+  await r.locator('.more').click();await r.locator('.search-action').click();
+  const query=r.locator('.search input');await query.fill('隐蔽词');
+  assert.equal(await r.locator('.turn:visible').count(),6);assert.equal(await r.locator('.matched').count(),3);
+  assert.ok((await last.innerText()).startsWith('从第一行开始'));
+  await query.press('Enter');await r.locator('.card.full mark.current').waitFor();
+  assert.equal(await r.locator('.card.full mark.current').innerText(),'隐蔽词');
+  await r.locator('.card.full .expand').click();assert.ok((await last.innerText()).startsWith('从第一行开始'));
+});
+for(const width of [1380,660]){
+  check('locate-new-'+width,async({p,r,d,open,finish,wait})=>{
+    await open();
+    await p.evaluate(()=>{for(let i=3;i<60;i++){append('user','问'+i);append('assistant','答'+i)}});
+    await r.locator('.turn').nth(59).waitFor();await r.locator('.turn').first().click();
+    await p.locator('#scroll').evaluate(n=>n.scrollTop=660);await later(p);
+    await d.fill('请保持读点');await d.press('Enter');await wait(()=>fixture.sent.length===1);await finish();
+    await d.nth(1).waitFor({state:'detached'});await d.fill('还在写');
+    if(width<720){
+      await p.setViewportSize({width,height:780});await r.locator('.pick').click();
+    }
+    const hint=r.locator('.newest'),nav=r.locator('nav');
+    const y=await p.locator('#scroll').evaluate(n=>n.scrollTop);
+    await hint.waitFor();await hint.click();await later(p);
+    assert.ok(await nav.evaluate(n=>{
+      const t=n.querySelector('.turn.new'),a=n.getBoundingClientRect(),b=t?.getBoundingClientRect();
+      return b&&b.top>=a.top-1&&b.bottom<=a.bottom+1;
+    }));
+    assert.equal(await r.locator('.turn').first().getAttribute('aria-current'),'true');
+    assert.ok(await hint.isHidden());assert.equal(await d.inputValue(),'还在写');
+    assert.ok(Math.abs(await p.locator('#scroll').evaluate(n=>n.scrollTop)-y)<2);
+    await r.locator('.turn.new').click();assert.equal(await r.locator('.turn.new').count(),0);
+  });
+}
+check('quote-in-newest',async({p,r,d,open,sent})=>{
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await open();await d.fill('甲稿留在这里');
+  await r.locator('[data-td-add]').click();await d.last().fill('乙稿接收引文');
+  await d.first().focus();await d.first().evaluate(n=>n.setSelectionRange(1,4,'backward'));await later(p);
+  await p.evaluate(()=>{
+    const b=document.createElement('button');b.dataset.testid='ask-chatgpt-button';b.id='quote-here';
+    b.style='position:fixed;right:96px;top:12px';b.textContent='引用';document.body.append(b);
+    b.onmousedown=e=>e.preventDefault();
+    const range=new Range();range.selectNodeContents(document.querySelector('[data-td-answer] h2'));
+    getSelection().removeAllRanges();getSelection().addRange(range);
+  });
+  await p.locator('#quote-here').click();
+  const quote=r.locator('.draft').nth(1).locator('.quote');
+  await quote.waitFor();
+  assert.deepEqual(await d.first().evaluate(n=>[n.value,n.selectionStart,n.selectionEnd,n.selectionDirection]),['甲稿留在这里',1,4,'backward']);
+  assert.equal(await r.locator('.draft').first().locator('.quote').count(),0);
+  assert.ok(await quote.evaluate(n=>{
+    const box=n.getBoundingClientRect(),bounds=n.closest('.drafts').getBoundingClientRect();
+    return n.classList.contains('arrived')&&box.top>=bounds.top-1&&box.bottom<=bounds.bottom+1;
+  }));
+  await r.locator('.quote.arrived').waitFor({state:'detached'});
+  assert.ok(await quote.isVisible());assert.deepEqual(await sent(),[]);
+});
+// The second desktop file may finish before the first. The positions, not
+// the completion order, still decide which original is ready for handoff.
+for(const phase of ['reverse-completion','first-upload','second-spinner','changed-tray','swapped-progress','same-suffix','replaced-stub'])
+check('desktop-'+phase,async({p,r,d,open,wait,sent})=>{
+  await open();await d.fill('保留第一稿');
+  await r.locator('[data-td-add]').click();await d.last().fill('第二稿的两个文件');
+  await p.evaluate(()=>{
+    const form=editor.closest('form');form.dataset.threadFindComposer='';
+    editor.dataset.composerMarkdown='';
+    const tray=document.createElement('div');
+    tray.dataset.composerAttachments='';tray.dataset.visibleAttachments='';
+    const list=tray.appendChild(document.createElement('div'));form.append(tray);
+    fixture.imports=0;
+    for(const accept of ['image/*','']){
+      const field=document.createElement('input');field.type='file';field.multiple=true;
+      field.accept=accept;form.append(field);
+      field.onchange=()=>{
+        fixture.imports++;
+        const names=[...field.files].map(x=>x.name);field.value='';
+        const progress=name=>{
+          const chip=document.createElement('span');
+          chip.innerHTML='<span role="progressbar"></span><button type="button" aria-label="移除 '+name+'"></button>';
+          return chip;
+        };
+        for(const name of names)list.append(progress(name));
+        fixture.advance=phase=>{
+          if(phase==='changed-tray'){
+            const other=tray.cloneNode(false);tray.replaceWith(other);other.append(list);
+          }
+          if(phase==='replaced-stub')return list.firstChild.replaceWith(list.firstChild.cloneNode(true));
+          list.replaceChildren(...names.map((name,i)=>progress(
+            phase==='swapped-progress'?names[1-i]:phase==='same-suffix'?'other-'+name:name)));
+        };
+        fixture.complete=i=>{
+          const name=names[i],chip=document.createElement('span');
+          chip.innerHTML='<button type="button" aria-keyshortcuts="Alt+Enter" aria-label="'+name+'"></button>'+
+            '<button type="button" aria-label="移除 '+name+'"></button>';
+          list.children[i].replaceWith(chip);
+          if(!list.querySelector('[role=progressbar]'))send.disabled=false;
+        };
+      };
+    }
+    form.onsubmit=event=>{
+      event.preventDefault();
+      fixture.sent.push([readText(),...[...list.querySelectorAll('[aria-keyshortcuts]')].map(x=>x.ariaLabel)]);
+      send.disabled=true;
+    };
+  });
+  const pick=p.waitForEvent('filechooser');await r.locator('.attach').last().click();
+  await (await pick).setFiles(['a.txt','b.txt'].map(name=>({name,mimeType:'text/plain',buffer:Buffer.from(name)})));
+  if(phase!=='reverse-completion')await p.evaluate(()=>{
+    const f=editor.closest('form');
+    f.addEventListener('change',()=>{
+      for(const bar of f.querySelectorAll('[role=progressbar]'))bar.remove();
+    });
+  });
+  await d.last().press('Enter');await wait(()=>fixture.imports===1);
+  if(phase!=='reverse-completion'){
+    // The signed-in page showed a remove-only placeholder before progress.
+    // Both are replaced with new nodes in the same slots, even on one upload.
+    await p.waitForTimeout(320);await p.evaluate(phase=>fixture.advance(phase),phase);
+    if(phase==='second-spinner'){
+      await p.waitForTimeout(230);await p.evaluate(()=>fixture.advance('second-spinner'));
+    }
+    if(phase!=='first-upload'){
+      await r.locator('.cancel-upload').waitFor({state:'hidden',timeout:2800});
+      await p.evaluate(()=>{fixture.complete(0);fixture.complete(1)});
+      await p.waitForTimeout(260);
+      assert.deepEqual(await sent(),[]);assert.equal(await p.evaluate(()=>readText()),'');
+      assert.equal(await p.evaluate(()=>fixture.imports),1);
+      assert.deepEqual(await d.evaluateAll(fields=>fields.map(f=>f.value)),['保留第一稿','第二稿的两个文件']);
+      return;
+    }
+  }
+  await p.waitForTimeout(230);await p.evaluate(()=>fixture.complete(1));
+  await p.waitForTimeout(240);assert.deepEqual(await sent(),[]);
+  assert.equal(await p.evaluate(()=>readText()),'');assert.ok(await r.locator('.cancel-upload').isVisible());
+  await p.evaluate(()=>fixture.complete(0));await wait(()=>fixture.sent.length===1);
+  assert.deepEqual(await sent(),[['第二稿的两个文件','a.txt','b.txt']]);
+  assert.equal(await p.evaluate(()=>fixture.imports),1);
+  assert.equal(await d.first().inputValue(),'保留第一稿');
+});
 async function run(){
   const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,executablePath:process.env.CHROMIUM_PATH,
     args:['--disable-extensions-except='+ext,'--load-extension='+ext],locale:'zh-CN',viewport:{width:1360,height:840}});

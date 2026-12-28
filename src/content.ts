@@ -63,6 +63,7 @@
   const style = create('style');
   style.textContent = `
     @media print { :host { display:none!important } }
+    :host([data-covered]) { display:none!important }
     :host { all:initial; color-scheme:light;
       --bg:var(--td-bg,var(--app-color-background-surface,#fff)); --ink:var(--app-color-text-foreground,#0d0d0d);
       --muted:#606060; --sub:#707070; --rule:#ececec; --edge:#dedede;
@@ -125,7 +126,7 @@
     .search:focus-within>svg { color:var(--accent) }
     .search input { outline:none; flex:1; margin-left:4px; color:var(--ink) }
     .search svg { width:17px; height:17px }
-    .empty { padding:20px 12px; color:var(--muted); text-align:center }
+    .empty { font-size:13px; padding:10px 12px 0; color:var(--muted); text-align:center }
     nav,.drafts { overflow:auto; overscroll-behavior:contain; scroll-padding-block:6px }
     nav { padding:var(--pad); flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
     /* Follow the site's message colors, including its user-selected accent.
@@ -135,7 +136,10 @@
       border-radius:21px; transition:background-color .14s }
     .card:is(.deferred,.clipped,.full),.card:has(.material) { width:100% }
     .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 54px; overflow:clip }
-    .card:has(+ .empty) { margin-bottom:0 }
+    /* An offscreen row keeps its last height. A fixed inline size also
+       keeps a drag from rewrapping distant text. Resume before it enters. */
+    :host(:not([data-narrow])) .card.deferred { width:calc(254px - 2 * var(--pad)); max-width:none }
+    .card:last-child { margin-bottom:0 }
     .card.selected { --card:color-mix(in srgb,var(--bubble) 93%,var(--bubble-text)) }
     @media (hover:hover) {
       .card:hover { --card:color-mix(in srgb,var(--bubble) 96%,var(--bubble-text)) }
@@ -211,6 +215,7 @@
       caret-color:var(--ink); overflow-wrap:anywhere; letter-spacing:0 }
     textarea::placeholder,input::placeholder { color:var(--sub); opacity:1 }
     @supports (field-sizing:content) { textarea { field-sizing:content } }
+    .quote.arrived { background-color:var(--sel); box-shadow:inset 3px 0 var(--dot); border-radius:6px }
     .quote { display:flex; flex:0 0 100%; min-width:0; align-items:center; gap:8px;
       margin:0; padding:1px 0 1px 10px; border-left:2px solid var(--edge);
       color:var(--muted); font-size:13px; line-height:20px }
@@ -265,7 +270,7 @@
       .draft:not(:hover,:focus-within) .remove { opacity:0; pointer-events:none }
       .draft:is(:hover,:focus-within) .remove { transition:none }
     }
-    .pick span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+    .pick span { margin-inline-start:9px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
     .status { color:var(--muted); margin:0 4px 6px; font-size:13px; overflow-wrap:anywhere }
     .status:empty { display:none }
     .dock { color:var(--muted); font-size:12px; flex:none; flex-wrap:wrap;
@@ -315,8 +320,6 @@
       color:var(--accent); background:var(--sel); font-weight:700; box-shadow:none }
     .turn.needs:after { left:-12px; right:auto; top:calc(var(--vertical) + 3px) }
     .turn.needs:before { display:none }
-    .outside:not(:empty) { font-size:13px; color:var(--accent); margin:8px var(--inset) 0; flex:none }
-    .older { margin:4px var(--pad) 0; align-self:flex-start }
     .dock:not(:has(> :not([hidden]))) { display:none }
     .has-unread:not(.has-action):after { content:""; width:7px; height:7px; position:absolute; top:4px; right:4px;
       background:var(--dot); border-radius:50%; box-shadow:0 0 0 2px var(--bg) }
@@ -331,7 +334,9 @@
       border-radius:20px; padding-inline:10px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
       background:var(--shade) }
     .undo,.check-delivery { font-weight:550; padding:5px 6px; color:var(--accent) }
-    .newest { color:var(--accent); text-align:center; font-size:13px; padding:4px; flex:none }
+    .newest { color:var(--accent); text-align:center; align-self:center; border-radius:16px;
+      font-size:13px; padding:6px 12px; flex:none; background:var(--sel); min-height:30px }
+    .newest:hover { background:var(--hover) }
     .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:calc(6px + var(--td-right,0px)); z-index:32 }
     .restore { left:calc(var(--td-left) + 6px); right:auto }
     .more,.restore { width:34px; height:34px; border-radius:10px; background:var(--td-bg) }
@@ -355,7 +360,17 @@
     .passages { display:flex; align-items:center; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
     .passages .icon { padding:0 }
     .passages output { min-width:44px; text-align:center; white-space:nowrap; padding:0 4px }
-    .dock .passages { margin-inline-start:auto }
+    .search .passages { flex:none; gap:0 }
+    .search .passages .icon { width:28px; height:32px }
+    .search input { min-width:0; width:0 }
+    .turn.matched { box-shadow:inset 0 0 0 1.5px color-mix(in srgb,#da9e25 70%,transparent) }
+    mark.current { background:color-mix(in srgb,#efb928 76%,transparent) }
+    .turn span.short { display:block; height:72px }
+    .card.clipped:not(.full) span.short:before { display:none }
+    .short i { display:block; font-style:normal; overflow:hidden }
+    .short .lead { height:48px }
+    .short .ending { height:24px; margin-inline-end:62px; white-space:nowrap; text-overflow:ellipsis }
+    .ending:before,.ending.middle:after { content:"…" }
     .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--shade); color:var(--ink) }
     .pick svg { color:var(--accent) }
     .pencil { width:40px; background:var(--sel); color:var(--accent) }
@@ -372,8 +387,6 @@
     aside.composing .drafts { min-height:92px }
     aside[role=dialog] > .icon.stop { align-self:center; flex:none; margin-bottom:6px }
     .pencil[aria-expanded=true] { background:var(--shade); color:var(--muted) }
-    .pick small { color:var(--accent); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-    .pick small:not(:empty)+span { display:none }
     aside { --room:calc(100dvh - var(--td-top)) }
     aside:not(.composing):has(.search:not([hidden])) { --room:calc(100dvh - var(--td-top) - var(--pad) - 40px) }
     @media(max-height:660px) {
@@ -430,8 +443,18 @@
   group.setAttribute('role','group');
   group.setAttribute('aria-label',t('草稿','Drafts'));
   status.setAttribute('role','status');
-  const newest=create('div','newest');
-  newest.setAttribute('role','status');
+  const newest=create('button','newest');
+  newest.type='button';
+  newest.setAttribute('aria-live','polite');
+  newest.onclick=()=>{
+    const id=newest.dataset.target;
+    const item=id&&unseen.has(id)&&rows.get(id);
+    if(!item||!active||!panelOpen)return;
+    const keyboard=shadow.activeElement===newest;
+    revealCard(item);
+    if(keyboard)item.row.focus({preventScroll:true});
+    updateUnread();
+  };
   newest.hidden=true;
   let editing:Draft|undefined;
   const currentDraft=()=>editing&&drafts.includes(editing)&&editing!==pending?editing:
@@ -456,75 +479,134 @@
   query.placeholder=t('查找问题和回答','Find questions and answers');
   query.setAttribute('aria-label',query.placeholder);
   query.autocomplete='off';
-  const outside=create('div','outside');
-  outside.setAttribute('role','status');
-  // Track questions received during this filter, never old history loaded above it.
-  const received=new Set<string>();
-  let beforeSearch:{top:number}|undefined;
   const clearSearch=button(['关闭查找','Close search'],'M6 6l12 12M6 18L18 6',()=>{
-    const origin=beforeSearch,editing=group.contains(shadow.activeElement);
+    const editing=group.contains(shadow.activeElement);
     resetSearch();
-    if(origin){
-      nav.scrollTop=origin.top;
-      if(editing)return;
-      const box=nav.getBoundingClientRect();
-      // Return keyboard focus to a visible item without dragging an old selection into view.
-      for(const {row} of rows.values()){
-        const rect=row.getBoundingClientRect();
-        if(rect.bottom>box.top+18 && rect.top<box.bottom-18){
-          row.focus({preventScroll:true});return;
-        }
-      }
+    if(editing)return;
+    const box=nav.getBoundingClientRect();
+    for(const {row} of rows.values()){
+      const rect=row.getBoundingClientRect();
+      if(rect.bottom>box.top+18&&rect.top<box.bottom-18){row.focus({preventScroll:true});return}
     }
-    revealSelected();
-    if(!editing)rows.get(selected)?.row.focus({preventScroll:true});
+    nav.focus({preventScroll:true});
   });
   clearSearch.classList.add('clear-search');
   search.append(glyph(searchPath),query,clearSearch);
   const empty=create('div','empty',t('已加载内容中未找到','Not found in loaded messages'));
   empty.setAttribute('role','status');
-  nav.append(empty);
-  // Keep the original prompt in the card. Only show a local excerpt during a search
-  // when the first hit would otherwise be beyond the line clamp.
-  function paintMatch(item:Card){
-    const {heading,question,hit,card}=item;
-    if(!hit) {
-      heading.textContent=question;
-      return;
+  type Span=[number,number];
+  // Preserve a readable beginning and use only the last line for a
+  // differentiator. Clipping never changes the question or its search offsets.
+  const measure=document.createElement('canvas').getContext('2d');
+  function preview(item:Card,width:number):Span|undefined{
+    const q=item.question;
+    if(!q||width<66||!measure)return;
+    let edge=-1;
+    for(const j of [item.index-1,item.index+1]){
+      const other=turns[j]?.question;
+      if(!other||other===q)continue;
+      let n=0;
+      while(n<q.length&&n<other.length&&other[n]===q[n])n++;
+      if(n>=10&&n<q.length)edge=Math.max(edge,n);
     }
-    const [start,end]=hit;
-    const excerpt=card.classList.contains('clipped')&&!card.classList.contains('full')
-      && (start>23||question.slice(0,start).includes('\n'));
-    // A shared closing phrase can follow a full stop or a newline. Keep the
-    // preceding words in the excerpt, leaving the expanded original untouched.
-    const prefix=excerpt?'…'+Array.from(question.slice(Math.max(0,start-28),start)
-      .replace(/\s+/gu,' ')).slice(-12).join('').trimStart():question.slice(0,start);
-    heading.replaceChildren(prefix,create('mark','',question.slice(start,end)),question.slice(end));
+    const point=edge<0?q.length:edge;
+    const text=q.slice(Math.max(0,point-90),point+50);
+    const base=Math.max(0,point-90);
+    const parts=Array.from(graphemes.segment(text));
+    let i=parts.findIndex(p=>p.index+base>=point);
+    if(i<0)i=parts.length-1;
+    const difference=edge>=0&&point<q.length;
+    let first=i,last=i;
+    const room=width-5;
+    const fits=(a:number,b:number)=>{
+      const left=base+parts[a].index,right=base+(parts[b+1]?.index??text.length);
+      return measure.measureText('…'+q.slice(left,right).replace(/\s+/gu,' ')+(right<q.length?'…':'')).width<=room;
+    };
+    // The final words are preferred, unless an earlier difference is decisive.
+    while(difference&&last+1<parts.length&&last-i<6&&fits(first,last+1))last++;
+    while(first>0&&fits(first-1,last))first--;
+    while(last+1<parts.length&&fits(first,last+1))last++;
+    let left=base+parts[first].index;
+    const right=base+(parts[last+1]?.index??text.length);
+    if(!left||left<4&&right===q.length)return;
+    // Avoid starting the last line halfway through a word when there is
+    // room for a natural boundary. Never drop the distinguishing character.
+    const word=wordBreaks.segment(text).containing(left-base);
+    if(word&&word.index<left-base){
+      const next=base+word.index+word.segment.length;
+      if(next<=point&&right-next>=4)left=next;
+    }
+    return [left,right];
   }
+  const wordBreaks=new Intl.Segmenter('zh',{granularity:'word'});
+  const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+  function paintMatch(item:Card){
+    const {heading,question,hits,card,row}=item;
+    const slice=item.preview&&!card.classList.contains('full')?item.preview:undefined;
+    const content=document.createDocumentFragment();
+    const part=(into:Node,start:number,end:number)=>{
+      let cursor=start;
+      hits.forEach(([a,b],i)=>{
+        if(b<=start||a>=end)return;
+        if(a>cursor)into.appendChild(document.createTextNode(question.slice(cursor,a)));
+        const mark=create('mark','',question.slice(Math.max(a,start),Math.min(b,end)));
+        mark.dataset.at=String(i);into.appendChild(mark);cursor=Math.min(end,b);
+      });
+      if(cursor<end)into.appendChild(document.createTextNode(question.slice(cursor,end)));
+    };
+    heading.classList.toggle('short',!!slice);
+    if(slice){
+      const lead=create('i','lead'),tail=create('i','ending');
+      part(lead,0,slice[0]);part(tail,slice[0],slice[1]);
+      tail.classList.toggle('middle',slice[1]<question.length);
+      content.append(lead,tail);
+      if(slice[1]<question.length){
+        const rest=create('i','',question.slice(slice[1]));rest.hidden=true;content.append(rest);
+      }
+      row.setAttribute('aria-label',question);
+    }else{
+      row.removeAttribute('aria-label');part(content,0,question.length);
+    }
+    heading.replaceChildren(content);
+  }
+  // A visual ellipsis must never become the copied or submitted question.
+  nav.addEventListener('copy',event=>{
+    const selection=window.getSelection();
+    if(!selection?.rangeCount||selection.isCollapsed||!event.clipboardData)return;
+    const range=selection.getRangeAt(0);
+    for(const {heading,question} of rows.values()){
+      if(!heading.classList.contains('short')||!heading.contains(range.commonAncestorContainer))continue;
+      const selected=range.cloneContents().textContent;
+      if(!selected)return;
+      event.clipboardData.setData('text/plain',range.toString()===heading.textContent?question:selected);
+      event.preventDefault();return;
+    }
+  });
   // Match the original string directly. Lowercasing can add code units (e.g. İ).
   function searchTerm(){
     const term=query.value.trim();
     return term?new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'iu'):null;
   }
-  // Filtering needs only presence. Resolve a single live range on demand,
-  // since the site may replace text nodes between two visits to a passage.
+  // Resolve ranges from the current text nodes. Never keep an index across
+  // a query, transcript replacement or deliberate navigation gesture.
   const answerBody='.markdown,[data-dil-response]';
   function prose(body:El){
     const parts=all(answerBody,body);
     return parts.length?parts:[body];
   }
-  function findPassage(turn:Turn|undefined,term:RegExp,index?:number){
-    if(!turn?.assistant)return;
+  function findPassages(turn:Turn,term:RegExp){
+    const ranges:Range[]=[];
+    if(!turn.assistant)return ranges;
     const parts=turn.segments?.flatMap(prose)??prose(turn.assistant);
     const excluded=inactive+',script,style,button,svg,.sr-only,[role="status"]';
-    let count=0,range:Range|undefined,root:El|undefined;
+    let root:El|undefined;
     for(const block of parts){
       if(root?.contains(block))continue;
       root=block;
       // Keep inline emphasis and links contiguous. Do not concatenate
       // separate paragraphs, table cells, list items or explicit breaks.
       if(block.closest(excluded))continue;
-      if(index===undefined&&!term.test(block.textContent??''))continue;
+      if(!term.test(block.textContent??''))continue;
       const nodes:{node:Text;offset:number}[]=[];
       const walker=document.createTreeWalker(block,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
       const boundary='p,br,hr,div,li,td,th,tr,dt,dd,pre,blockquote,h1,h2,h3,h4,h5,h6,section,article,figure,figcaption';
@@ -538,79 +620,101 @@
         const owner=node.parentElement?.closest(boundary)??null;
         if(segment&&segment!==owner)text+='\n';
         segment=owner;
-        if(index!==undefined)nodes.push({node,offset:text.length});
+        nodes.push({node,offset:text.length});
         text+=node.data;
       }
-      if(index===undefined){
-        if(term.test(text))return {count:1,range};
-        continue;
-      }
+      let nodeIndex=0;
       for(const matched of text.matchAll(new RegExp(term.source,'giu'))){
-        if(count++!==index)continue;
-        range=new Range();
-        const end=matched.index+matched[0].length;
-        for(const {node,offset} of nodes){
-          if(offset<=matched.index&&matched.index<offset+node.length)range.setStart(node,matched.index-offset);
+        const range=new Range(),end=matched.index+matched[0].length;
+        while(nodeIndex+1<nodes.length&&nodes[nodeIndex+1].offset<=matched.index)nodeIndex++;
+        for(let j=nodeIndex;j<nodes.length;j++){
+          const {node,offset}=nodes[j];
+          if(j===nodeIndex)range.setStart(node,matched.index-offset);
           if(end<=offset+node.length){range.setEnd(node,end-offset);break}
         }
+        if(!range.collapsed)ranges.push(range);
       }
     }
-    if(count)return {count,range};
+    return ranges;
   }
-  function filterQuestions(){
-    const literal=searchTerm();
-    let count=0;
-    for(const item of rows.values()){
-      const {card,question}=item;
-      const hit=literal?.exec(question);
-      const turn=turns[item.index],peers=turn?.shared;
-      // Keep every question hit, but expose a shared passage only once.
-      const representative=literal&&!hit&&peers&&
-        (peers.find(q=>literal.test(q.question))??peers.find(q=>q.id===selected)??peers[0]);
-      const hidden=!!literal&&!hit&&((!!representative&&turn!==representative)||!findPassage(turn,literal));
-      if(card.hidden!==hidden)card.hidden=hidden;
-      if(!hidden)count++;
-      if(item.hit||hit){
-        if(hit)resumeCard(card);
-        item.hit=hit?[hit.index,hit.index+hit[0].length]:null;
-        paintMatch(item);
-      }
+  type Occurrence={id:string;part:'question'|'answer';at:number;range?:Range};
+  let foundHits:Occurrence[]=[],atMatch=-1,findTimer=0;
+  function markAnswers(){
+    CSS.highlights?.delete('turndeck-passage');
+    CSS.highlights?.delete('turndeck-results');
+    const current=foundHits[atMatch];
+    const answer=rows.get(selected);
+    const visibleRanges=foundHits.filter(m=>m.range&&answer&&
+      turns[rows.get(m.id)?.index??-1]?.answers===turns[answer.index]?.answers);
+    if(typeof Highlight!=='undefined'&&visibleRanges.length){
+      const results=new Highlight();
+      for(const m of visibleRanges)results.add(m.range!);
+      CSS.highlights?.set('turndeck-results',results);
+      if(current?.range&&visibleRanges.includes(current))
+        CSS.highlights?.set('turndeck-passage',new Highlight(current.range));
     }
-    if(!literal)received.clear();
-    empty.hidden=count>0||!literal;syncHistory();syncOutside();
-    resumeNearby();
-    updateUnread();
+    const last=$('mark.current',nav);
+    last?.classList.remove('current');
+    if(current?.part==='question'){
+      const heading=rows.get(current.id)?.heading;
+      if(heading)$('mark[data-at="'+current.at+'"]',heading)?.classList.add('current');
+    }
+    if(foundHits.length){
+      ordinal.textContent=(atMatch<0?'–':String(atMatch+1))+' / '+foundHits.length;
+      mountPassages();
+    }else passages.remove();
+  }
+  function updateSearch(reset=false){
+    clearTimeout(findTimer);findTimer=0;
+    const term=searchTerm(),previous=reset?undefined:foundHits[atMatch];
+    foundHits=[];atMatch=-1;
+    const seen=new Set<El[]>();
+    for(const turn of turns){
+      const item=rows.get(turn.id);
+      if(!item)continue;
+      const hits:Span[]=[];
+      const before=foundHits.length;
+      if(term){
+        for(const m of turn.question.matchAll(new RegExp(term.source,'giu'))){
+          foundHits.push({id:turn.id,part:'question',at:hits.length});
+          hits.push([m.index,m.index+m[0].length]);
+        }
+        if(!seen.has(turn.answers)){
+          seen.add(turn.answers);
+          findPassages(turn,term).forEach((range,at)=>foundHits.push({id:turn.id,part:'answer',at,range}));
+        }
+      }
+      item.row.classList.toggle('matched',before<foundHits.length);
+      if(hits.length||item.hits.length){item.hits=hits;paintMatch(item)}
+    }
+    if(previous)atMatch=foundHits.findIndex(m=>m.id===previous.id&&m.part===previous.part&&m.at===previous.at);
+    empty.hidden=!term||foundHits.length>0;
+    markAnswers();syncHistory();updateUnread();
+  }
+  function scheduleFind(){
+    if(!query.value.trim()||findTimer)return;
+    findTimer=window.setTimeout(()=>{findTimer=0;if(active&&query.value.trim())updateSearch()},90);
   }
   function revealHit(container:El){
-    const mark=$('mark',container);
+    const mark=$('mark.current',container)||$('mark',container);
     if(!mark?.closest('.card.full.tall'))return;
     const line=mark.getClientRects()[0],box=nav.getBoundingClientRect();
     if(!line)return;
-    // The sticky disclosure occupies the bottom of a tall question.
-    const bottom=box.bottom-56;
-    if(line.top<box.top+4||line.bottom>bottom)
-      nav.scrollTop+=(line.top+line.bottom-box.top-bottom)/2;
+    if(line.top<box.top+4||line.bottom>box.bottom-56)
+      nav.scrollTop+=(line.top+line.bottom-box.top-box.bottom+56)/2;
   }
   function resetSearch(){
-    search.hidden=true;beforeSearch=undefined;received.clear();outside.textContent='';
-    if(query.value){query.value='';filterQuestions();measureCards()}
+    composingFind=false;search.hidden=true;
+    if(query.value||foundHits.length){query.value='';updateSearch(true)}
+    clearPassages();empty.hidden=true;
   }
-  query.oninput=()=>{
-    clearPassages();
-    filterQuestions();measureCards();
-    if(query.value.trim()){nav.scrollTop=0;revealHit(nav)}
-    else if(beforeSearch)nav.scrollTop=beforeSearch.top;
-    else revealSelected();
-  };
+  query.oninput=()=>{if(!composingFind)updateSearch(true)};
+  let composingFind=false;
+  query.addEventListener("compositionstart",()=>{composingFind=true});
+  query.addEventListener("compositionend",()=>{composingFind=false;updateSearch(true)});
   query.onkeydown=e=>{
     if(e.isComposing||e.keyCode===229||e.key!=='Enter')return;
-    e.preventDefault();e.stopPropagation();
-    const match=$<HTMLButtonElement>('.card:not([hidden]) .turn',nav);
-    if(match&&query.value.trim()){
-      match.click();resetSearch();revealSelected();
-      if(passages.isConnected)nextPassage.focus({preventScroll:true});
-      else if(panelOpen)match.focus({preventScroll:true});
-    }
+    e.preventDefault();e.stopPropagation();stepPassage(e.shiftKey?-1:1);
   };
 
   const utility=create('div','utilities');
@@ -641,7 +745,6 @@
     if(!panelOpen)setPanel(true);
     if(!active)return;
     if(search.hidden){
-      beforeSearch={top:nav.scrollTop};
       deferDistantCards();
     }
     search.hidden=false;query.focus();query.select();
@@ -745,7 +848,7 @@
   function adjustWidth(width:number){
     rememberPosition();
     customWidth=width?Math.max(254,Math.min(width,480)):0;
-    reflowColumns();
+    reflowColumns(customWidth>0);
   }
   const shade=create('div','shade');
   const dismiss=button(['关闭问题栏','Close questions'],'M6 6l12 12M6 18L18 6',()=>setPanel(false));
@@ -763,8 +866,7 @@
   const pick=button(['选择问题','Choose a question'],'M8 6h13M8 12h13M8 18h13M3 6h.3M3 12h.3M3 18h.3',()=>setPanel(true));
   pick.className='pick';
   const pickText=create('span');
-  const compactStatus=create('small');
-  pick.append(compactStatus,pickText);
+  pick.append(pickText);
   const pencil=button(['写草稿','Write draft'],penPath,()=>{
     if(compactWriting){setWriter(false);return}
     const d=currentDraft();
@@ -774,7 +876,7 @@
   });
   pencil.classList.add('pencil');
   bar.append(pick,pencil);
-  aside.append(search,outside,nav,newest,write,handle,dismiss);
+  aside.append(search,empty,nav,newest,write,handle,dismiss);
   entry.hidden=aside.hidden=shade.hidden=bar.hidden=search.hidden=empty.hidden=utility.hidden=restore.hidden=true;
   shadow.append(style,entry,aside,utility,restore,bar,shade);
   document.body.append(host);
@@ -812,19 +914,21 @@
       .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
   const otherAction=(b:HTMLButtonElement)=>audioControl(b)||/stop|停止|中止/i
     .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
+  // A stable test id alone is not an authorization to click. A second
+  // live target, a conflicting label or a foreign form cancels the handoff.
   function nativeSubmit(e:El) {
-    const b=all('button[data-testid="send-button"],button[data-composer-submit],button[data-composer-primary-action]',form(e))
-      .find((button):button is HTMLButtonElement=>button instanceof HTMLButtonElement&&visible(button)&&!otherAction(button));
-    // The site reuses the same submit control for voice, send and stop.
-    if(b) {
-      const label=b.ariaLabel?.trim() || '';
-      const sendLabel=b.getAttribute('data-send-label');
-      if(sendLabel)return label===sendLabel?b:null;
-      if(b.dataset.testid==='send-button'||/^(send( message| prompt)?|发送(消息|提示)?|傳送(訊息)?)$/i.test(label))return b;
-      return null;
-    }
-    const fallback=$<HTMLButtonElement>('button#composer-submit-button',form(e));
-    return fallback && !otherAction(fallback) && /^(send\b|发送|傳送)/i.test(fallback.ariaLabel || '') ? fallback : null;
+    const owner=form(e);
+    const buttons=all('button[data-testid="send-button"],button[data-composer-submit],button[data-composer-primary-action],button#composer-submit-button',owner)
+      .filter((b):b is HTMLButtonElement=>b instanceof HTMLButtonElement&&visible(b)&&
+        !b.closest('[inert],[hidden],[aria-hidden=true]')&&getComputedStyle(b).visibility==='visible'&&!otherAction(b));
+    if(buttons.length!==1)return null;
+    const b=buttons[0];
+    if(b.form!==(owner instanceof HTMLFormElement?owner:null)||b.type==='reset'||b.hasAttribute('formaction'))return null;
+    const label=(b.ariaLabel||b.innerText||b.title||'').trim();
+    const declared=b.dataset.sendLabel?.trim();
+    if(declared&&label!==declared)return null;
+    return /^(?:send(?: message| prompt)?|发送(?:消息|提示|提示词)?|傳送(?:訊息|提示)?|送出(?:訊息|提示)?)$/i.test(label)||
+      !!declared&&label===declared ? b : null;
   }
   const isStop = (b:El) => !audioControl(b)&&(b.dataset.testid === 'stop-button' || b.hasAttribute('data-stop-generating')
     || /^(stop|停止|中止)/i.test(b.ariaLabel || '') || (b.hasAttribute('data-stop-label') && b.ariaLabel===b.getAttribute('data-stop-label')));
@@ -1204,8 +1308,17 @@
     if(!scope)return;
     clearTimeout(placeTimer);placeTimer=window.setTimeout(storePlace,220);
   }
-  window.addEventListener('pagehide',storePlace,listen);
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)storePlace()},listen);
+  // The trailing timer can be throttled or the renderer can exit before it
+  // fires. Commit a settled reading gesture once, never every scroll tick.
+  function finishReading(){
+    if(active&&placeTimer&&!following&&scroller&&scroller.scrollTop===appliedScroll)storePlace();
+  }
+  function flushReading(){
+    if(!active)return;
+    rememberPosition();storePlace();
+  }
+  window.addEventListener('pagehide',flushReading,listen);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)flushReading()},listen);
   let following=false,downIntent=0;
   function pauseFollow(){following=false;downIntent=0}
   function trackEnd(){
@@ -1630,7 +1743,7 @@
     if(!active||!visible(group)||window.getSelection()?.isCollapsed===false)return;
     const blank=drafts.find(d=>d!==pending&&!d.input.readOnly&&visible(d.row)&&
       !d.input.value&&d.quote===undefined&&!hasFiles(d)&&!d.row.querySelector('.check-delivery'));
-    if(blank)focusDraft(blank);
+    if(blank&&draftInView(blank)&&!needsReview(blank))focusDraft(blank);
     else parkDraftFocus();
   }
   let draftOrder=0;
@@ -1961,7 +2074,13 @@
     // its unique, explicitly stateful toggle, never a hidden action or clone.
     const switches=all('button[type=button][data-octane-web-search-toggle]:is([aria-pressed=true],[aria-pressed=false])',owner);
     const toggle=switches.length===1&&all('[data-octane-native-image-menu-trigger]',owner).some(visible)?switches[0]:null;
-    return all(configSelector).filter((b):b is HTMLButtonElement=>b instanceof HTMLButtonElement&&
+    const candidates=all(configSelector,owner);
+    for(const header of document.querySelectorAll('header')){
+      if(header.closest(selector)||owner.contains(header)||header.parentElement?.closest('header'))continue;
+      for(const b of all(configSelector,header))if(!owner.contains(b))candidates.push(b);
+    }
+    if(candidates.length>1)candidates.sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
+    return candidates.filter((b):b is HTMLButtonElement=>b instanceof HTMLButtonElement&&
       !b.closest('[data-app-shell-active-page="false"],#ds-sidebar')&&!b.closest(selector)&&
       (b===toggle||visible(b)&&!(toggle&&b.hasAttribute('data-octane-web-search-pill')))&&
       (owner.contains(b)||!!b.closest('header')));
@@ -2049,7 +2168,16 @@
   function nativeNotice(selector:string){
     return main&&all(selector,main).find(el=>!el.closest(inactive)&&el.closest('[data-td-answer],[data-td-hidden]'));
   }
-  const configPending=()=>nativeMenu()||configControls().some(b=>b.matches('[aria-expanded=true],[aria-busy="true"],[data-loading="true"]'))||!!nativeNotice(needs);
+  // The site can take over the whole viewport for navigation. Never
+  // dismiss it or put a floating entry above its focus boundary.
+  function navigationActive(m=conversation(),e=editor()){
+    if(m?.closest('[inert]')||e?.closest('[inert]'))return true;
+    const dialog=currentElement('#ds-sidebar[aria-modal=true][role=dialog]');
+    if(!dialog||dialog.closest(inactive)||getComputedStyle(dialog).visibility!=='visible')return false;
+    const rect=dialog.getBoundingClientRect();
+    return rect.width>0&&rect.height>0&&rect.right>0&&rect.left<innerWidth&&rect.bottom>0&&rect.top<innerHeight;
+  }
+  const configPending=()=>navigationActive()||nativeMenu()||configControls().some(b=>b.matches('[aria-expanded=true],[aria-busy="true"],[data-loading="true"]'))||!!nativeNotice(needs);
   let historyControl:El|null=null;
   function syncHistory(){
     older.hidden=!historyControl||(!query.value.trim()&&nav.scrollTop>2);
@@ -2059,31 +2187,6 @@
     const parent=narrow&&panelOpen?aside:dock;
     if(need.parentElement!==parent)parent.insertBefore(need,parent===aside?nav:null);
     if(stop.parentElement&&stop.parentElement!==parent)parent.insertBefore(stop,parent===aside?write:null);
-  }
-  // A filtered-out question remains in the transcript. Report its state here,
-  // never clear the filter, select a result or turn the summary into a link.
-  function syncOutside(){
-    let text='';
-    if(query.value.trim()){
-      // Keep at most one actionable status. A shared reply seen under
-      // another matching question is already visible in the filtered list.
-      const outsideFilter=(turn:Turn|undefined)=>turn&&(turn.shared??[turn]).every(p=>rows.get(p.id)?.card.hidden);
-      const tail=turns.at(-1);
-      const attention=!need.hidden&&turns.some(p=>rows.get(p.id)?.row.classList.contains('needs')&&outsideFilter(p));
-      const state=attention?need.dataset.state:
-        outsideFilter(tail)&&tail?.response==='failed'?t('执行异常','Error'):
-        outsideFilter(tail)&&busy?t('正在回答','Generating'):
-        outsideFilter(tail)&&waitingForAnswer?t('等待回答','Waiting'):
-        turns.some(p=>unseen.has(p.id)&&outsideFilter(p))?t('有新回答','New reply'):
-        turns.some(p=>received.has(p.id)&&outsideFilter(p))?t('问题已接收','Received'):'';
-      if(state)text=t('筛选外 · ','Outside filter · ')+state;
-    }
-    if(outside.textContent!==text)outside.textContent=text;
-    if(compactStatus.textContent!==text){
-      compactStatus.textContent=text;
-      if(text)pick.setAttribute('aria-description',text);
-      else pick.removeAttribute('aria-description');
-    }
   }
   function syncNative(){
     if(!active)return;
@@ -2113,17 +2216,29 @@
       for(const control of [pick,restore])control.classList.toggle('has-action',attention);
       updateUnread(true);
     }
-    syncOutside();
+
   }
+  let continueFrom:Draft|undefined;
+  let composerBlocked=false,uploadOwner:Draft|undefined;
+  function leaveDraft(event:Event){
+    if(continueFrom&&event.isTrusted&&!event.composedPath().includes(continueFrom.row))continueFrom=undefined;
+  }
+  for(const type of ['pointerdown','wheel','touchstart'])document.addEventListener(type,leaveDraft,{...listen,capture:true,passive:true});
   function updateControls() {
     const locked=busy||!!pending||waitingForAnswer;
     const message=cancelText?t('等待发送按钮','Waiting for Send'):abortUpload?t('附件上传中','Uploading files'):busy ? t('正在回答，可继续写','Generating · Keep writing')
       : waitingForAnswer ? waitingLabel() : t('正在确认发送…','Confirming send…');
     if(locked&&note.textContent!==message)note.textContent=message;
-    // Keep the unconfirmed copy for recovery. With no other editor, offer +.
+    // Hide the original only after an exact echo. Keep it for recovery
+    // while a response is pending, with a separate writable continuation.
     const echoed=receipt?.echo&&pending===receipt.draft?pending:null;
+    if(echoed&&drafts.length===1&&receipt?.echo?.question===receipt?.text){
+      makeDraft();return;
+    }
     const available=drafts.filter(d=>d!==echoed);
-    const transfer=echoed?.row.contains(shadow.activeElement);
+    const transfer=echoed&&continueFrom===echoed&&
+      (echoed.input===shadow.activeElement||echoed.send===shadow.activeElement)&&draftInView(echoed);
+    if(echoed)continueFrom=undefined;
     drafts.forEach(({input,row,send},i)=>{
       const singleBlank=available.length===1&&!input.value&&drafts[i].quote===undefined&&!hasFiles(drafts[i]);
       for(const b of row.querySelectorAll<HTMLButtonElement>('.quote button,.quote-choice button,.attach,.draft-file button'))
@@ -2132,7 +2247,7 @@
       row.hidden=drafts[i]===echoed;
       input.setAttribute('aria-label',drafts[i].originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+(i+1));
       input.readOnly=voice?.d.input===input||pending?.input===input||row.hasAttribute('data-original');
-      send.disabled=locked||nativeOpen||!!voice||input.readOnly||!composer||(!input.value.trim()&&!hasFiles(drafts[i]))||!!drafts[i].filesMissing||!!$('.quote-choice',row);
+      send.disabled=locked||nativeOpen||!!voice||input.readOnly||!composer||composerBlocked&&uploadOwner!==drafts[i]||(!input.value.trim()&&!hasFiles(drafts[i]))||!!drafts[i].filesMissing||!!$('.quote-choice',row);
       const remove=$<HTMLButtonElement>('.remove',row)!;
       remove.hidden=singleBlank;
       remove.disabled=voice?.d.input===input||pending?.input===input;
@@ -2184,7 +2299,7 @@
   let repairing:Draft|undefined;
   function materialChanged(d:Draft){
     dismissReview();
-    if(stagedUpload?.draft===d)stagedUpload=undefined;
+    if(stagedUpload?.draft===d){stagedUpload=undefined;uploadOwner=undefined}
     if(receipt?.draft===d)receipt=null;
     markEdit(d);
     updateControls();save();
@@ -2231,6 +2346,16 @@
     }
     box.append(remove);d.row.prepend(box);
   }
+  function showRecipient(d:Draft){
+    const quote=$('.quote',d.row);
+    if(!quote||!d.quote||!visible(group))return;
+    const anchor=d.row.offsetHeight<=group.clientHeight-8?d.row:quote;
+    const box=anchor.getBoundingClientRect(),clip=group.getBoundingClientRect();
+    if(box.top<clip.top+3)group.scrollTop+=box.top-clip.top-3;
+    else if(box.bottom>clip.bottom-3)group.scrollTop+=box.bottom-clip.bottom+3;
+    quote.classList.add('arrived');
+    window.setTimeout(()=>quote.classList.remove('arrived'),1450);
+  }
   function chooseQuote(d:Draft,quote:Quote){
     const old=d.quote;
     clearQuoteChoice();
@@ -2247,7 +2372,7 @@
         choice.remove();updateControls();
         notify(['选段已变化，请重新选择。','The passage changed. Select it again.']);return;
       }
-      showQuote(d,quote);materialChanged(d);
+      showQuote(d,quote);materialChanged(d);showRecipient(d);
     };
     choice.append(text,replace,cancel);$('.quote',d.row)?.after(choice);
     updateControls();choice.scrollIntoView({block:'nearest'});
@@ -2274,8 +2399,23 @@
       return {range,text,raw,answer,source:{text,prompt:turn.promptId||'',reply:turn.replyId||'',part:turn.answers.indexOf(answer),partId:quotePartId(answer),width:raw.length,start}};
     }
   }
+  // The document selection can collapse a textarea's selection before the
+  // site's Quote action arrives. Restore only the same, unedited field.
+  type DraftCaret=[number,number,HTMLTextAreaElement['selectionDirection']];
+  const draftCarets=new WeakMap<HTMLTextAreaElement,DraftCaret>();
+  function rememberCaret(){
+    const input=shadow.activeElement;
+    if(!(input instanceof HTMLTextAreaElement)||!group.contains(input))return;
+    const node=window.getSelection()?.anchorNode;
+    if(node&&node!==host&&main?.contains(node)&&!window.getSelection()?.isCollapsed)return;
+    draftCarets.set(input,[input.selectionStart,input.selectionEnd,input.selectionDirection]);
+  }
+  group.addEventListener('selectionchange',rememberCaret,true);
+  group.addEventListener('select',rememberCaret,true);
+  for(const type of ['pointerdown','keyup','input','focusout'])group.addEventListener(type,rememberCaret,true);
   let pressedQuote:Quote|undefined,pressedRepair:Draft|undefined;
   document.addEventListener('pointerdown',event=>{
+    if(active&&!event.composedPath().includes(host))rememberCaret();
     pressedRepair=repairing;
     pressedQuote=active&&event.isTrusted&&event.target instanceof Element&&event.target.closest(quoteButton)
       ?selectedAnswer():undefined;
@@ -2296,7 +2436,10 @@
     if(!quote||!d||!e||!boundComposer(e)){
       notify(['请选择回答中的文字和可编辑的草稿。','Select a passage with an editable draft available.']);return;
     }
+    const sourceField=editing?.input;
+    const caret=sourceField&&draftCarets.get(sourceField);
     window.getSelection()?.removeAllRanges();
+    if(sourceField&&caret&&sourceField.isConnected)sourceField.setSelectionRange(...caret);
     if(!validQuote(quote))return;
     updateControls();
     showWriter();
@@ -2304,10 +2447,8 @@
     repairing=undefined;
     showQuote(d,quote);materialChanged(d);
     // A quotation is not permission to edit its recipient's old selection.
-    if(visible(group))parkDraftFocus();
-    // Show the recipient and its actions together when they fit in the rail.
-    const anchor=d.row.offsetHeight<=group.clientHeight-8?d.row:$('.quote',d.row);
-    anchor?.scrollIntoView({block:'nearest'});
+    if(visible(group)&&!drafts.some(x=>x.input===shadow.activeElement))parkDraftFocus();
+    showRecipient(d);
   },{...listen,capture:true});
   function quoteMatches(e:El,d:Draft,attaching=false){
     const chips=nativeQuotes(e),q=d.quote;
@@ -2612,14 +2753,16 @@
     }
     // Bind each position as soon as its chip appears, not when the last file
     // finishes. Two different files can have the very same display name.
-    const captured:{node:El;fileId?:string;uploadId?:string;pendingTray?:Element|null}[]=[];
+    const captured:{node:El;fileId?:string;uploadId?:string;pendingTray?:Element|null;placeholder?:string|null}[]=[];
     const repeated=new Set(files.map(f=>f.name)).size!==files.length;
+    let verified=false;
     const started=performance.now();
     return ()=>{
       if(form(e)!==owner)return 'failed';
       const chips=fileChips(e);
       const selected=fileFields(owner).flatMap(f=>[...(f.files||[])]);
       if(selected.length&&(selected.length!==files.length||selected.some((f,i)=>f!==files[i])))return 'failed';
+      const placeholders=new Map<El,string>();
       const states=chips.map((node,i)=>{
         const status=uploadStatus(node);
         // A signed-in upload can shed its spinner before the preview is
@@ -2628,7 +2771,9 @@
         if(status==='unknown'&&desktop&&!repeated&&files[i]&&node.matches(desktopFile)){
           const buttons=all('button[aria-label]',node);
           if(buttons.length===1&&!buttons[0].matches('[aria-keyshortcuts]')&&
-             buttons[0].ariaLabel?.endsWith(files[i].name)&&buttons[0].ariaLabel!==files[i].name)return 'waiting';
+             buttons[0].ariaLabel?.endsWith(files[i].name)&&buttons[0].ariaLabel!==files[i].name){
+            placeholders.set(node,buttons[0].ariaLabel);return 'waiting';
+          }
         }
         return status;
       });
@@ -2636,15 +2781,22 @@
       for(const [i,node] of chips.entries()){
         const pinned=captured[i]??(captured[i]={node});
         const {fileId,uploadId}=node.dataset;
-        // The desktop uploader replaces its progress node exactly once with
-        // a preview. Require the same tray, slot, unique name and both native
-        // controls. A replacement after readiness is never interchangeable.
+        // The first desktop upload may render a remove-only placeholder,
+        // then a separate progress node, then the actual preview. Permit only
+        // that forward transition in the same tray and slot. Never unpin a
+        // ready file or accept another placeholder or a second progress node.
+        if(pinned.pendingTray&&pinned.pendingTray!==node.closest('[data-composer-attachments]'))return 'failed';
         if(pinned.node!==node){
-          if(!pinned.pendingTray||pinned.pendingTray!==node.closest('[data-composer-attachments]')||
-             pinned.node.isConnected||states[i]!=='ready'||!node.matches(desktopFile)||
-             !fileNameMatches(node,files[i])||pinned.fileId||pinned.uploadId)return 'failed';
+          if(!pinned.pendingTray||pinned.node.isConnected||!node.matches(desktopFile)||pinned.fileId||pinned.uploadId)return 'failed';
+          if(states[i]==='ready'){
+            if(!fileNameMatches(node,files[i]))return 'failed';
+          }else if(!pinned.placeholder||states[i]!=='waiting'||!hasState(node,uploadingFile)||
+                   $('button[aria-label]',node)?.ariaLabel!==pinned.placeholder||$('button[aria-keyshortcuts]',node))return 'failed';
           pinned.node=node;
         }
+        if(pinned.placeholder===undefined)pinned.placeholder=placeholders.get(node)??null;
+        else if(!placeholders.has(node))pinned.placeholder=null;
+        else if(pinned.placeholder&&pinned.placeholder!==placeholders.get(node))return 'failed';
         if(states[i]==='ready')pinned.pendingTray=undefined;
         if(desktop&&!repeated&&node.matches(desktopFile)&&states[i]==='waiting'){
           const remove=$('button[aria-label]',node);
@@ -2665,9 +2817,13 @@
       // A filename alone is insufficient. The guest photo picker uses a
       // dedicated preview instead of an upload status.
       if(!states.every(state=>state==='ready'))return unresolved;
-      if(desktop&&nativeSubmit(e)?.matches(':disabled,[aria-disabled=true]'))return 'waiting';
       if(!chips.every((p,i)=>fileNameMatches(p,files[i])))return 'failed';
       if(repeated&&selected.length!==files.length)return 'failed';
+      // Before the first handoff, allow the signed-in page to commit its
+      // preview. A later disabled button while accepting text isn't a lost
+      // file. Recheck the chip identities above and the button at click time.
+      if(desktop&&!verified&&nativeSubmit(e)?.matches(':disabled,[aria-disabled=true]'))return 'waiting';
+      verified=true;
       return 'ready';
     };
   }
@@ -2957,9 +3113,19 @@
   function syncComposer(){
     const e=editor();
     syncMics();
-    if(!e||!composer||!nativeOpen&&!voice&&!pending&&(occupied(e)||nativeQuote(e))){
+    const held=!!(e&&composer&&!nativeOpen&&!voice&&!pending&&(occupied(e)||nativeQuote(e)||nativeMenu()));
+    const upload=stagedUpload;
+    const owner=held&&e&&upload?.editor===e&&upload.from===key&&upload.account===account&&
+      upload.version===tailVersion(turns)&&upload.audience===writerAudience&&upload.configuration===configState()&&
+      drafts.includes(upload.draft)&&upload.files===upload.draft.files&&upload.quote===upload.draft.quote&&
+      !unavailable(e)&&!populated(e)&&quoteMatches(e,upload.draft)&&hasAttachments(e)&&upload.check()!=='failed'?
+      upload.draft:undefined;
+    if(composerBlocked!==held||uploadOwner!==owner){
+      composerBlocked=held;uploadOwner=owner;updateControls();
+    }
+    if(!e||!composer||held){
       const message=!e||!composer?t('输入暂不可用，可继续写','Composer unavailable. Keep writing.'):
-        stagedUpload?.editor===e&&hasAttachments(e)&&!populated(e)&&stagedUpload.check()!=='failed'?
+        owner?
           t('发送已取消，可从原稿继续','Cancelled. Resume from the same draft.'):
         nativeQuote(e)?t('原输入框已有引用','Original composer contains a quote'):
         hasAttachments(e)?t('原输入框已有附件','Original composer contains attachments'):
@@ -3043,7 +3209,12 @@
       else voice.conflict=true;
       schedule();
     }
-    if(active&&!nativeInsert&&event.type==='input'&&event.target===editor())syncComposer();
+    if(active&&!nativeInsert&&event.type==='input'){
+      const field=event.target;
+      // The website may associate a picker outside the composer via form=.
+      // A selection or removal changes .files without a DOM mutation.
+      if(field===editor()||field instanceof HTMLInputElement&&field.type==='file')syncComposer();
+    }
     if((!active||nativeOpen)&&receipt&&event.target instanceof Node&&form(receipt.native).contains(event.target)
       &&(event.type==='submit'||event.isTrusted||content(receipt.native)))receipt=null;
   }
@@ -3070,6 +3241,17 @@
   // shared project in the sidebar says nothing about the current audience.
   const audienceKeys=['data-project-id','data-project-visibility','data-project-shared','data-project-access',
     'data-conversation-visibility','data-is-shared','data-audience','data-project-audience','data-shared-project'];
+  function scopeTarget(node:Element){
+    return node===html||node===document.body||!!main?.contains(node)&&
+      !node.closest('[data-app-shell-active-page=false],[data-message-author-role],[data-turn-transcript],#ds-sidebar');
+  }
+  // A→B→A can arrive as one observer batch. Read both ends of each
+  // mutation so a transient shared destination cannot reattach private drafts.
+  function priorExposure(name:string,old:string|null){
+    if(old===null)return false;
+    if(name==='data-project-id')return !!old&&'private:'+old!==(waitingProject||writerAudience);
+    return !/^(?:private|personal|only-me|owner-only)$/i.test(old)&&!(name.includes('shared')&&old==='false');
+  }
   function audience(){
     const surface=conversation();
     if(!surface)return '';
@@ -3186,10 +3368,10 @@
   }
   let sendAttempt=0;
   // Only release an untouched text transfer known to have started empty,
-  // with no submit, quote, attachment or competing native edit. Never use
+  // with no submit, quote, unverified file or competing native edit. Never use
   // undo here: the site's undo stack might already belong to someone else.
-  function releaseText(e:El,text:string,valid:()=>boolean){
-    if(!valid()||!boundComposer(e)||!sameInput(e,text)||hasAttachments(e)||nativeQuote(e)||
+  function releaseText(e:El,text:string,valid:()=>boolean,materials:()=>boolean){
+    if(!valid()||!boundComposer(e)||!sameInput(e,text)||!materials()||nativeQuote(e)||
        !text||unavailable(e)||e.querySelector('a,button,[contenteditable=false],img,video,iframe'))return;
     if(e instanceof HTMLTextAreaElement){
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(e,'');
@@ -3200,7 +3382,7 @@
     nativeInsert=true;composer?.setAttribute('data-td-insert','');
     try{
       e.focus({preventScroll:true});
-      if(document.activeElement!==e||!valid()||!boundComposer(e)||!sameInput(e,text)||hasAttachments(e)||nativeQuote(e))return;
+      if(document.activeElement!==e||!valid()||!boundComposer(e)||!sameInput(e,text)||!materials()||nativeQuote(e))return;
       const range=document.createRange();range.selectNodeContents(e);
       selection.removeAllRanges();selection.addRange(range);
       if(selection.toString()===text)document.execCommand('delete');
@@ -3249,6 +3431,10 @@
     }
     if($('.quote-choice',d.row)||d.filesMissing)return;
     const configuration=configState();
+    // A disabled native button loses keyboard focus immediately in Chromium.
+    // Move only the initiating draft's own send button back to its textarea.
+    if(shadow.activeElement===d.send)d.input.focus({preventScroll:true});
+    continueFrom=shadow.activeElement===d.input?d:undefined;
     pending=d;updateControls();
     // Keep a short-lived record of changes even if the site switches back
     // while its disabled native button is being rebuilt.
@@ -3256,16 +3442,49 @@
     const interrupt=()=>{interrupted=true};
     window.addEventListener('offline',interrupt);
     window.addEventListener('pagehide',interrupt);
-    const sameDestination=()=>destination===writerAudience&&destination===audience()&&version===tailVersion();
-    const monitor=new MutationObserver(()=>{
+    // Keep this cache for one manual attempt only. A mutation invalidates
+    // it synchronously via takeRecords, even before observer delivery.
+    let dirty=false,cachedVersion=version;
+    const transcript=new MutationObserver(()=>{dirty=true});
+    transcript.observe(main!,{subtree:true,childList:true,characterData:true,attributes:true,
+      attributeFilter:['data-message-id','data-transcript-key','data-accepted-prompt-id','data-turn',
+        'data-turn-id','data-message-role','data-message-author-role','data-response-for','aria-hidden','hidden','class','style']});
+    function sameDestination(final=false){
+      if(main!==conversation()||destination!==writerAudience||destination!==audience())return false;
+      if(transcript.takeRecords().length||dirty||final){cachedVersion=tailVersion();dirty=false}
+      return version===cachedVersion;
+    }
+    const settings=['data-model-selector','data-tool-mode','data-reasoning-selector','data-selected-reasoning-effort','aria-pressed'];
+    const accountKeys=['data-theme-account-id','data-theme-user-id','data-workspace-id','data-user-id','data-logged-out'];
+    const owner=form(e);
+    const last=snapshot.at(-1)!;
+    const inspect=(records:MutationRecord[])=>{
+      if(changed||!records.length)return;
+      changed=records.some(record=>{
+        const node=record.target as Element,attr=record.attributeName!;
+        if(record.oldValue===node.getAttribute(attr))return false;
+        if(attr==='data-message-id'||attr==='data-transcript-key'||attr==='data-accepted-prompt-id')
+          return last.user.contains(node)||last.answers.some(el=>el.contains(node));
+        if(settings.includes(attr))return !!node.closest(configSelector)||attr!=='aria-pressed'&&
+          (owner.contains(node)||!!node.closest('header'))&&!node.closest(selector);
+        if(accountKeys.includes(attr))return node===html||node===document.body||node===owner||
+          !!node.closest('[data-testid="accounts-profile-button"],[data-testid="profile-button"],#accounts-profile-button');
+        if(attr==='aria-modal')return node.id==='ds-sidebar';
+        if(attr==='inert'||attr==='data-app-shell-active-page')return node.contains(owner)||!!main&&node.contains(main);
+        if(attr==='data-conversation-id'||attr==='data-conversation'||attr==='data-temporary-chat')
+          return node.contains(owner)||node===main;
+        return audienceKeys.includes(attr)&&scopeTarget(node);
+      });
       if(!changed&&current())changed=!sameDestination()||configState()!==configuration;
-    });
-    monitor.observe(html,{subtree:true,attributes:true,attributeFilter:[...audienceKeys,
-      'data-message-id','data-transcript-key','data-accepted-prompt-id','data-model-selector',
-      'data-tool-mode','data-reasoning-selector','data-selected-reasoning-effort','data-workspace-id','data-user-id']});
-    const validDestination=()=>{
+    };
+    const monitor=new MutationObserver(inspect);
+    monitor.observe(html,{subtree:true,attributes:true,attributeOldValue:true,attributeFilter:[...audienceKeys,
+      ...settings,...accountKeys,'data-message-id','data-transcript-key','data-accepted-prompt-id','data-temporary-chat',
+      'data-conversation-id','data-conversation','data-app-shell-active-page','aria-modal','inert']});
+    const validDestination=(final=false)=>{
+      inspect(monitor.takeRecords());
       if(interrupted){if(current())notify(offline);return false}
-      if(!changed&&sameDestination())return true;
+      if(!changed&&sameDestination(final))return true;
       if(active&&key===from&&route()===from&&pending===d){
         const reason:Copy=['对话版本或发送范围已变化，未发送。请核对原对话。','Chat version or recipients changed. Not sent. Check the original chat.'];
         notify(reason);
@@ -3276,7 +3495,7 @@
     const previous=new Set(snapshot.map(x=>x.id));
     let release:(()=>void)|undefined,clicked=false;
     let owns:(()=>boolean)|undefined, gate:ReturnType<typeof TurndeckPage.changes>|undefined;
-    let cancelledText=false,sawSend=false;
+    let cancelledText=false,sawSend=false,checkedFiles:FileCheck|undefined;
     try {
       release=await claimSend(scope??from);
       if(!current())return;
@@ -3326,6 +3545,7 @@
           notify(cancelled?['已取消发送，草稿已保留。','Send cancelled. Draft kept.']:
             ['未能确认全部附件，未发送。','Could not verify all attachments. Nothing sent.']);return;
         }
+        checkedFiles=check;
         materialOK=()=>check()==='ready';
         fileStatus(d,['已添加','Attached']);
       }
@@ -3337,7 +3557,7 @@
         if(current())notify(['输入内容或材料有变化，未发送。','Input or attachments changed. Nothing sent.']);
         return;
       }
-      if(text&&!files?.length&&!quote)owns=TurndeckPage.watchInsertion(e);
+      if(text&&!quote)owns=TurndeckPage.watchInsertion(e);
       // Inserting must not leave the caret in the hidden site composer.
       if(document.activeElement===e||document.activeElement===document.body){
         if(prior instanceof HTMLElement&&visible(prior)&&!prior.matches(':disabled')&&prior.isConnected)
@@ -3363,10 +3583,11 @@
         const send=nativeSubmit(e);
         if(send)sawSend=true;
         if(!sawSend&&!files?.length&&performance.now()-started>1500)break;
-        if(sawSend&&owns&&!cancelText&&performance.now()-started>400){
+        if(sawSend&&(owns||checkedFiles&&!quote)&&!cancelText&&performance.now()-started>400){
           cancelText=()=>{cancelledText=true;gate?.stop()};
           dock.append(cancelUpload);updateControls();
         }
+        if(changed){validDestination();return}
         if(interrupted||!boundComposer(e)||!quoteMatches(e,d)||streaming()||configPending()||configState()!==configuration||!materialOK()||unavailable(e)
           ||(text?!sameInput(e,text):populated(e))||d.input.value!==text||!navigator.onLine)break;
         if(richText){
@@ -3374,9 +3595,9 @@
           if(!stagedText){stagedText=true;continue}
         }
         if(!send||isStop(send)||!visible(send)||send.matches(':disabled,[aria-disabled=true],[data-visually-disabled=true],[aria-busy=true],[data-loading=true]'))continue;
-        if(!validDestination())return;
+        if(!validDestination(true))return;
         if(cancelledText)break;
-        monitor.disconnect();gate.stop();gate=undefined;
+        monitor.disconnect();transcript.disconnect();gate.stop();gate=undefined;
         if(cancelText){cancelText=undefined;cancelUpload.remove()}
         owns?.();owns=undefined;
         d.awaitingDelivery=value;
@@ -3430,22 +3651,32 @@
     } catch {
       if(current())notify(clicked?unconfirmed:['未能附上全部内容，未发送。','Could not attach all content. Nothing sent.']);
     } finally {
-      monitor.disconnect();
+      monitor.disconnect();transcript.disconnect();
       window.removeEventListener('offline',interrupt);
       window.removeEventListener('pagehide',interrupt);
       gate?.stop();
       const untouched=owns?.();
       if(attempt===sendAttempt && pending===d){
         cancelText=undefined;
-        if(untouched&&!clicked&&sawSend&&current()&&!changed&&!streaming()&&destination===audience()){
-          try{releaseText(e,text,()=>current()&&destination===writerAudience&&version===tailVersion()&&
-            configState()===configuration&&!streaming())}catch{/* An unverified native edit stays available for review. */}
+        if(!clicked&&sawSend&&(untouched||!text)&&!quote&&current()&&!changed&&!streaming()&&destination===audience()){
+          const safe=()=>current()&&boundComposer(e)&&destination===writerAudience&&destination===audience()&&
+            configState()===configuration&&version===tailVersion()&&!streaming();
+          const imported=checkedFiles;
+          const materials=()=>imported?imported()==='ready':!hasAttachments(e);
+          try{
+            if(untouched)releaseText(e,text,safe,materials);
+            // Do not delete website uploads. Only this draft can reuse the
+            // verified import after a deliberate cancellation, never on a timer.
+            if(cancelledText&&files&&imported&&safe()&&!populated(e)&&!nativeQuote(e)&&
+              fileChips(e).length===files.length&&imported()!=='failed')
+              stagedUpload={draft:d,editor:e,check:imported,configuration,version,from,account:user,audience:destination,files,quote};
+          }catch{/* An unverified native edit stays available for review. */}
         }
         // Expose the safe action immediately after an unverified upload.
         // Do not scroll the reader or pull focus from another draft.
         if(clicked&&files?.length&&current()&&needsReview(d)&&!deliveryReview)
           offerReview(d,from,text,false);
-        abortUpload=undefined;pending=null;
+        abortUpload=undefined;pending=null;continueFrom=undefined;
         if(files?.length)fileStatus(d,clicked?['待核对','Check delivery']:['未发送','Not sent']);
         updateControls();if(active)syncComposer();
       }
@@ -3459,7 +3690,7 @@
 
   type Card = {
     card:El; row:HTMLButtonElement; heading:El; expand:HTMLButtonElement;
-    index:number; question:string; hit:[number,number]|null; measured:number;
+    index:number; question:string; hits:Span[]; preview?:Span; measured:number;
   };
   function createCard(id:string,index:number):Card {
     const card=create('div','card');
@@ -3469,24 +3700,29 @@
     row.type='button';row.dataset.tdTurn=id;row.dir='auto';
     row.append(heading);
     row.onclick=()=>{
-      beforeSearch=undefined;
-      selectQuestion(id,searchTerm());
-      if(narrow){resetSearch();setPanel(false)}
+      const at=foundHits.findIndex(m=>m.id===id);
+      if(at!==-1)goToMatch(at);
+      else{
+        atMatch=-1;
+        if(id!==selected){rememberPosition();choose(id)}
+        if(narrow)setPanel(false);
+        if(foundHits.length)markAnswers();
+      }
     };
     const expand=create('button','expand');
     expand.append(t('展开','More'),glyph('M6 9l6 6 6-6'));
     expand.dataset.tdExpand='';expand.hidden=true;
     expand.setAttribute('aria-controls',heading.id);
     expand.setAttribute('aria-expanded','false');
-    const item:Card={index,row,heading,card,expand,question:'',hit:null,measured:0};
+    const item:Card={index,row,heading,card,expand,question:'',hits:[],measured:0};
     expand.onmousedown=event=>{
-      if(event.button===0&&item.hit&&shadow.activeElement===query)event.preventDefault();
+      if(event.button===0&&item.hits.length&&shadow.activeElement===query)event.preventDefault();
     };
     expand.onclick=()=>{
       const full=!card.classList.contains('full');
       const box=nav.getBoundingClientRect();
       setExpanded(item,full);
-      if(item.hit)paintMatch(item);
+      paintMatch(item);
       card.classList.toggle('tall',full&&card.offsetHeight>nav.clientHeight-16);
       const after=card.getBoundingClientRect();
       // Only the chevron animates. Keep both the disclosure and adjacent click targets
@@ -3494,7 +3730,7 @@
       if(after.top<box.top)nav.scrollTop+=after.top-box.top-8;
       else if(full&&after.bottom>box.bottom)
         nav.scrollTop+=Math.min(Math.max(0,after.top-box.top-8),after.bottom-box.bottom+8);
-      if(full&&item.hit)revealHit(card);
+      if(full&&item.hits.length)revealHit(card);
       if(!full)resumeNearby();
       updateUnread();
     };
@@ -3507,33 +3743,46 @@
     expand.setAttribute('aria-expanded',String(full));
     expand.firstChild!.nodeValue=full?t('收起','Less'):t('展开','More');
   }
-  function measureCards() {
+  function measureCards(drag=false) {
     if(!active||!panelOpen)return;
     // A streaming answer or a draft growing by one line need not reflow every card.
     const metric=nav.clientWidth-2*parseFloat(getComputedStyle(nav).paddingLeft);
     const dirty=[...rows.values()].filter(r=>!r.card.hidden&&r.measured!==metric&&!deferredCards.has(r.card));
     if(!dirty.length)return;
     const full=dirty.map(({card})=>card.classList.contains('full'));
+    // A collapsed question already longer than three lines cannot fit by
+    // shrinking the same column. Keep its live text, marks and disclosure.
+    const clippedBefore=dirty.map((item,i)=>drag&&!full[i]&&!!item.preview&&metric<item.measured);
+    const font=getComputedStyle(dirty[0].row);
+    if(measure)measure.font=font.fontSize+' '+font.fontFamily;
+    const room=metric-parseFloat(font.paddingLeft)-parseFloat(font.paddingRight)-62;
     const anchor=nav.scrollTop;
-    for(const item of dirty){
+    for(const [i,item] of dirty.entries()){
+      if(clippedBefore[i])continue;
       item.card.classList.remove('clipped','full');
-      if(item.hit)item.heading.textContent=item.question;
+      if(item.hits.length||item.preview){
+        item.heading.classList.remove('short');item.heading.textContent=item.question;
+      }
     }
-    const clipped=dirty.map(({heading})=>heading.scrollHeight>heading.clientHeight+1);
+    const clipped=dirty.map(({heading},i)=>clippedBefore[i]||heading.scrollHeight>heading.clientHeight+1);
     dirty.forEach((item,i)=>{
       item.measured=metric;
       if(!clipped[i]&&shadow.activeElement===item.expand)item.row.focus({preventScroll:true});
       item.expand.hidden=!clipped[i];
       item.card.classList.toggle('clipped',clipped[i]);
       if(full[i])setExpanded(item,clipped[i]);
-      if(item.hit)paintMatch(item);
+      const previous=item.preview;
+      item.preview=clipped[i]?preview(item,room):undefined;
+      if(clippedBefore[i]&&previous&&previous[0]===item.preview?.[0]&&previous[1]===item.preview[1])return;
+      if(previous||item.preview||item.hits.length)paintMatch(item);
     });
     updateLongCards();
     nav.scrollTop=anchor;
   }
   function updateLongCards(){
-    const limit=nav.clientHeight-16;
     const cards=all('.card.full:not([hidden])',nav);
+    if(!cards.length)return;
+    const limit=nav.clientHeight-16;
     const tall=cards.map(card=>$('.turn span',card)!.offsetHeight+24>limit);
     cards.forEach((card,i)=>card.classList.toggle('tall',tall[i]));
   }
@@ -3560,10 +3809,12 @@
         if(!card||card.hidden)continue;
         const rect=card.getBoundingClientRect();
         if(rect.top<box.bottom-22&&rect.bottom>box.top+22)continue;
+        newest.dataset.target=id;
         text=rect.bottom<=box.top+22?t('上方有新回答','New reply above'):t('下方有新回答','New reply below');
         break;
       }
     }
+    if(!text)delete newest.dataset.target;
     newest.hidden=!text;
     if(newest.textContent!==text)newest.textContent=text;
   }
@@ -3616,7 +3867,6 @@
         }
       }
     }
-    if(currentPassage&&currentPassage.id!==selected)clearPassages();
     const batch=!rows.size?document.createDocumentFragment():null;
     // Mount every real button immediately. Only measure disclosures near
     // the opening question or the top of a long list on the first paint.
@@ -3636,6 +3886,10 @@
       else if(nav.children[i]!==card)nav.insertBefore(card,nav.children[i]||null);
       if(parts.question!==question) {
         resumeCard(card);parts.question=question;heading.textContent=question;parts.measured=0;remeasure=true;
+        for(const j of [i-1,i+1]){
+          const neighbor=rows.get(turns[j]?.id);
+          if(neighbor?.preview)neighbor.measured=0;
+        }
       }
       if(batch&&turns.length>near*3&&i>=near&&Math.abs(i-origin)>near){
         card.classList.add('deferred');deferredCards.add(card);
@@ -3653,10 +3907,11 @@
         else row.removeAttribute('aria-description');
       }
     });
-    if(batch)nav.insertBefore(batch,empty);
+    if(batch)nav.append(batch);
     const title=turns.find(x=>x.id===selected)?.question??'';
     if(pickText.textContent!==title)pickText.textContent=title;
-    if(remeasure||query.value.trim()){filterQuestions();measureCards()}
+    if(remeasure)measureCards();
+    if(query.value.trim())updateSearch();
     if(anchor && !anchor.card.hidden)nav.scrollTop+=anchor.card.getBoundingClientRect().top-anchor.top;
     if(focus)revealSelected();
     updateUnread();
@@ -3689,53 +3944,47 @@
     if(!awaiting.hidden)awaiting.textContent=view?.answers===tail?.answers&&waitingForAnswer
       ? waitingLabel() : t('暂未收到回答，请检查原对话。','No reply yet. Check the original chat.');
   }
-  let currentPassage:{id:string;term:RegExp;index:number;count:number}|undefined;
   const passages=create('div','passages'),ordinal=create('output');
   const prevPassage=button(['上一处匹配','Previous match'],'M6 15l6-6 6 6',()=>stepPassage(-1));
   const nextPassage=button(['下一处匹配','Next match'],'M6 9l6 6 6-6',()=>stepPassage(1));
   passages.append(prevPassage,ordinal,nextPassage);
   function mountPassages(){
-    if(narrow)pencil.before(passages);
-    else dock.prepend(passages);
+    const parent=narrow&&!panelOpen?bar:search;
+    if(passages.parentElement!==parent)parent.insertBefore(passages,parent===bar?pencil:clearSearch);
   }
   function clearPassages(){
-    currentPassage=undefined;passages.remove();
-    CSS.highlights?.delete('turndeck-passage');
+    clearTimeout(findTimer);findTimer=0;foundHits=[];atMatch=-1;passages.remove();
+    CSS.highlights?.delete('turndeck-passage');CSS.highlights?.delete('turndeck-results');
   }
   function stepPassage(direction:number){
-    if(!currentPassage||currentPassage.id!==selected)return;
-    const {term,count,index}=currentPassage;
-    const turn=turns.find(t=>t.id===selected);
-    let at=(index+direction+count)%count;
-    let result=findPassage(turn,term,at);
-    if(result&&result.count!==count){
-      at=(index+direction+result.count)%result.count;
-      result=findPassage(turn,term,at);
+    updateSearch();
+    const count=foundHits.length;
+    if(count)goToMatch(atMatch<0?(direction>0?0:count-1):(atMatch+direction+count)%count);
+  }
+  function goToMatch(index:number){
+    const hit=foundHits[index],item=hit&&rows.get(hit.id);
+    if(!item)return;
+    const answer=hit.part==='answer';
+    if(answer&&!hit.range?.startContainer.isConnected){updateSearch();return}
+    atMatch=index;
+    if(!panelOpen&&(!narrow||!answer))setPanel(true);
+    if(panelOpen)revealCard(item);
+    if(hit.id!==selected){rememberPosition();choose(hit.id)}
+    if(!answer&&!item.card.classList.contains('full')&&item.card.classList.contains('clipped')){
+      const mark=$('mark[data-at="'+hit.at+'"]',item.heading);
+      const rect=mark?.getBoundingClientRect(),limit=(mark?.closest('.lead')||item.heading).getBoundingClientRect();
+      if(!mark||!rect||rect.bottom>limit.bottom+1||rect.top<limit.top-1||
+          mark.textContent?.length!==item.hits[hit.at][1]-item.hits[hit.at][0]){
+        setExpanded(item,true);paintMatch(item);updateLongCards();revealCard(item);
+      }
     }
-    if(result?.range)showPassage(term,at,result.count,result.range);
-    else clearPassages();
-  }
-  function showPassage(term:RegExp,index:number,count:number,match:Range){
-    if(!scroller||!match.startContainer.isConnected||match.collapsed)return;
-    const box=match.getBoundingClientRect(),view=scroller.getBoundingClientRect();
-    if(!box.height)return;
-    pauseFollow();
-    scroller.scrollTop+=box.top-view.top-Math.min(140,view.height*.28);
+    if(answer&&narrow&&panelOpen)setPanel(false);
+    markAnswers();
+    if(!answer){revealHit(item.card);return}
+    const box=hit.range!.getBoundingClientRect(),view=scroller?.getBoundingClientRect();
+    if(!box.height||!scroller||!view)return;
+    pauseFollow();scroller.scrollTop+=box.top-view.top-Math.min(140,view.height*.28);
     rememberPosition();
-    if(typeof Highlight!=='undefined')CSS.highlights?.set('turndeck-passage',new Highlight(match));
-    currentPassage={id:selected,term,index,count};
-    if(count>1){
-      ordinal.textContent=(index+1)+' / '+count;
-      if(!passages.isConnected)mountPassages();
-    }else passages.remove();
-  }
-  function selectQuestion(id:string,term?:RegExp|null){
-    const result=term&&findPassage(turns.find(t=>t.id===id),term,0);
-    if(!result&&id===selected){clearPassages();return}
-    rememberPosition();
-    clearPassages();
-    if(id!==selected)choose(id);
-    if(result&&result.range)showPassage(term,0,result.count,result.range);
   }
   function choose(id:string) {
     if(!active||!scroller)return;
@@ -3870,6 +4119,7 @@
     else if(!panelOpen)setPanel(true);
   }
   let compactFocus:HTMLButtonElement|undefined;
+  let splitBounds:{left:number;overlay:number;max:number;viewport:number}|undefined;
   function geometry() {
     const area=main&&layout(main);
     if(!area)return false;
@@ -3887,12 +4137,13 @@
       }
     }
     const composing=compact&&compactWriting&&!panelOpen;
-    const movePassages=narrow!==compact&&passages.isConnected;
+    const movePassages=passages.isConnected;
     narrow=compact;
     host.toggleAttribute('data-narrow',compact);
     html.style.setProperty('--td-top',top+'px');
     // A floating native sidebar may cover the left part of a full-width main.
     const overlay=useDoc?0:Math.max(0,left-Math.round(main!.getBoundingClientRect().left));
+    splitBounds=!narrow&&panelOpen?{left,overlay,max,viewport:innerWidth}:undefined;
     // Leave a real gutter for Restore when collapsed. It must not intercept
     // a click on a citation, heading or link at the edge of the answer.
     scroller!.style.setProperty('--td-space',(overlay+(narrow?0:panelOpen?width:46))+'px');
@@ -3960,6 +4211,13 @@
     if(active&&scroller)restorePosition();
     return true;
   }
+  function revealCard(item:Card){
+    resumeCard(item.card);measureCards();
+    const box=nav.getBoundingClientRect(),card=item.card.getBoundingClientRect();
+    if(card.top<box.top+6||card.bottom>box.bottom-6)
+      nav.scrollTop+=card.top-box.top-Math.max(6,(box.height-card.height)/2);
+    resumeNearby();
+  }
   function revealSelected(){
     if(panelOpen)rows.get(selected)?.card.scrollIntoView({block:'nearest'});
   }
@@ -3992,10 +4250,23 @@
       if(hit)return {card:hit,y:hit.getBoundingClientRect().top-box.top};
     }
   }
-  function reflowColumns(){
+  function reflowColumns(drag=false){
+    const bounds=splitBounds;
     const anchor=listAnchor();
-    if(!geometry()){closeReader(false);return}
-    measureCards();
+    // The divider changes only the two column widths. Keep the offset on
+    // the scroll container (a non-inherited property), so every pointer
+    // move need not restyle the full history or remeasure the native page.
+    if(drag&&active&&panelOpen&&!narrow&&scroller?.isConnected&&bounds&&bounds.viewport===innerWidth){
+      const width=Math.round(Math.min(bounds.max,customWidth));
+      if(handle.getAttribute('aria-valuenow')===String(width))return;
+      scroller.style.setProperty('--td-space',bounds.overlay+width+'px');
+      if(nativeOpen)html.style.setProperty('--td-input-left',bounds.left+width+'px');
+      aside.style.width=width+'px';
+      awaiting.style.left=bounds.left+width+30+'px';
+      handle.setAttribute('aria-valuenow',String(width));
+      restorePosition();
+    }else if(!geometry()){closeReader(false);return}
+    measureCards(drag);
     for(const d of drafts)size(d.input);
     const focused=drafts.find(d=>d.input===shadow.activeElement);
     if(focused)focusDraft(focused);
@@ -4006,6 +4277,7 @@
     updateUnread();
   }
   function resizeReader(){
+    if(host.hasAttribute('data-covered')||navigationActive()){schedule();return}
     // On a resize the old pane width can briefly leave no room.
     // Measure the current dock before deciding whether to relinquish the page.
     if(active&&workPanel) {
@@ -4189,6 +4461,7 @@
       else rows.get(selected)?.row.focus({preventScroll:true});
     }
     scroller.addEventListener('scroll',rememberPosition,{passive:true});
+    scroller.addEventListener('scrollend',finishReading,{passive:true});
     if(scroller.scrollTop>0){appliedScroll=-1;rememberPosition()}
     revealSelected();
     updateControls();
@@ -4234,10 +4507,10 @@
     if(!active)return;
     composerSize.disconnect();nativeOpen=false;
     endPrint();sharedLabel=undefined;clearQuoteChoice();
-    dismissReview();pauseFollow();storePlace();clearTimeout(placeTimer);
+    dismissReview();pauseFollow();flushReading();
     if(pending&&receipt&&main)reconcile(collect(main));
-    rememberPosition();
     scroller?.removeEventListener('scroll',rememberPosition);
+    scroller?.removeEventListener('scrollend',finishReading);
     appliedScroll=-1;
     followOriginal=focus;
     for(const card of deferredCards)resumeCard(card);
@@ -4277,6 +4550,7 @@
     }
     if(focus){void view(false);entry.focus({preventScroll:true})}
     // Keep the editors alive for undo and re-entry, off the page tree.
+    continueFrom=undefined;composerBlocked=false;uploadOwner=undefined;
     cancelText?.();cancelText=undefined;abortUpload=undefined;stagedUpload=undefined;cancelUpload.remove();
     scopeNotice.remove();write.remove();
     main=scroller=composer=null;
@@ -4375,10 +4649,18 @@
         turns=[];drafts=[];rows.clear();unseen.clear();positions.clear();
         newest.hidden=empty.hidden=true;
         pickText.textContent=query.value='';
-        group.replaceChildren();dock.replaceChildren(actions);nav.replaceChildren(empty);
+        group.replaceChildren();dock.replaceChildren(actions);nav.replaceChildren();
       }
       const e=editor();
       const m=conversation();
+      const covered=host.hasAttribute('data-covered');
+      if(navigationActive(m,e)){
+        host.toggleAttribute('data-covered',true);return;
+      }
+      if(covered){
+        host.removeAttribute('data-covered');
+        if(active&&m===main&&scroller?.isConnected)reflowColumns();
+      }
       // Recording controls must remain accessible until the site finishes.
       if(voice)checkVoice(voice);
       if(!nativeOpen&&!voice&&e&&dictating(e)){mayResume=false;closeReader(false);entry.hidden=true;return}
@@ -4469,10 +4751,6 @@
         const last=next.at(-1)!,prior=turns.at(-1);
         const appended=!!prior&&!rows.has(last.id)&&(next.at(-2)?.id===prior.id||
           !!last.shared&&next.some(x=>x.id===prior.id));
-        if(query.value.trim()&&prior&&prior.id!==last.id){
-          const start=next.findIndex(turn=>turn.id===prior.id);
-          if(start>=0)for(const turn of next.slice(start+1))received.add(turn.id);
-        }
         const arrived=last.id===prior?.id&&prior.response!=='ready';
         const reset=replaceTurns(next);
         if(last.response!=='ready'||reading(last))unread(last,false);
@@ -4527,7 +4805,7 @@
     const next=replySnapshot(tail);
     if((!next.text||next.text===leftReply.text)&&next.materials<=leftReply.slots)return;
     leftReply=undefined;
-    unread(tail,true);syncOutside();
+    unread(tail,true);
     updateUnread();
   }
   const streamObserver=new MutationObserver(records=>{
@@ -4566,9 +4844,15 @@
       const node=record.target instanceof Element?record.target:record.target.parentElement;
       if(!node)continue;
       const attr=record.attributeName;
-      if(active&&attr&&audienceKeys.includes(attr)&&write.isConnected&&writerAudience!==audience())syncAudience();
+      if(active&&attr&&audienceKeys.includes(attr)&&scopeTarget(node)){
+        if(priorExposure(attr,record.oldValue)){
+          writerAudience='';waitingProject=undefined;stagedUpload=undefined;
+          syncAudience();
+        }else if(write.isConnected&&writerAudience!==audience())syncAudience();
+      }
       if(deliveryReview&&(node===html||node.closest(configSelector)||attr==='data-user-id'||attr==='data-workspace-id'))dismissReview();
-      if(node===html){schedule();continue}
+      if(node===html||attr==='inert'||attr==='aria-modal'||node.id==='ds-sidebar'&&
+         (attr==='role'||node.getAttribute('aria-modal')==='true')){schedule();continue}
       if(attr&&(node===workPanel||node.hasAttribute('data-app-shell-pane-frame')||
         attr==='data-viewer-placement'||attr==='data-artifact-panel'||node.matches('[data-testid="canvas-panel"],[data-testid="file-viewer"]'))){
         schedule();continue;
@@ -4582,6 +4866,7 @@
       // only the transition to actual content, not every subsequent token.
       const waiting=tail?.response==='waiting'&&tail.assistant?.contains(node);
       if(record.type==='characterData'){
+        if(active&&node.closest(selector))scheduleFind();
         if(waiting||node.closest(configSelector))schedule();
         if(active && node.closest('[data-user-message-bubble],[data-turn="user"],[data-message-author-role="user"],[data-message-role="user"]'))schedule();
         continue;
@@ -4604,7 +4889,7 @@
       // results. Use the same message membership as the visible reader.
       const turn=active && record.type==='childList' && node.closest<El>(selector);
       if(turn && answerNodes.has(turn)){
-        checkReplacement(node,record);
+        checkReplacement(node,record);scheduleFind();
         if(!waiting&&![...record.addedNodes,...record.removedNodes].some(child=>child instanceof Element &&
           (child.matches(structural) || child.querySelector(structural))))continue;
       }
@@ -4612,11 +4897,11 @@
     }
   });
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
-    attributeFilter:[...audienceKeys,'aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
+    attributeFilter:[...audienceKeys,'inert','role','form','aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
       'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
       'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','hidden','aria-hidden','style','class','data-conversation-id','data-conversation']});
   if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
-  observer.observe(html,{childList:true,attributes:true,attributeFilter:[...audienceKeys,'class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});
+  observer.observe(html,{childList:true,attributes:true,attributeOldValue:true,attributeFilter:[...audienceKeys,'class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});
   // SPA history changes can arrive before (or without) a DOM mutation.
   function onNavigation(){
     if(key!==route()){
@@ -4679,7 +4964,7 @@
   document.addEventListener('focusin',dismissMenu,listen);
   shadow.addEventListener('focusin',dismissMenu,listen);
   document.addEventListener('keydown',event=>{
-    if(!active||event.key!=='Escape'||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
+    if(!active||host.hasAttribute('data-covered')||event.key!=='Escape'||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
     if(nativeOpen&&(composer?.contains(event.target as Node)||nativeMenu()))return;
     if(!choices.hidden){menu(false);more.focus()}
     else if(panelOpen&&!search.hidden)clearSearch.click();

@@ -65,10 +65,14 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await root.locator('.send').click();
   await turns.nth(2).waitFor();
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[['照原文提问','有一段可以引用的文字']]);
-  await root.locator('[data-td-add]').waitFor();
-  assert.equal(await root.locator('textarea:visible').count(),0);
-  await root.locator('[data-td-add]').click();
-  await root.locator('textarea:visible').fill('新稿不能丢');
+  // I110: an accepted prompt leaves a writable draft even while its
+  // answer is pending. Type without activating Add or refocusing.
+  const ready=root.locator('textarea:visible');
+  await eventually(async()=>await ready.count()===1&&await ready.evaluate(t=>
+    !t.value&&!t.disabled&&!t.readOnly&&t.getRootNode().activeElement===t),'Continue as soon as the prompt is accepted');
+  assert.equal(await root.locator('[data-td-add]').isVisible(),false);
+  await p.keyboard.insertText('新稿不能丢');
+  assert.equal(await ready.inputValue(),'新稿不能丢');
   await p.evaluate(()=>{
     const item=fixture.result.querySelector('[data-transcript-key^="response"]');
     item.dataset.transcriptKey='assistant-1';item.firstChild.dataset.chatgptAssistantResponse='';

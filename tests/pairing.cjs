@@ -102,10 +102,10 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   await eventually(async()=>await marks.count()===2,'Shared growth reflects on both cards');
   await root.locator('.more').click();await root.locator('.search-action').click();
   const filter=root.locator('.search input');await filter.fill('only-shared-match');
-  await eventually(async()=>await root.locator('.turn:visible').count()===1,'One shared match only');
-  assert.equal(await root.locator('.outside').textContent(),'');
+  await eventually(async()=>await root.locator('.turn.matched').count()===1,'One shared match only');
+  assert.equal(await root.locator('.outside').count(),0);
   await filter.fill('补充条件');
-  await eventually(async()=>await root.locator('.turn:visible').count()===2,'Keep both matching prompts');
+  await eventually(async()=>await root.locator('.turn.matched').count()===2,'Keep both matching prompts');
   await b.click();assert.equal(await marks.count(),0);
   await root.locator('.clear-search').click();
   await page.evaluate(()=>{

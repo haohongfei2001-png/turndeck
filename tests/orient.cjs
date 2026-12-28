@@ -25,14 +25,14 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   assert.ok((await last.boundingBox()).y>=(await nav.boundingBox()).y);
   await root.locator('.more').click();await root.locator('.search-action').click();
   await query.fill('请继续');
-  const results=nav.locator('.card:visible .turn');
+  const results=nav.locator('.turn.matched');
   assert.equal(await results.count(),2);
   assert.match(await results.first().textContent(),/海面的反光/);
   assert.match(await results.last().textContent(),/山谷里的雾/);
   await results.last().focus();await roundTrip();
-  assert.ok(await focused(results.last()),'Filtering out the selection must not lose focus');
-  await nav.locator('.card:visible .expand').last().click();
+  assert.ok(await focused(results.last()),'Search preserves the focused result');
+  await nav.locator('.card:has(.matched) .expand').last().click();
   assert.equal(await results.last().textContent(),questions[1]);
   assert.equal(await turns.first().getAttribute('aria-current'),'true');
-  console.log('PASS · visible question focus across compact layouts and distinct search excerpts');
+  console.log('PASS · visible question focus across compact layouts and distinct long-question endings');
 };
