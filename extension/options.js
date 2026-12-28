@@ -1,48 +1,94 @@
-const check=document.querySelector('input'),clear=document.querySelector('button'),statusText=document.querySelector('output');
+'use strict';
+const by=id=>document.getElementById(id);
+const check=by('save'),clear=by('clear'),layout=by('layout'),statusText=document.querySelector('output');
 const zh=/^zh/i.test(navigator.language);
 if(!zh){
   document.documentElement.lang='en';
-  document.title='Turndeck · Local recovery';
-  document.querySelector('h1').textContent='Local recovery';
-  document.querySelector('label').lastChild.textContent='Keep unsent drafts in this browser';
-  document.querySelector('#retention').textContent='Drafts in regular chats are kept for 7 days after the last edit.';
-  document.querySelector('#policy').textContent='When this is off, new and edited drafts are lost when you reload or close the page. Editing a saved draft removes its old copy. Unchanged drafts keep their original expiry dates. Turning this back on saves only new drafts.';
-  document.querySelector('h2').textContent='Clear recovery data';
-  document.querySelector('#scope').textContent='Remove Turndeck drafts and reading positions for all accounts in this browser profile. ChatGPT conversations and other devices are unaffected.';
-  clear.textContent='Clear local data…';
-  document.querySelector('#warning').textContent='After clearing, open pages keep your input but stop saving. Copy anything you need before reloading.';
+  document.title='Turndeck · Settings';
+  const copy={
+    title:'Settings', layoutLabel:'Next conversation', original:'Original view', split:'Split view',
+    layoutHelp:'Remembers your latest choice. Changes here leave open pages alone. Start new chats in ChatGPT as usual.',
+    saveLabel:'Keep unsent drafts in this browser',
+    retention:'Drafts in regular chats are kept for 7 days after the last edit. Only attachment counts are saved. Add files again after reopening.',
+    policy:'When off, new and edited drafts stay on this page only. Editing a saved draft removes its old copy. Other drafts expire as scheduled. Turning this back on saves only new drafts.',
+    data:'Local recovery data', scope:'Deleting a chat in ChatGPT may leave local copies. Clear drafts and reading positions for all accounts in this browser profile. Chats and preferences are unaffected.',
+    clear:'Clear recovery data…', warning:'After clearing, open pages stop saving. Copy anything you need before reloading.',
+    guide:'Using Turndeck and privacy', begin:'Getting started',
+    start:'Open an existing chat or ask a question. Choose “Read by question” or use the extension icon. Select a question to read its answer. Draft several questions and send one at a time. To leave, choose “Restore conversation” under More.',
+    privacy:'What stays on this device',
+    local:'Turndeck runs only on chatgpt.com and uses browser storage. Regular drafts may include text and quotes. Reading positions are kept separately for 30 days. Guest, temporary and private chats do not use regular long-term recovery. ChatGPT handles sending.',
+    update:'Reconnecting, updating or removing',
+    recover:'Save important drafts, quotes and files separately. Check that Turndeck is enabled and allowed on chatgpt.com before refreshing. Update in the same folder and reload the extension. Disable or remove it in the browser’s extension manager. Local copies cannot be restored after removal.'
+  };
+  for(const [id,text] of Object.entries(copy))by(id).textContent=text;
 }
-let prefs;
+const version=chrome.runtime.getManifest?.().version_name;
+if(version)by('version').textContent=(zh?'版本 ':'Version ')+version;
+let prefs,busy=false,dirty=false;
 async function apply(op){
-  // Native disabled controls lose focus. Preserve keyboard navigation across a quick acknowledgement.
+  if(busy){dirty=true;return}
+  busy=true;
   let focus=document.querySelector(':focus-visible');
   const release=()=>{focus=null};
   addEventListener('pointerdown',release,true);
   addEventListener('keydown',release,true);
-  check.disabled=clear.disabled=true;
-  statusText.textContent='';
+  const controls=[check,clear,layout];
+  for(const el of controls)el.disabled=true;
+  if(op!=='status'){
+    statusText.removeAttribute('data-cleared');
+    statusText.textContent='';
+  }
+  let timer;
   try{
-    const next=await chrome.runtime.sendMessage({op,enabled:check.checked,epoch:prefs?.epoch});
-    if(!next)throw Error();
+    const next=await Promise.race([
+      chrome.runtime.sendMessage({op,enabled:check.checked,epoch:prefs?.epoch,split:layout.value==='split'}),
+      new Promise(resolve=>{timer=setTimeout(resolve,4000)})
+    ]);
+    if(typeof next?.enabled!=='boolean'||typeof next.epoch!=='string')throw Error();
     prefs=next;
     check.checked=next.enabled;
+    if(typeof next.split==='boolean')layout.value=next.split?'split':'original';
     document.documentElement.setAttribute('data-ready','');
+    if(statusText.hasAttribute('data-error'))statusText.textContent='';
+    statusText.removeAttribute('data-error');
+    if(op==='clear')statusText.setAttribute('data-cleared','');
     if(op==='clear')statusText.textContent=zh?'已清除恢复数据。':'Recovery data cleared.';
-    check.disabled=clear.disabled=false;
-    if((focus===check||focus===clear)&&document.activeElement===document.body&&document.hasFocus())
-      focus.focus({preventScroll:true});
+    if(op==='layout'||op==='retention')statusText.textContent=zh?'设置已保存。':'Settings saved.';
+    for(const el of controls)el.disabled=false;
+    if(controls.includes(focus)&&document.activeElement===document.body&&document.hasFocus())focus.focus({preventScroll:true});
   }catch{
     document.documentElement.removeAttribute('data-ready');
+    layout.selectedIndex=-1;
     statusText.setAttribute('data-error','');
     statusText.textContent=zh?'无法核实设置，请重新加载此页。':'Unable to verify settings. Reload this page.';
   }finally{
+    clearTimeout(timer);
     removeEventListener('pointerdown',release,true);
     removeEventListener('keydown',release,true);
+    busy=false;
+    if(dirty){dirty=false;void apply('status')}
   }
 }
+layout.onchange=()=>void apply('layout');
 check.onchange=()=>void apply('retention');
 clear.onclick=()=>{
   if(confirm(zh?'清除此浏览器中所有账号的 Turndeck 恢复数据？此操作无法撤销。':
     'Clear Turndeck recovery data for all accounts in this profile? This cannot be undone.'))void apply('clear');
 };
+// Hidden settings tabs must not receive every draft edit as a storage event.
+// Re-read just the preferences on return, including changes in another window.
+function onPreference(changes){
+  if(changes.split||changes.recovery)void apply('status');
+}
+function watch(){
+  const event=chrome.storage?.local?.onChanged;
+  if(!event)return;
+  if(document.hidden)event.removeListener(onPreference);
+  else event.addListener(onPreference);
+}
+document.addEventListener('visibilitychange',()=>{
+  watch();
+  if(!document.hidden)void apply('status');
+});
+watch();
 void apply('status');

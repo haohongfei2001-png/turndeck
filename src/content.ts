@@ -18,7 +18,8 @@
     assistant?: El; segments?: El[]; shared?: Turn[]; ambiguous?: boolean; response?: 'waiting'|'ready'|'failed'};
   type Draft = {originalOnly?:boolean;storageId:string;pageOnly?:boolean;awaitingDelivery?:string;expires:number; quote?:Quote|null; source?:QuoteSource; files?:File[]|null; filesMissing?:number; order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
   type Policy={epoch:string;prior?:string;enabled:boolean;erased?:string;clear?:boolean};
-  type PolicyListener=(message:Policy&{op:string},sender:{id?:string;tab?:unknown})=>void;
+  type PolicyListener=(message:Policy&{op:string;from?:string;token?:string},
+    sender:{id?:string;tab?:unknown;url?:string},respond:(reply:unknown)=>void)=>void;
   type Session = {id?:string; onMessage?:{addListener(fn:PolicyListener):void;removeListener(fn:PolicyListener):void}; sendMessage(message: unknown): Promise<unknown>};
   const runtime = (globalThis as typeof globalThis & {chrome?: {runtime?: Session}}).chrome?.runtime;
   const extensionId=runtime?.id;
@@ -1199,6 +1200,40 @@
     parked.clear();recoveryEpoch=msg.epoch;persistDrafts=msg.enabled;
     for(const d of drafts)describeRetention(d.input,d.pageOnly);
   };
+  // Only the installed toolbar can ask this frame to use its existing controls.
+  // A popup cannot follow a SPA navigation, account change or document replacement.
+  let ticket:{token:string;revision:number;state:string}|undefined;
+  function toolbarState(){
+    if(!host.isConnected||document.hidden||host.hasAttribute('data-covered')||
+        navigationActive()||$('dialog[open],[aria-modal="true"]'))return 'blocked';
+    if(!route())return location.pathname==='/'&&editor()?'start':'unavailable';
+    if(key!==route()||!account||identity(key)!==account||identifying||!viewReady)return 'unavailable';
+    const e=editor();
+    if(pending||voice||switching||e&&dictating(e))return 'busy';
+    if(active)return main===conversation()&&scroller?.isConnected?'split':'unavailable';
+    return !entry.hidden&&visible(entry)?'ready':'unavailable';
+  }
+  const toolbar:PolicyListener=(msg,sender,respond)=>{
+    if(disposed||!extensionId||sender.id!==extensionId||
+       sender.url!=='chrome-extension://'+extensionId+'/popup.html'||msg?.op!=='toolbar')return;
+    if(msg.from===undefined){
+      const state=toolbarState();
+      ticket={state,revision:scopeEpoch,token:crypto.randomUUID()};
+      respond({state,token:ticket.token});return;
+    }
+    const intent=ticket;
+    ticket=undefined;
+    const state=toolbarState();
+    if(!intent||intent.token!==msg.token||intent.revision!==scopeEpoch||
+       intent.state!==state||state!==msg.from||!['split','ready'].includes(state)){
+      respond({changed:false});return;
+    }
+    if(state==='split')closeReader(true);
+    else open();
+    respond({changed:active===(state==='ready')});
+  };
+  runtime?.onMessage?.addListener(toolbar);
+  live.signal.addEventListener('abort',()=>runtime?.onMessage?.removeListener(toolbar));
   runtime?.onMessage?.addListener(retentionChanged);
   live.signal.addEventListener('abort',()=>runtime?.onMessage?.removeListener(retentionChanged));
   function save() {
@@ -4310,7 +4345,14 @@
       if(now<0){mayResume=true;closeReader(false)}
       else {rightInset=now;host.style.setProperty('--td-right',now+'px')}
     }
-    if(active)reflowColumns();
+    if(active){
+      // Resize can arrive before the pending scroll event. Capture a fresh
+      // interior position before geometry restores the old paragraph. At the
+      // edges, keep the existing protections for a clamped or remounted host.
+      if(scroller&&scroller.scrollTop!==appliedScroll&&scroller.scrollTop>0&&
+         scroller.scrollTop<scroller.scrollHeight-scroller.clientHeight)rememberPosition();
+      reflowColumns();
+    }
     schedule();
   }
   // The reader may resume once per visit. A temporary fallback or a native

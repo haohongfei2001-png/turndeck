@@ -57,7 +57,7 @@ function digest(names){
 }
 function stamp(){
   const inputs=['src','scripts','tests'].flatMap(dir=>fs.readdirSync(path.join(root,dir)).filter(n=>!n.startsWith('.')).map(n=>dir+'/'+n));
-  return {version,runtime:digest(['manifest.json','session.js','page.css','content.js','options.html','options.js'].map(n=>'extension/'+n)),
+  return {version,runtime:digest(require('./runtime.json').map(n=>'extension/'+n)),
     checks:digest([...inputs,'package.json','package-lock.json','tsconfig.json'])};
 }
 function packageHash(){return createHash('sha256').update(fs.readFileSync(path.join(root,archive))).digest('hex')}
@@ -68,6 +68,7 @@ function verify(data,beforePackaging=false){
   for(const test of required)assert.ok(data.completed.includes(test)||data.browser.includes(test),'Did not execute '+test);
   for(const test of cases)assert.equal(data.integration.filter(n=>n===test).length,1,'Did not execute once: '+test);
   if(beforePackaging)return;
+  assert.ok(data.completed.includes('installed'),'Missing installation from delivered archive');
   console.log('Offline coverage · '+p0.size+' P0 · '+cases.length+' focused cases');
   // A new development build may ship to the test directory. Never transfer
   // manual site results to different bytes, even within a single version.
@@ -89,7 +90,7 @@ function verify(data,beforePackaging=false){
   }
   return [...states.keys()].filter(id=>!passed.has(id));
 }
-module.exports={records,stamp,verify,suites,proof,packageHash};
+module.exports={records,stamp,verify,suites,proof,packageHash,archive};
 if(require.main===module){
   try{
     const data=JSON.parse(fs.readFileSync(proof,'utf8'));

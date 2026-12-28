@@ -149,13 +149,14 @@ async function check(context, live, staged) {
   assert.equal(next.version_name,manifest(current).version_name);
   assert.equal(next.version_name,next.version.split('.')[0]);
   if(next.version===old.version){
-    const different=['content.js','session.js','page.css','options.html','options.js','manifest.json'].find(name=>
+    const different=require('../scripts/runtime.json').find(name=>
       !fs.existsSync(path.join(previous,name))||!fs.readFileSync(path.join(previous,name)).equals(fs.readFileSync(path.join(current,name))));
     assert.ok(different,'Use a distinct earlier build, not the same code twice');
     const matches=await (await installed(context)).evaluate(async ([name,expected])=>{
       const res=await fetch(chrome.runtime.getURL(name),{cache:'no-store'});
-      return res.ok&&await res.text()===expected;
-    },[different,fs.readFileSync(path.join(current,different),'utf8')]);
+      const hash=await crypto.subtle.digest('SHA-256',await res.arrayBuffer());
+      return res.ok&&Array.from(new Uint8Array(hash)).join()===expected;
+    },[different,Array.from(require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(current,different))).digest()).join()]);
     assert.ok(matches,'The reloaded extension must serve the replacement build');
   }else assert.ok(versionNumber(next.version)>versionNumber(old.version),'Do not downgrade Chrome versions');
   await panel.locator('.turn').nth(1).click();

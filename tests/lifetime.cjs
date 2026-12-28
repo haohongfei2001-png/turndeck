@@ -56,7 +56,17 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await root.locator('.more').click();
   await root.locator('.collapse-action').click();
   await page.setViewportSize({width:900,height:760});
-  await page.locator('#scroll').evaluate(el=>el.scrollTop=53);
+  // A pending resize between a fresh scroll offset and the scroll event used
+  // to move the citation out from under the pointer. Exercise both orderings.
+  const offsets=await page.locator('#scroll').evaluate(el=>{
+    el.scrollTop=47;
+    const before=el.scrollTop;
+    window.dispatchEvent(new Event('resize'));
+    const after=el.scrollTop;
+    el.scrollTop=53;
+    return [before,after];
+  });
+  assert.deepEqual(offsets,[47,47],'A resize must not undo scrolling before the scroll event');
   const native=page.locator('#original-action');
   const b=await native.boundingBox();
   await page.mouse.click(b.x+15,b.y+b.height/2);

@@ -216,7 +216,12 @@ async function metadata(tab,message){
 }
 async function manage(message){
   const prefs=await policy(true);
-  if(message.op==='status')return prefs;
+  if(message.op==='status')return {...prefs,split:(await local.get(preferences))[preferences]===true};
+  // Changing the next layout is independent of retention, leases and live editors.
+  if(message.op==='layout'){
+    await local.set({[preferences]:message.split});
+    return {...prefs,split:message.split};
+  }
   if(message.epoch!==prefs.epoch)return;
   const clear=message.op==='clear';
   const next={enabled:clear?prefs.enabled:message.enabled,epoch:crypto.randomUUID()};
@@ -370,7 +375,7 @@ function validIds(items,ids){
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if(sender.id===chrome.runtime.id&&local&&chrome.runtime.getURL&&
      sender.url===chrome.runtime.getURL('options.html')&&!sender.tab?.incognito&&
-     (['clear','status'].includes(message?.op)||message?.op==='retention'&&typeof message.enabled==='boolean')){
+     (['clear','status'].includes(message?.op)||message?.op==='layout'&&typeof message.split==='boolean'||message?.op==='retention'&&typeof message.enabled==='boolean')){
     run(serial,()=>manage(message)).then(respond,()=>respond(null));
     return true;
   }

@@ -1,0 +1,147 @@
+// Install the delivered bytes, never a developer profile.
+'use strict';
+const {chromium}=require('playwright'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {fixture}=require('./groups.cjs');
+async function check(dir){
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'td-installed-'));
+  const live=path.join(tmp,'install');
+  let ctx;
+  try{
+    if(dir.endsWith('.zip')){
+      require('node:child_process').execFileSync('python3',['-c',`
+import sys, json, zipfile, pathlib
+with zipfile.ZipFile(sys.argv[1]) as z:
+    files = json.loads(sys.argv[3])
+    if z.namelist() != files or any(z.read(f) != (pathlib.Path(sys.argv[4])/f).read_bytes() for f in files):
+        raise ValueError("Installed archive does not match the audited runtime")
+    z.extractall(sys.argv[2])
+`,dir,live,JSON.stringify(require('../scripts/runtime.json')),path.resolve(__dirname,'../extension')]);
+    }else fs.cpSync(dir,live,{recursive:true});
+    const manifest=JSON.parse(fs.readFileSync(path.join(live,'manifest.json')));
+    assert.equal(manifest.action?.default_popup,'popup.html','A first click must open the product');
+    assert.deepEqual(manifest.permissions,['storage']);
+    assert.equal(manifest.host_permissions,undefined);
+    assert.deepEqual(manifest.content_scripts.map(c=>c.matches),[['https://chatgpt.com/*']]);
+    for(const file of [manifest.action.default_popup,manifest.options_ui.page,...[16,32,48,128].map(n=>manifest.icons[n])])
+      assert.ok(fs.statSync(path.join(live,file)).size>0,file);
+    ctx=await chromium.launchPersistentContext(path.join(tmp,'profile'),{
+      channel:'chromium',headless:!process.env.TD_VISIBLE,locale:'zh-CN',executablePath:process.env.CHROMIUM_PATH,
+      viewport:{width:1440,height:900},ignoreDefaultArgs:['--disable-extensions'],
+      args:['--load-extension='+live,'--host-resolver-rules=MAP * ~NOTFOUND']
+    });
+    ctx.setDefaultTimeout(9000);
+    const worker=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'))||
+      await ctx.waitForEvent('serviceworker',{predicate:w=>w.url().endsWith('/session.js')});
+    const settings=ctx.pages()[0],url=new URL('options.html',worker.url()).href;
+    const id=new URL(url).hostname;
+    await settings.goto(url);
+    const ready=()=>settings.waitForSelector('[data-ready] select:enabled');
+    await ready();
+    assert.equal(await settings.locator('#layout').inputValue(),'original');
+    assert.equal(await settings.locator('#save').isChecked(),true);
+    assert.equal(ctx.pages().length,1,'No surprise onboarding tabs');
+    const p=await ctx.newPage(),root=p.locator('#turndeck-root'),entry=root.locator('.entry');
+    const draft=root.locator('textarea').first(),native=p.locator('#prompt-textarea');
+    await ctx.route('https://chatgpt.com/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:fixture}));
+    const state=async expected=>{
+      await settings.waitForFunction(s=>chrome.extension.getViews({type:'popup'})[0]?.document.body?.dataset.state===s,expected);
+      const data=await settings.evaluate(()=>{
+        const win=chrome.extension.getViews({type:'popup'})[0];
+        return [win.document.documentElement.scrollWidth-win.innerWidth,win.document.body.innerText];
+      });
+      assert.ok(data[0]<=0,'Popup overflows');
+      assert.doesNotMatch(data[1],/正文样本|尚未发送/);
+    };
+    async function popup(expected){
+      await p.bringToFront();
+      await settings.waitForFunction(()=>!chrome.extension.getViews({type:'popup'}).length);
+      await settings.evaluate(()=>chrome.action.openPopup());
+      await state(expected);
+    }
+    const click=selector=>settings.evaluate(selector=>{
+      const doc=chrome.extension.getViews({type:'popup'})[0].document;
+      if(!doc.querySelector(selector)?.offsetHeight)throw Error('Missing '+selector);
+      doc.querySelector(selector).click();
+    },selector);
+    const dismiss=()=>settings.evaluate(()=>chrome.extension.getViews({type:'popup'})[0]?.close());
+    await p.goto('about:blank');
+    await popup('disconnected');
+    const opened=ctx.waitForEvent('page');await click('#next');
+    const other=await opened;
+    await other.waitForURL('https://chatgpt.com/');await other.close();
+    await p.goto('https://chatgpt.com/');
+    await root.waitFor({state:'attached'});
+    await popup('start');await dismiss();
+    await p.goto('https://chatgpt.com/c/td-installed-one');
+    await entry.waitFor();
+    await popup('ready');
+    await p.evaluate(()=>{history.pushState(null,'','/c/td-installed-two');fixture.loadThread()});
+    await click('#next');await state('changed');await dismiss();
+    assert.equal(await draft.isVisible(),false);
+    console.log('PASS · toolbar on other sites, first question, stale popup after navigation');
+    await p.reload();await entry.waitFor();
+    await p.evaluate(()=>document.body.appendChild(document.createElement('dialog')).showModal());
+    await popup('blocked');await dismiss();
+    await p.evaluate(()=>document.querySelector('dialog').remove());
+    await native.fill('正文样本');
+    await popup('ready');await click('#next');
+    await draft.waitFor();await draft.fill('尚未发送');
+    await root.locator('[data-td-add]').click();
+    await root.locator('textarea').last().fill('第二稿');
+    await root.locator('.turn').first().click();
+    await p.locator('#scroll').evaluate(el=>el.scrollTop=300);
+    // Options can stay open behind a chat for hours. Check refresh on return,
+    // without subscribing a hidden settings page to every draft body.
+    await settings.bringToFront();
+    await settings.waitForFunction(()=>document.querySelector('#layout').value==='split');
+    await p.bringToFront();
+    await popup('split');await click('#next');await entry.waitFor();
+    assert.equal(await native.innerText(),'正文样本');
+    await popup('ready');await click('#next');await draft.waitFor();
+    assert.deepEqual(await root.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),['尚未发送','第二稿']);
+    await popup('split');await click('#settings');
+    await settings.waitForFunction(()=>!document.hidden);
+    assert.equal(ctx.pages().filter(p=>p.url()===url).length,1);
+    await settings.selectOption('#layout','original');await ready();
+    assert.equal(await draft.inputValue(),'尚未发送');
+    await settings.reload();await ready();assert.equal(await settings.inputValue('#layout'),'original');
+    await p.bringToFront();await p.reload();await entry.waitFor();
+    assert.equal(await draft.isVisible(),false);
+    await settings.bringToFront();await ready();
+    await settings.selectOption('#layout','split');await ready();
+    await p.bringToFront();await p.reload();await draft.waitFor();
+    assert.equal(await draft.inputValue(),'尚未发送');
+    assert.equal(await p.evaluate(()=>fixture.sent.length),0);
+    console.log('PASS · native dialog, toolbar round trip, intact composer and two drafts, settings, next conversation');
+    // Only the exact unpacked extension in this disposable profile.
+    const manager=await ctx.newPage();
+    await manager.goto('chrome://extensions/');
+    const mode=manager.locator('extensions-toolbar #devMode');
+    if(!await mode.evaluate(el=>el.checked))await mode.click();
+    const item=manager.locator('extensions-item[id="'+id+'"]');
+    const control=item.locator('#enableToggle');
+    await control.click();
+    await p.bringToFront();await p.locator('header').click();
+    await root.waitFor({state:'detached'});
+    assert.equal(await p.locator('[data-td-active],[data-td-hidden]').count(),0);
+    await native.fill('原对话可用');
+    await manager.bringToFront();await control.click();
+    await p.bringToFront();await p.reload();await draft.waitFor();
+    assert.deepEqual(await root.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),['尚未发送','第二稿']);
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS · disable returns the native page, re-enable and reload recover both drafts');
+    const test=await ctx.newPage();await test.goto(url);
+    await test.evaluate(()=>{setTimeout(()=>chrome.management.uninstallSelf({showConfirmDialog:false}),50)});
+    await item.waitFor({state:'detached'});
+    await p.bringToFront();await p.reload();
+    await native.fill('移除后原生可写');
+    assert.equal(await root.count(),0);
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS · uninstall only the temporary extension and verify native editing');
+  }finally{
+    if(ctx)await ctx.close();
+    fs.rmSync(tmp,{recursive:true,force:true});
+  }
+}
+check(path.resolve(process.argv[2]||'extension')).catch(err=>{console.error(err);process.exitCode=1});

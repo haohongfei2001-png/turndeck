@@ -94,7 +94,8 @@ test('original P0 and new handoff need a task, executable scenario and concrete 
 test('changing tests or runtime invalidates evidence, and an unexecuted P0 cannot pass',t=>{
   const {file,write,read}=fixture(t);write('extension/content.js','// build');
   const review=require(file('scripts/review.cjs')),set=review.records();
-  const data={build:review.stamp(),completed:['center','timing',...review.suites],integration:set.cases,browser:[...set.required]};
+  const data={build:review.stamp(),completed:['center','timing',...review.suites,'installed'],integration:set.cases,browser:[...set.required]};
+  assert.throws(()=>review.verify({...data,completed:data.completed.slice(0,-1)}),/Missing installation/);
   const recorded=read('ISSUE_CENTER.md').match(/现场复验包 `([a-f0-9]{64})`/)?.[1];
   data.zip=recorded;
   const old=read('ISSUE_CENTER.md').replace(/^\| 现场 .*?\n/gm,'');
@@ -111,7 +112,7 @@ test('changing tests or runtime invalidates evidence, and an unexecuted P0 canno
   assert.equal(review.verify({...data,zip:'0'.repeat(64)}).length,set.states.size);
   assert.throws(()=>review.verify({...data,browser:data.browser.filter(n=>n!=='retry-owner')}),/retry-owner/);
   assert.throws(()=>review.verify({...data,integration:data.integration.slice(1)}),/I124/);
-  for(const n of ['extension/content.js','tests/next-input.cjs']){
+  for(const n of ['extension/content.js','extension/popup.js','extension/product.css','tests/next-input.cjs']){
     const old=read(n);write(n,old+'\n');assert.throws(()=>review.verify(data),/changed/);write(n,old);
   }
 });

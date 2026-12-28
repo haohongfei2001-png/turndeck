@@ -1,0 +1,17 @@
+[
+  "manifest.json",
+  "session.js",
+  "page.css",
+  "content.js",
+  "options.html",
+  "options.js",
+  "product.css",
+  "popup.html",
+  "popup.js",
+  "icon-16.png",
+  "icon-32.png",
+  "icon-48.png",
+  "icon-128.png",
+  "_locales/en/messages.json",
+  "_locales/zh_CN/messages.json"
+]

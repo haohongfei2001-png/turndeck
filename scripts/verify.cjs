@@ -38,6 +38,8 @@ review.verify(data,true);
 run('package','python3','scripts/package.py');
 assert.deepEqual(review.stamp(),data.build);
 data.zip=review.packageHash();
+run('installed',node,'tests/installed.cjs',review.archive);
+assert.equal(review.packageHash(),data.zip,'Archive changed during install');
 const pending=review.verify(data);
 fs.writeFileSync(review.proof+'.tmp',JSON.stringify(data,null,2)+'\n');
 fs.renameSync(review.proof+'.tmp',review.proof);

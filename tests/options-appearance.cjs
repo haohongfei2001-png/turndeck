@@ -17,20 +17,23 @@ async function run(){
         }};
       });
       await page.goto(pathToFileURL(path.resolve(__dirname,'../extension/options.html')).href);
-      const toggle=page.getByRole('switch'),clear=page.getByRole('button'),status=page.getByRole('status');
+      const layout=page.getByRole('combobox'),toggle=page.getByRole('switch'),clear=page.getByRole('button'),status=page.getByRole('status');
       assert.equal(await toggle.isChecked(),true);
       assert.equal(await page.locator('html').getAttribute('lang'),locale==='zh-CN'?'zh-CN':'en');
       assert.match(await page.locator('#scope').innerText(),/所有账号|all accounts/);
+      assert.match(await page.locator('#scope').innerText(),/本机副本可能仍在|may leave local copies/);
       assert.match(await page.locator('#policy').innerText(),/修改旧稿|edited/);
       for(const width of [1280,390,320,240]){
         await page.setViewportSize({width,height:600});
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-        for(const control of [toggle,clear]){
+        for(const control of [layout,toggle,clear]){
           const b=await control.boundingBox();
           assert.ok(b&&b.width>=24&&b.height>=24&&b.x>=0&&b.x+b.width<=width);
         }
       }
       await page.emulateMedia({reducedMotion:'reduce',forcedColors:'active'});
+      await page.keyboard.press('Tab');
+      assert.equal(await layout.evaluate(e=>e.matches(':focus-visible')),true);
       await page.keyboard.press('Tab');
       assert.equal(await toggle.evaluate(e=>e.matches(':focus-visible')),true);
       assert.equal(await toggle.evaluate(e=>getComputedStyle(e,'::before').transitionDuration),'0s');

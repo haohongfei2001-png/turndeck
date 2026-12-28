@@ -11,7 +11,7 @@ source = root / "extension"
 manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
 version = manifest["version_name"]
 # Explicit allowlist. Never ship profiles, test data, local logs or stale files.
-files = ["manifest.json", "session.js", "page.css", "content.js", "options.html", "options.js"]
+files = json.loads((root / "scripts/runtime.json").read_text())
 target = root / ".local" / f"Turndeck-{version}.zip"
 target.parent.mkdir(exist_ok=True)
 # Historical packages stay available for upgrade tests. Never displace a
