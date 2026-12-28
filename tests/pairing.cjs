@@ -70,9 +70,18 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   assert.equal(await list.locator('textarea').isVisible(),true,'Native editing must remain accessible');
   await list.locator('textarea').evaluate(el=>el.remove());
   await require('./enter.cjs')(entry);
-  await page.locator('main').evaluate(el=>el.replaceWith(el.cloneNode(true)));
-  await panel.waitFor({state:'hidden'});
-  await require('./enter.cjs')(entry);
+  // Same conversation, new native nodes. Do not accept leftover cloned
+  // attributes as proof of re-entry. Check the actual new transcript.
+  await page.locator('main').evaluate(el=>{
+    const next=el.cloneNode(true);
+    for(const n of [next,...next.querySelectorAll('*')])
+      for(const attr of n.getAttributeNames())if(attr.startsWith('data-td-'))n.removeAttribute(attr);
+    next.querySelector('[data-turn-id="turn-3"] .whitespace-pre-wrap').textContent='重建后的问题';
+    el.replaceWith(next);
+  });
+  await eventually(async()=>await panel.isVisible()&&await questions.nth(1).getAttribute('aria-current')==='true'&&
+    (await questions.nth(1).textContent()).includes('重建后的问题')&&await list.locator('[data-td-answer]').count()>0,
+    'Coherent replacement must recover automatically and bind the new nodes');
   await questions.nth(1).click();
   assert.equal(await draft.inputValue(),'分支切换时保留这条');
   assert.equal(await list.locator('[data-turn=tool]').isVisible(),true);

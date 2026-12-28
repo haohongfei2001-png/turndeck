@@ -1364,7 +1364,10 @@
     return false;
   }
   function rememberPosition(){
-    if(!scroller||!selected||!active)return;
+    // Detached / emptied scroll hosts report zero during a site remount.
+    if(!main?.isConnected||!scroller?.isConnected||!selected||!active)return;
+    const selectedTurn=turns[rows.get(selected)?.index??-1];
+    if(selectedTurn?.id===selected&&!selectedTurn.user.isConnected)return;
     trackEnd();
     const saved=positions.get(selected);
     if(scroller.scrollTop===appliedScroll&&(saved?.left??0)===scroller.scrollLeft)return;
@@ -2846,7 +2849,7 @@
     attach.classList.add('attach');
     return attach;
   }
-  const {desktopFile,desktopPreview,fileSelector,uploadStatus}=TurndeckPage;
+  const {desktopFile,desktopPreview,fileSelector,uploadStatus,removalLabel}=TurndeckPage;
   function fileFields(owner:Element){
     const fields=owner instanceof HTMLFormElement?owner.elements:owner.querySelectorAll('input');
     return [...fields].filter((f):f is HTMLInputElement=>f instanceof HTMLInputElement&&f.type==='file');
@@ -2865,7 +2868,36 @@
   };
   // The browser file picker is per draft. Only an intentional send presents
   // its files to the site. Never retry a failed import via a second route.
-  type FileCheck=()=> 'waiting'|'ready'|'failed';
+  type FileCheck={(): 'waiting'|'ready'|'failed';names?:string[]};
+  // Both native pickers clear their FileList. Compare only their local
+  // previews, one at a time. Never request a remote preview.
+  async function matchesPreview(url:string,file:File,live:()=>boolean){
+    if(!file.type.startsWith('image/')||!file.size||!live())return false;
+    if(url.startsWith('data:'+file.type+';base64,')){
+      // The desktop client may label a PNG as WebP while still showing
+      // the exact PNG. Never infer equality from a thumbnail or its label.
+      if(url.length!==4*Math.ceil(file.size/3)+file.type.length+13)return false;
+      return new Promise<boolean>(resolve=>{
+        const reader=new FileReader();
+        reader.onloadend=()=>resolve(live()&&reader.result===url);
+        reader.readAsDataURL(file);
+      });
+    }
+    if(!url.startsWith('blob:'+location.origin+'/'))return false;
+    const response=await fetch(url,{mode:'same-origin',redirect:'error'});
+    if(!response.ok)return false;
+    const blob=await response.blob();
+    if(blob.size!==file.size||blob.type!==file.type)return false;
+    const step=256*1024;
+    for(let i=0;i<blob.size;i+=step){
+      if(!live())return false;
+      const [a,b]=await Promise.all([blob,file].map(part=>part.slice(i,i+step).arrayBuffer()));
+      const x=new Uint8Array(a),y=new Uint8Array(b);
+      if(x.length!==y.length)return false;
+      for(let j=0;j<x.length;j++)if(x[j]!==y[j])return false;
+    }
+    return live();
+  }
   function upload(e:El,files:File[]):FileCheck|undefined{
     const owner=form(e),data=new DataTransfer();
     for(const file of files)data.items.add(file);
@@ -2897,11 +2929,31 @@
     }
     // Bind each position as soon as its chip appears, not when the last file
     // finishes. Two different files can have the very same display name.
-    const captured:{node:El;fileId?:string;uploadId?:string;pendingTray?:Element|null;placeholder?:string|null}[]=[];
+    const captured:{
+      node:El;fileId?:string;uploadId?:string;pendingTray?:Element|null;placeholder?:string|null;
+      progressLabel?:string;photo?:{tray:Element;src:string;name:string}
+    }[]=[];
+    let requireOriginals=false;
     const repeated=new Set(files.map(f=>f.name)).size!==files.length;
+    let proofs:{img:HTMLImageElement;url:string}[]|undefined;
+    let previewState:ReturnType<FileCheck>='waiting';
+    const desktopPhoto=desktop&&source==='photos';
+    const converted=(f:File)=>desktopPhoto&&/\.(?:png|jpe?g)$/i.test(f.name)?f.name.replace(/\.[^.]+$/,'.webp'):f.name;
+    const sameSlot=(label:string|null,f:File)=>removalLabel(label,f.name)||removalLabel(label,converted(f));
+    const matchesChip=(node:El,f:File)=>fileNameMatches(node,f)||desktopPhoto&&node.matches(desktopFile)&&
+      $(desktopPreview,node)?.ariaLabel===converted(f);
+    const preview=(chip:El)=>{
+      if(desktopPhoto&&chip.matches(desktopFile)){
+        const imgs=$(desktopPreview,chip)?.querySelectorAll('img');
+        if(imgs?.length===1&&!imgs[0].srcset&&!imgs[0].closest('picture'))return imgs[0];
+        return;
+      }
+      const imgs=chip.querySelectorAll<HTMLImageElement>('img[data-composer-image-attachment-preview]');
+      if(imgs.length===1&&chip.hasAttribute('data-composer-image-attachment')&&!imgs[0].srcset&&!imgs[0].closest('picture'))return imgs[0];
+    };
     let verified=false;
     const started=performance.now();
-    return ()=>{
+    const check:FileCheck=()=>{
       if(form(e)!==owner)return 'failed';
       const chips=fileChips(e);
       const selected=fileFields(owner).flatMap(f=>[...(f.files||[])]);
@@ -2912,10 +2964,10 @@
         // A signed-in upload can shed its spinner before the preview is
         // available. A lone Remove button proves neither success nor loss.
         // Keep waiting for the two controls on the same, unique slot.
-        if(status==='unknown'&&desktop&&!repeated&&files[i]&&node.matches(desktopFile)){
+        if(status==='unknown'&&desktop&&(!repeated||desktopPhoto)&&files[i]&&node.matches(desktopFile)){
           const buttons=all('button[aria-label]',node);
           if(buttons.length===1&&!buttons[0].matches('[aria-keyshortcuts]')&&
-             buttons[0].ariaLabel?.endsWith(files[i].name)&&buttons[0].ariaLabel!==files[i].name){
+             buttons[0].ariaLabel&&sameSlot(buttons[0].ariaLabel,files[i])){
             placeholders.set(node,buttons[0].ariaLabel);return 'waiting';
           }
         }
@@ -2927,24 +2979,49 @@
         const {fileId,uploadId}=node.dataset;
         // The first desktop upload may render a remove-only placeholder,
         // then a separate progress node, then the actual preview. Permit only
-        // that forward transition in the same tray and slot. Never unpin a
-        // ready file or accept another placeholder or a second progress node.
+        // that forward transition in the same tray and slot. When another
+        // photo finishes, the site may redraw all sibling previews. Before
+        // any handoff only, keep the exact local image and name pinned;
+        // the final batch must still pass the full byte comparison.
         if(pinned.pendingTray&&pinned.pendingTray!==node.closest('[data-composer-attachments]'))return 'failed';
         if(pinned.node!==node){
-          if(!pinned.pendingTray||pinned.node.isConnected||!node.matches(desktopFile)||pinned.fileId||pinned.uploadId)return 'failed';
-          if(states[i]==='ready'){
-            if(!fileNameMatches(node,files[i]))return 'failed';
-          }else if(!pinned.placeholder||states[i]!=='waiting'||!hasState(node,uploadingFile)||
-                   $('button[aria-label]',node)?.ariaLabel!==pinned.placeholder||$('button[aria-keyshortcuts]',node))return 'failed';
+          if(pinned.node.isConnected||!node.matches(desktopFile)||pinned.fileId||pinned.uploadId)return 'failed';
+          if(pinned.photo){
+            const {tray,src,name}=pinned.photo;
+            if(proofs||verified||fileId||uploadId||states[i]!=='ready'||node.closest('[data-composer-attachments]')!==tray||
+              preview(node)?.src!==src||$(desktopPreview,node)?.ariaLabel!==name)return 'failed';
+          }else if(!pinned.pendingTray)return 'failed';
+          else if(states[i]==='ready'){
+            if(!matchesChip(node,files[i]))return 'failed';
+          }else{
+            if(states[i]!=='waiting'||!hasState(node,uploadingFile)||$('button[aria-keyshortcuts]',node))return 'failed';
+            const label=$('button[aria-label]',node)?.ariaLabel;
+            if(!pinned.placeholder){
+              // On first import the desktop page can remount both progress
+              // controls before either file finishes. This grants no proof
+              // of identity. Require every original byte before submission.
+              if(!desktopPhoto||fileId||uploadId||!pinned.progressLabel||label!==pinned.progressLabel)return 'failed';
+              requireOriginals=true;
+            }else if(label!==pinned.placeholder)return 'failed';
+          }
           pinned.node=node;
         }
         if(pinned.placeholder===undefined)pinned.placeholder=placeholders.get(node)??null;
         else if(!placeholders.has(node))pinned.placeholder=null;
         else if(pinned.placeholder&&pinned.placeholder!==placeholders.get(node))return 'failed';
-        if(states[i]==='ready')pinned.pendingTray=undefined;
-        if(desktop&&!repeated&&node.matches(desktopFile)&&states[i]==='waiting'){
+        if(states[i]==='ready'){
+          pinned.pendingTray=undefined;
+          if(desktopPhoto&&!proofs&&!verified){
+            const name=$(desktopPreview,node)?.ariaLabel;
+            const src=preview(node)?.src,tray=node.closest('[data-composer-attachments]');
+            if(pinned.photo&&(pinned.photo.src!==src||pinned.photo.name!==name||pinned.photo.tray!==tray))return 'failed';
+            if(name&&src&&tray&&(repeated||name!==files[i].name))pinned.photo={tray,src,name};
+          }
+        }else if(pinned.photo)return 'failed';
+        if(desktop&&(!repeated||desktopPhoto)&&node.matches(desktopFile)&&states[i]==='waiting'){
           const remove=$('button[aria-label]',node);
-          if(!remove?.ariaLabel?.endsWith(files[i].name))return 'failed';
+          if(!remove||!sameSlot(remove.ariaLabel,files[i]))return 'failed';
+          if(desktopPhoto&&hasState(node,uploadingFile)&&remove.ariaLabel)pinned.progressLabel=remove.ariaLabel;
           pinned.pendingTray=node.closest('[data-composer-attachments]');
         }
         if(pinned.fileId&&pinned.fileId!==fileId||pinned.uploadId&&pinned.uploadId!==uploadId)return 'failed';
@@ -2961,8 +3038,29 @@
       // A filename alone is insufficient. The guest photo picker uses a
       // dedicated preview instead of an upload status.
       if(!states.every(state=>state==='ready'))return unresolved;
-      if(!chips.every((p,i)=>fileNameMatches(p,files[i])))return 'failed';
-      if(repeated&&selected.length!==files.length)return 'failed';
+      if(!chips.every((p,i)=>matchesChip(p,files[i])))return 'failed';
+      const names=chips.map((p,i)=>p.matches(desktopFile)?$(desktopPreview,p)!.ariaLabel!:files[i].name);
+      if(check.names&&names.some((name,i)=>name!==check.names![i]))return 'failed';
+      if(proofs||requireOriginals||captured.some(slot=>slot.photo)||repeated&&selected.length!==files.length||names.some((name,i)=>name!==files[i].name)){
+        if(!proofs){
+          const batch:{img:HTMLImageElement;url:string}[]=[];
+          for(const chip of chips){
+            const img=preview(chip);
+            if(!img?.src||batch.some(item=>item.url===img.src))return 'failed';
+            batch.push({img,url:img.src});
+          }
+          proofs=batch;check.names=names;
+          void (async()=>{
+            for(const [i,{img,url}] of batch.entries()){
+              const live=()=>img.isConnected&&img.src===url&&owner.isConnected&&owner.contains(img);
+              if(!await matchesPreview(url,files[i],live))return false;
+            }
+            return true;
+          })().then(ok=>previewState=ok?'ready':'failed',()=>previewState='failed');
+        }
+        if(proofs.some(({img,url},i)=>img!==preview(chips[i])||img.src!==url))return 'failed';
+        if(previewState!=='ready')return previewState;
+      }
       // Before the first handoff, allow the signed-in page to commit its
       // preview. A later disabled button while accepting text isn't a lost
       // file. Recheck the chip identities above and the button at click time.
@@ -2970,6 +3068,7 @@
       verified=true;
       return 'ready';
     };
+    return check;
   }
   // Only a cancelled, never-submitted transfer can be resumed. Nothing is
   // persisted or scheduled, and the site must still hold this exact import.
@@ -3268,13 +3367,14 @@
       composerBlocked=held;uploadOwner=owner;updateControls();
     }
     if(!e||!composer||held){
-      const message=!e||!composer?t('输入暂不可用，可继续写','Composer unavailable. Keep writing.'):
+      const unavailableOnly=!e||!composer||unavailable(e)&&!populated(e)&&!nativeQuote(e)&&!hasAttachments(e);
+      const message=unavailableOnly?t('原输入框暂不可用，可继续写','Composer unavailable. Keep writing.'):
         owner?
           t('发送已取消，可从原稿继续','Cancelled. Resume from the same draft.'):
         nativeQuote(e)?t('原输入框已有引用','Original composer contains a quote'):
         hasAttachments(e)?t('原输入框已有附件','Original composer contains attachments'):
         t('原输入框有未处理的内容','Original composer already in use');
-      composerNote.disabled=!e||!composer;
+      composerNote.disabled=unavailableOnly;
       const notice=composerNote.disabled?message:message+t(' · 查看',' · Review');
       if(composerNote.textContent!==notice)composerNote.textContent=notice;
       if(!composerNote.isConnected)dock.prepend(composerNote);
@@ -3290,7 +3390,8 @@
   // the reader. A reload retains the retry warning, never this evidence.
   type Stamp=Pick<Turn,'id'|'promptId'|'question'|'replyId'>;
   const stamp=({id,promptId,question,replyId}:Turn):Stamp=>({id,promptId,question,replyId});
-  let receipt:{draft:Draft;text:string;from:string;before:Stamp[];native:El;echo?:Stamp;wake?:()=>void}|null=null;
+  let wakeSubmission:(()=>void)|undefined;
+  let receipt:{draft:Draft;names?:string[];text:string;from:string;before:Stamp[];native:El;echo?:Stamp;wake?:()=>void}|null=null;
   // A text echo alone is not a receipt for mixed text and attachments.
   function filesReceived(turn:Turn,draft:Draft){
     const files=draft.files;
@@ -3298,8 +3399,9 @@
       .some(p=>!p.closest(quoteMarker)&&!p.closest('[aria-hidden=true],[role=presentation]'));
     const marker=receivedFile+',[data-file-name],[data-testid="file-name"],a[download],img[alt]';
     const actual=all(marker,turn.user).filter(p=>!p.closest(quoteMarker)&&!p.parentElement?.closest(marker));
+    const names=receipt?.draft===draft?receipt.names:undefined;
     return files.length===actual.length&&actual.every((p,i)=>
-      ((p.matches(receivedFile)?p.ariaLabel:'')||p.dataset.fileName||p.getAttribute('download')||p.getAttribute('alt')||p.textContent?.trim())===files[i].name);
+      ((p.matches(receivedFile)?p.ariaLabel:'')||p.dataset.fileName||p.getAttribute('download')||p.getAttribute('alt')||p.textContent?.trim())===(names?.[i]??files[i].name));
   }
   function echoMatches(turn:Turn,draft:Draft,text:string){
     return (text?turn.question===text:!!draft.files?.length)&&filesReceived(turn,draft);
@@ -3794,7 +3896,7 @@
         owns?.();owns=undefined;
         d.awaitingDelivery=value;
         save(); // A reload after this point must not silently re-enable the same send.
-        receipt={draft:d,text,from,before:snapshot.map(stamp),native:e};
+        receipt={draft:d,text,from,before:snapshot.map(stamp),native:e,names:checkedFiles?.names};
         clicked=true;send.click(); // exactly once, only following a manual draft submission
         if(!current())return;
         if(flight&&streaming()){
@@ -3803,8 +3905,14 @@
         }
         for(let j=0;j<100;) {
           await new Promise<void>(resolve=>{
-            const timer=window.setTimeout(resolve,75);
-            if(receipt?.draft===d)receipt.wake=()=>{clearTimeout(timer);resolve()};
+            const wake=()=>{
+              clearTimeout(timer);
+              if(wakeSubmission===wake)wakeSubmission=undefined;
+              resolve();
+            };
+            const timer=window.setTimeout(wake,75);
+            wakeSubmission=wake;
+            if(receipt?.draft===d)receipt.wake=wake;
           });
           if(!current())return;
           // A prepended historical question, whitespace-altered code or a
@@ -4481,6 +4589,20 @@
       if(hit)return {card:hit,y:hit.getBoundingClientRect().top-box.top};
     }
   }
+  // A surface can disappear for a frame while typing. Only the very same
+  // field may regain focus, and only before any intervening user action.
+  let suspendedInput:HTMLTextAreaElement|undefined;
+  const cancelResumeFocus=()=>{suspendedInput=undefined};
+  for(const event of ['pointerdown','focusin','keydown'])
+    document.addEventListener(event,cancelResumeFocus,{...listen,capture:true});
+  function suspendReader(){
+    if(active){
+      mayResume=!pending&&!voice&&!nativeOpen;
+      checkTranscript=mayResume;
+      suspendedInput=mayResume?drafts.find(d=>d.input===shadow.activeElement)?.input:undefined;
+    }
+    closeReader(false);
+  }
   function reflowColumns(drag=false){
     const bounds=splitBounds;
     const anchor=listAnchor();
@@ -4496,7 +4618,7 @@
       awaiting.style.left=bounds.left+width+30+'px';
       handle.setAttribute('aria-valuenow',String(width));
       restorePosition();
-    }else if(!geometry()){closeReader(false);return}
+    }else if(!geometry()){suspendReader();return}
     measureCards(drag);
     for(const d of drafts)size(d.input);
     const focused=drafts.find(d=>d.input===shadow.activeElement);
@@ -4743,6 +4865,9 @@
     endPrint();sharedLabel=undefined;clearQuoteChoice();
     dismissReview();pauseFollow();flushReading();
     if(pending&&receipt&&main)reconcile(collect(main));
+    // The receipt can be gone after a conflicting echo. Wake the original
+    // sender anyway so its finally block can check actual generation now.
+    wakeSubmission?.();
     scroller?.removeEventListener('scroll',rememberPosition);
     scroller?.removeEventListener('scrollend',finishReading);
     appliedScroll=-1;
@@ -4860,7 +4985,7 @@
       const path=route();
       const user=identity(path);
       if(key!==path || account!==user) {
-        parkPrivateEditors();
+        cancelResumeFocus();parkPrivateEditors();
         const switched=account!==user;
         const changing=key!==path;
         const reopen=active&&!changing&&!pending;
@@ -4925,8 +5050,11 @@
       const rebuilding=active&&!e&&!!m&&main===m&&!!account&&account===user&&binding?.path===key&&
         scroller?.isConnected&&turns.some(turn=>turn.id===selected&&m.contains(turn.user));
       if(!key||!user||!m||(!e?!rebuilding:!surface(m,e,key,true))||innerWidth<310||innerHeight<340) {
-        closeReader(false); entry.hidden=true;return;
+        if(!m||innerWidth<310||innerHeight<340||!scroller?.isConnected)suspendReader();
+        else closeReader(false);
+        entry.hidden=true;return;
       }
+      if(active&&(m!==main||!scroller?.isConnected))suspendReader();
       if(!active) {
         if(!e)return;
         if(!viewReady||identifying){entry.hidden=true;return}
@@ -4941,12 +5069,14 @@
             focused.matches('textarea,input,[role="textbox"]'));
           if(!writing&&window.getSelection()?.isCollapsed!==false&&!occupied(e)&&!nativeQuote(e)&&!$('dialog[open],[aria-modal="true"]')){
             mayResume=false;
+            const field=suspendedInput;cancelResumeFocus();
             open(true);
+            if(active&&field?.isConnected&&visible(field)&&!field.readOnly&&document.activeElement===document.body)
+              field.focus({preventScroll:true});
           }
         }
         return;
       }
-      if(m!==main || !scroller?.isConnected) {closeReader(false);schedule();return}
       if(waitingProject||write.isConnected&&writerAudience!==audience())syncAudience();
       const container=e?nativeContainer(e):null;
       if(container!==composer){
@@ -4966,9 +5096,7 @@
       if(!next.length||!next.some(x=>x.id===selected)){
         // Reconsider a transient unsupported page only when a coherent
         // transcript returns. Never toggle repeatedly on every mutation.
-        mayResume=!pending&&!voice;
-        checkTranscript=mayResume;
-        closeReader(false);return;
+        suspendReader();return;
       }
       const changes=next.length!==turns.length || next.some((x,i)=>{
         const y=turns[i];
@@ -5111,7 +5239,7 @@
       const waiting=tail?.response==='waiting'&&tail.assistant?.contains(node);
       if(record.type==='characterData'){
         if(active&&node.closest(selector))scheduleFind();
-        if(waiting||node.closest(configSelector))schedule();
+        if(waiting||node.closest(configSelector)||composer?.contains(node)||!active&&mayResume&&node.closest('form'))schedule();
         if(active && node.closest('[data-user-message-bubble],[data-turn="user"],[data-message-author-role="user"],[data-message-role="user"]'))schedule();
         continue;
       }
@@ -5154,7 +5282,7 @@
     }
   });
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
-    attributeFilter:[...audienceKeys,'inert','role','form','aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
+    attributeFilter:[...audienceKeys,'contenteditable','readonly','aria-readonly','inert','role','form','aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
       'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
       'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','hidden','aria-hidden','style','class','data-conversation-id','data-conversation']});
   if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});

@@ -66,7 +66,7 @@ namespace TurndeckPage {
       stop:()=>{signal();mo.disconnect();window.removeEventListener('offline',signal)}
     };
   }
-  export const desktopFile='form[data-thread-find-composer] [data-composer-attachments][data-visible-attachments] > div > span:has(button[aria-label]):not(:has([data-annotation-attachment]))';
+  export const desktopFile='form[data-thread-find-composer] [data-composer-attachments][data-visible-attachments] > div > :is(span,div):has(button[aria-label]):not(:has([data-annotation-attachment]))';
   export const desktopPreview='button[aria-label][aria-keyshortcuts="Alt+Enter"]:enabled';
   export const fileSelector=desktopFile+',[data-composer-image-attachment],[data-testid^="attachment"],[data-testid="file-thumbnail"],[data-composer-attachment],'+
     '[data-composer-attachment-pill]:not([data-annotation-attachment]),[data-composer-tool-parameter],[data-composer-material]';
@@ -75,12 +75,15 @@ namespace TurndeckPage {
     '[data-status=uploading],[data-status=pending],[data-status=processing],[data-status=queued],[data-loading=true]';
   // An explicit upload status overrides the presence of a filename. The
   // normal native submit button must also be enabled after all checks.
+  export function removalLabel(label:string|null,name:string){
+    return !!label&&label!==name&&(label.endsWith(name)||label.endsWith('“'+name+'”'));
+  }
   export function uploadStatus(node:HTMLElement){
     if(hasState(node,failedFile))return 'failed';
     let waiting=hasState(node,uploadingFile);
     const preview=node.matches(desktopFile)&&node.querySelector<HTMLElement>(desktopPreview);
     let ready=!!(preview&&preview.ariaLabel&&[...node.querySelectorAll<HTMLElement>('button[aria-label]')].some(b=>
-      b!==preview&&b.ariaLabel?.endsWith(preview.ariaLabel!)))||node.dataset.uploaded==='true'||!!(node.matches('[data-composer-image-attachment]')&&
+      b!==preview&&removalLabel(b.ariaLabel,preview.ariaLabel!)))||node.dataset.uploaded==='true'||!!(node.matches('[data-composer-image-attachment]')&&
       node.querySelector('img[data-composer-image-attachment-preview]'));
     for(const value of [node.dataset.uploadStatus??node.dataset.status,
       ...[...node.querySelectorAll<HTMLElement>('[data-upload-status]')].map(el=>el.dataset.uploadStatus)]){

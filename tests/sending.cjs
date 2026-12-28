@@ -83,6 +83,10 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
     assert.ok(await send.isDisabled());
     await draft.press('Escape');
     await root.locator('.send-notice:not(:empty)').waitFor({timeout:3000});
+    // A mismatched echo already invalidated the receipt. Leaving the
+    // reader must immediately wake the owner, even without that receipt.
+    assert.equal(await tab.evaluate(async()=> (await navigator.locks.query()).held
+      .some(lock=>lock.name.startsWith('turndeck:send:'))),false,'Idle sender still owns this chat');
     await tab.evaluate(() => { window.fixture.late(); window.fixture.restore(); });
     await require('./enter.cjs')(entry);
     await draft.press('Enter');

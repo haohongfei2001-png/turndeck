@@ -1,4 +1,4 @@
-# Turndeck 7
+# Turndeck 8
 
 在 ChatGPT 网页里，按问题读回答。读到一半想到下一问，随手写下，选一稿发出，接着读刚才那句话。
 
@@ -17,6 +17,8 @@
 
 网页提供可识别的听写按钮时，点目标稿的麦克风即可听写。转写文字插在开始听写时的光标处，选过文字就替换选区。可以撤销，确认后自己发送。若网页里另有输入或无法确认归属，请在原对话核对。
 
+网页临时重建时，分栏会在确认同一对话和原生输入状态后尝试恢复。两张同名图片可以通过网页保留的本地原图逐件核对。无法核实则保留原稿，不自动重发。
+
 可用能力随网页和账号而变。普通文件需登录。发送键重复、用途改变或不属于当前输入框时不会点击。已识别的发送键暂不可用时，等待期间可以取消。断网、目标变化或提交结果不明时保留待核对内容，重连不会自行发送。不同页面的验证范围见[任务中心](TASK_CENTER.md#当前基线)。
 
 若网页已有附件预览却没有送达提示，先点「查看」核对原对话和输入框。原对话已经出现该问题时不要再发。确认没有提交、原稿和文件都还在，且网页提示材料无法核实时，才移除原生框里属于本次操作的附件，返回原稿核对后手动发送。若仍无法确认，保留两边内容。
@@ -29,7 +31,7 @@
 
 ## 安装开发包
 
-解压 `Turndeck-7.zip`，在 Chromium 浏览器扩展管理页打开开发者模式，加载直接含 `manifest.json` 的目录，再刷新 ChatGPT。原地升级时先另存重要内容，用新包的六个运行文件替换原目录中的对应文件，重新加载同一个扩展并刷新网页。另选目录可能改变扩展身份。
+解压 `Turndeck-8.zip`，在 Chromium 浏览器扩展管理页打开开发者模式，加载直接含 `manifest.json` 的目录，再刷新 ChatGPT。原地升级时先另存重要内容，用新包的六个运行文件替换原目录中的对应文件，重新加载同一个扩展并刷新网页。另选目录可能改变扩展身份。
 
 ## 构建与复验
 
@@ -42,7 +44,7 @@ npx playwright install chromium
 npm run package
 ```
 
-构建后可直接加载 `extension` 目录，压缩包位于 `.local/Turndeck-7.zip`。macOS 上双击 `preview.command` 可在独立的 Chrome for Testing 中预览。浏览器配置保存在 `~/Library/Application Support/Turndeck/Preview`。测试新构建前请完全退出该测试浏览器再打开。
+构建后可直接加载 `extension` 目录，压缩包位于 `.local/Turndeck-8.zip`。macOS 上双击 `preview.command` 可在独立的 Chrome for Testing 中预览。浏览器配置保存在 `~/Library/Application Support/Turndeck/Preview`。测试新构建前请完全退出该测试浏览器再打开。
 
 ### 唯一开发线
 
@@ -56,7 +58,7 @@ npm run verify -- /absolute/path/to/previous/extension
 
 检查当前版本、构建、计时判定、网页兼容、主流程、分组、存储、选项、连续使用、重启、活动、打印、升级、界面及多行提交。遇到失败返回非零状态，不为这次运行打包。详细计时、现场操作和真实网页另验。传入目录应来自需要对照的构建，不能指向本次输出目录。
 
-第七版起，集成复验同时检查[本批专项](DEVELOPMENT_CENTER.md#第七版专项)。构建后可用 `node tests/integration.cjs --next-input` 单跑 29 个读写与状态切换场景。完整复验通过后，`node scripts/review.cjs` 按 `.local/verification.json` 核对实际执行、源码、测试、运行文件和包，列出仍需复验的编号。源码、测试或包发生变化时旧记录失效。现场体验由 AI 另行核实。
+第七版起，集成复验同时检查[本批专项](DEVELOPMENT_CENTER.md#第七版专项)。构建后可用 `node tests/integration.cjs --next-input` 运行读写与状态切换场景，使用 `node tests/integration.cjs --web-recovery` 单独复验[网页适配](DEVELOPMENT_CENTER.md#第八版网页适配)。完整复验通过后，`node scripts/review.cjs` 按 `.local/verification.json` 核对实际执行、源码、测试、运行文件和包，列出仍需复验的编号。源码、测试或包发生变化时旧记录失效。现场体验由 AI 另行核实。
 
 局部改动可按范围单独复验。
 

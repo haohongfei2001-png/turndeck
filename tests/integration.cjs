@@ -654,6 +654,8 @@ check('desktop-'+phase,async({p,r,d,open,wait,sent})=>{
 if(process.argv.includes('--next-input'))cases.length=0;
 require('./next-input.cjs')(check);
 require('./next-transitions.cjs')(check);
+if(process.argv.includes('--web-recovery'))cases.length=0;
+require('./web-recovery.cjs')(check);
 async function run(){
   const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,executablePath:process.env.CHROMIUM_PATH,
     args:['--disable-extensions-except='+ext,'--load-extension='+ext],locale:'zh-CN',viewport:{width:1360,height:840}});
