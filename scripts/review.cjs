@@ -18,7 +18,7 @@ function records(issues=read('ISSUE_CENTER.md'),tasks=read('TASK_CENTER.md')){
   });
   assert.equal(new Set(cases).size,cases.length,'Duplicate test name');
   const critical=issues.split('## 安全与提交\n')[1].split('\n## ')[0];
-  const dispatcher=read('tests/browser.cjs');
+  const dispatcher=require('../tests/focused.cjs').browser;
   for(const line of critical.split('\n').filter(s=>s.startsWith('| <a '))){
     const id=line.match(/\[(I\d+)\]/)?.[1];
     assert.ok(id&&!p0.has(id)&&tasks.includes('['+id+'](ISSUE_CENTER.md#td-'+id.toLowerCase()+')'),'Missing or duplicate P0 '+id);
@@ -26,7 +26,7 @@ function records(issues=read('ISSUE_CENTER.md'),tasks=read('TASK_CENTER.md')){
     const checks=[...line.matchAll(/\(tests\/([\w-]+)\.cjs\)/g)].map(m=>m[1]);
     assert.ok(checks.length,id+' missing regression');
     for(const test of checks){
-      assert.ok(suites.includes(test)||dispatcher.includes("'"+test+"'"),id+' unregistered '+test);
+      assert.ok(suites.includes(test)||dispatcher.includes(test),id+' unregistered '+test);
       required.add(test);
     }
   }
@@ -67,9 +67,15 @@ function verify(data,beforePackaging=false){
   for(const test of ['center','timing',...suites])assert.ok(data.completed.includes(test),'Missing suite '+test);
   for(const test of required)assert.ok(data.completed.includes(test)||data.browser.includes(test),'Did not execute '+test);
   for(const test of cases)assert.equal(data.integration.filter(n=>n===test).length,1,'Did not execute once: '+test);
+  // Check the complete executed inventory, including ordinary flows and
+  // non-critical regressions. Never infer coverage from a process exit code.
+  for(const [family,names] of [['browser',require('../tests/focused.cjs').browser],['integration',require('../tests/integration.cjs')]]){
+    assert.equal(new Set(names).size,names.length,'Duplicate registration in '+family);
+    assert.deepEqual(data[family],names,'Missing, unexpected or repeated case in '+family);
+  }
   if(beforePackaging)return;
   assert.ok(data.completed.includes('installed'),'Missing installation from delivered archive');
-  console.log('Offline coverage · '+p0.size+' P0 · '+cases.length+' focused cases');
+  console.log('Offline coverage · '+p0.size+' P0 · '+data.integration.length+' integration ('+cases.length+' focused) · '+data.browser.length+' browser groups');
   // A new development build may ship to the test directory. Never transfer
   // manual site results to different bytes, even within a single version.
   const live=read('ISSUE_CENTER.md').match(/^\*\*复验构建\*\* · Turndeck (\d+).*?现场复验包 `([a-f0-9]{64})`/m);

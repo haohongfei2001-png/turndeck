@@ -19,6 +19,20 @@ function stats(values) {
     max: ms(Math.max(...values)), ...(spikes.length?{spikes}:{}) };
 }
 
+// Use one matched interaction per breakdown. Percentiles of different
+// stages need not describe the same click. Duration is browser-rounded.
+function presentation({expected,samples}){
+  const reported=samples.length;
+  const output={expected,reported,observed:reported?stats(samples.map(s=>s.duration)):null};
+  if(!reported)return output;
+  const sorted=[...samples].sort((a,b)=>a.duration-b.duration);
+  function stages({sample,duration,queue,handler}){
+    return {sample,total:duration,queue:ms(queue),handler:ms(handler),
+      afterApprox:ms(Math.max(0,duration-queue-handler))};
+  }
+  return {...output,p95Event:stages(sorted[Math.ceil(reported*.95)-1]),worstEvent:stages(sorted.at(-1))};
+}
+
 // The renderer cannot time itself out when its frame clock stops.
 async function bounded(action, timeout, label) {
   let timer;
@@ -81,15 +95,18 @@ function observe(split) {
   if(PerformanceObserver.supportedEntryTypes.includes('event')){
     new PerformanceObserver(list=>{
       for(const event of list.getEntries()){
-        const record=events.get(event.name+':'+event.startTime);
-        if(record){record.times.push(event.duration);events.delete(event.name+':'+event.startTime)}
+        const key=event.name+':'+event.startTime;
+        const match=events.get(key);
+        if(!match)continue;
+        events.delete(key);
+        match.record.samples.push({sample:match.sample,duration:event.duration,
+          queue:event.processingStart-event.startTime,handler:event.processingEnd-event.processingStart});
       }
     }).observe({type:'event',durationThreshold:16});
   }
   const track=(name,event)=>{
-    const record=result.presentation[name]??={expected:0,times:[]};
-    record.expected++;
-    events.set(event.type+':'+event.timeStamp,record);
+    const record=result.presentation[name]??={expected:0,samples:[]};
+    events.set(event.type+':'+event.timeStamp,{record,sample:++record.expected});
   };
   let drag=false, stream=false, keyAt, typed='', previous=0;
   window.addEventListener('click', event=>{
@@ -290,8 +307,8 @@ async function exercise(page,count,mode,stage) {
   // Allow the final presentation notification to arrive outside the samples.
   await page.evaluate(()=>bench.next());
   const r=await page.evaluate(()=>bench.result);
-  output.presentation=Object.fromEntries(Object.entries(r.presentation).map(([name,{expected,times}])=>
-    [name,{expected,reported:times.length,observed:times.length?stats(times):null}]));
+  output.presentation=Object.fromEntries(Object.entries(r.presentation).map(([name,record])=>
+    [name,presentation(record)]));
   assert.deepEqual([...errors,...r.errors],[]);
   if(enabled){
     assert.equal(r.switchReady.length,40);
@@ -355,7 +372,7 @@ async function run(mode,count) {
     if(enabled) assert.ok(loaded,'Full extension required');
   } finally { await bounded(()=>context.close(),10000,()=> 'profile cleanup'); }
 }
-module.exports={stats,inspect,bounded};
+module.exports={stats,inspect,bounded,presentation};
 if(require.main===module) (async()=>{const modes=['native','installed','split'];
   for(const [i,n] of rounds.entries())for(const mode of [...modes.slice(i),...modes.slice(0,i)])await run(mode,n)})().catch(e=>{
   console.error(e);

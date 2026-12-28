@@ -77,7 +77,9 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await entry.waitFor();
     await popup('ready');
     await p.evaluate(()=>{history.pushState(null,'','/c/td-installed-two');fixture.loadThread()});
-    await click('#next');await state('changed');await dismiss();
+    await click('#next');await state('changed');
+    await entry.waitFor();
+    await click('#next');await state('ready');await dismiss();
     assert.equal(await draft.isVisible(),false);
     console.log('PASS · toolbar on other sites, first question, stale popup after navigation');
     await p.reload();await entry.waitFor();
@@ -117,10 +119,13 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     // Only the exact unpacked extension in this disposable profile.
     const manager=await ctx.newPage();
     await manager.goto('chrome://extensions/');
-    const mode=manager.locator('extensions-toolbar #devMode');
+    const mode=manager.locator('extensions-toolbar #devMode,developer-mode-switch #dev-switch:visible');
     if(!await mode.evaluate(el=>el.checked))await mode.click();
-    const item=manager.locator('extensions-item[id="'+id+'"]');
-    const control=item.locator('#enableToggle');
+    const edge=manager.url().startsWith('edge:');
+    // The disposable profile contains just the one unpacked test extension.
+    const item=edge?manager.locator('extension-card:has(.toggle-switch[aria-label*="Turndeck"])'):
+      manager.locator('extensions-item[id="'+id+'"]');
+    const control=item.locator('#enableToggle,.toggle-switch');
     await control.click();
     await p.bringToFront();await p.locator('header').click();
     await root.waitFor({state:'detached'});
@@ -132,7 +137,15 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
     console.log('PASS · disable returns the native page, re-enable and reload recover both drafts');
     const test=await ctx.newPage();await test.goto(url);
+    const closed=test.waitForEvent('close',{timeout:3000}).catch(()=>{});
     await test.evaluate(()=>{setTimeout(()=>chrome.management.uninstallSelf({showConfirmDialog:false}),50)});
+    if(edge){
+      // Edge can keep a stale card in the background management tab.
+      await manager.bringToFront();
+      await closed;
+      await manager.reload();
+      await manager.getByRole('banner').filter({hasText:/未安装扩展|No extensions installed/i}).waitFor();
+    }
     await item.waitFor({state:'detached'});
     await p.bringToFront();await p.reload();
     await native.fill('移除后原生可写');

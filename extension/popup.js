@@ -5,6 +5,7 @@ const t=(cn,en)=>zh?cn:en;
 document.documentElement.lang=t('zh-CN','en');
 by('#settings span').textContent=t('设置','Settings');
 const next=by('#next');
+const retry=t('重新检查','Check again');
 const screens={
   checking:[t('正在连接…','Connecting…'),''],
   disconnected:[t('在 ChatGPT 里按问题阅读','Read by question in ChatGPT'),
@@ -24,8 +25,8 @@ const screens={
     t('关闭网页上打开的菜单或对话框，再试一次。','Close any open navigation or dialog in ChatGPT and try again.')],
   unavailable:[t('此页暂时无法分栏','Split view unavailable'),
     t('打开有问答的对话，等页面加载完成。若窗口较小，试着放宽窗口。','Open a conversation and let it finish loading. Try widening a small window.')],
-  changed:[t('页面状态已变化','The page has changed'),t('请确认当前对话后重试。','Check the current conversation before trying again.')],
-  failure:[t('未能完成操作','Couldn’t complete the action'),t('请重新打开扩展，或从浏览器的扩展管理页进入设置。','Reopen Turndeck or use the browser’s extension manager to open settings.')]
+  changed:[t('页面状态已变化','The page has changed'),t('重新检查当前对话，再选择要打开的视图。','Check the current chat before choosing a view.'),retry],
+  failure:[t('暂时无法确认状态','Status unavailable'),t('可以重新检查当前页，或从扩展管理页进入设置。','Check this tab again or open settings from your extensions manager.'),retry]
 };
 let revision=0;
 function show(state){
@@ -35,35 +36,65 @@ function show(state){
   next.textContent=action||'';
   next.hidden=!action;
   next.disabled=false;
+  next.onclick=state==='changed'||state==='failure'?inspect:null;
+  document.querySelector('main').setAttribute('aria-busy',String(state==='checking'));
   document.body.dataset.state=state;
 }
 const tab=async()=>(await chrome.tabs.query({currentWindow:true,active:true}))[0]?.id;
 const tell=(id,data)=>chrome.tabs.sendMessage(id,{op:'toolbar',...data},{frameId:0});
+// Bound each browser call. A timeout is not a missing receiver, and
+// retrying must only read state, never replay a click on a different page.
+async function bounded(promise,ms=1800){
+  let timer;
+  try{
+    return await Promise.race([promise,new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('No response')),ms);
+    })]);
+  }finally{clearTimeout(timer)}
+}
 async function inspect(){
   const current=++revision;
+  const restore=document.activeElement===next;
   show('checking');
-  const id=await tab();
-  let timer,answer;
   try{
-    answer=await Promise.race([tell(id,{}),new Promise(resolve=>{timer=setTimeout(resolve,900)})]);
-  }catch{/* No content script. Never request access to the tab URL. */}
-  finally{clearTimeout(timer)}
-  if(current!==revision)return;
-  const state=answer&&Object.hasOwn(screens,answer.state)?answer.state:'disconnected';
-  show(state);
-  next.onclick=async()=>{
-    next.disabled=true;
-    try{
-      if(await tab()!==id)return show('changed');
-      if(state==='disconnected')await chrome.tabs.create({url:'https://chatgpt.com/'});
-      else if(!(await tell(id,{from:state,token:answer.token}))?.changed)return show('changed');
-      window.close();
-    }catch{show('failure')}
-  };
+    const id=await bounded(tab());
+    if(current!==revision)return;
+    if(!Number.isInteger(id))return show('failure');
+    const answer=await bounded(tell(id,{}).catch(()=>null),900);
+    if(current!==revision)return;
+    const state=answer&&Object.hasOwn(screens,answer.state)?answer.state:'disconnected';
+    show(state);
+    if(next.hidden||state==='changed'||state==='failure')return;
+    next.onclick=async()=>{
+      if(current!==revision||next.disabled)return;
+      next.disabled=true;
+      try{
+        const active=await bounded(tab());
+        if(current!==revision)return;
+        if(active!==id)return show('changed');
+        if(state==='disconnected')await bounded(chrome.tabs.create({url:'https://chatgpt.com/'}));
+        else {
+          const result=await bounded(tell(id,{from:state,token:answer.token}));
+          if(current!==revision)return;
+          if(!result?.changed)return show('changed');
+        }
+        if(current===revision)window.close();
+      }catch{if(current===revision)show('failure')}
+      finally{
+        if(current===revision&&!next.disabled&&document.activeElement===document.body)next.focus();
+      }
+    };
+  }catch{if(current===revision)show('failure')}
+  finally{
+    if(current===revision&&restore&&!next.hidden&&document.activeElement===document.body)next.focus();
+  }
 }
-by('#settings').onclick=async()=>{
-  revision++;
-  try{await chrome.runtime.openOptionsPage();window.close()}
-  catch{show('failure')}
+const settings=by('#settings');
+settings.onclick=async()=>{
+  const current=++revision;
+  next.disabled=settings.disabled=true;
+  try{await bounded(chrome.runtime.openOptionsPage());window.close()}
+  catch{if(current===revision)show('failure')}
+  finally{settings.disabled=false}
 };
-inspect().catch(()=>show('failure'));
+void inspect();

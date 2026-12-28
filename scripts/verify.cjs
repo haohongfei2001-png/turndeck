@@ -12,8 +12,13 @@ const baseline=arg=>{
   return dir;
 };
 const previous=baseline(process.argv[2]),visual=process.argv[3]?baseline(process.argv[3]):previous;
+// Resolve the same installed test browser for every suite, including
+// upgrade and installation, when the pinned Mac cache entry is absent.
+const executable=require('./browser-path.cjs')();
+if(executable)process.env.CHROMIUM_PATH=executable;
 const node=process.execPath,data={platform:process.platform,node:process.version,completed:[],browser:[],integration:[]};
 function run(name,command,...args){
+  const start=Date.now();
   console.log('['+name+']');
   const result=spawnSync(command,args,{cwd:root,encoding:'utf8',maxBuffer:8*1024*1024});
   process.stdout.write(result.stdout||'');process.stderr.write(result.stderr||'');
@@ -23,6 +28,7 @@ function run(name,command,...args){
     const prefix=name==='browser'?'CHECKED · ':'PASS · ';
     data[name]=result.stdout.split('\n').filter(s=>s.startsWith(prefix)).map(s=>s.slice(prefix.length));
   }
+  console.log('Completed '+name+' in '+((Date.now()-start)/1000).toFixed(1)+' s');
   data.completed.push(name);
 }
 fs.rmSync(review.proof,{force:true});
@@ -40,6 +46,7 @@ assert.deepEqual(review.stamp(),data.build);
 data.zip=review.packageHash();
 run('installed',node,'tests/installed.cjs',review.archive);
 assert.equal(review.packageHash(),data.zip,'Archive changed during install');
+assert.deepEqual(review.stamp(),data.build,'Inputs changed during install');
 const pending=review.verify(data);
 fs.writeFileSync(review.proof+'.tmp',JSON.stringify(data,null,2)+'\n');
 fs.renameSync(review.proof+'.tmp',review.proof);

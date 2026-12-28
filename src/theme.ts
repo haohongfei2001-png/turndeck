@@ -95,7 +95,7 @@ namespace TurndeckTheme {
       .card:hover { transition:none; --card:color-mix(in srgb,var(--bubble) 96%,var(--bubble-text)) }
       .card.selected:hover { --card:color-mix(in srgb,var(--bubble) 90%,var(--bubble-text)) }
     }
-    .card:has(.turn:active) { --card:color-mix(in srgb,var(--bubble) 87%,var(--bubble-text)); transition:none }
+    .card .turn:enabled:active { background-color:color-mix(in srgb,var(--bubble) 87%,var(--bubble-text)); transition:none }
     .card.selected:before { content:""; position:absolute; right:-8px; top:0; bottom:0; margin:auto;
       width:3px; height:22px; border-radius:4px; background:var(--dot); pointer-events:none }
     .card.selected.full:before { top:var(--vertical); bottom:auto }

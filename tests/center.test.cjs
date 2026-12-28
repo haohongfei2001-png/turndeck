@@ -80,7 +80,7 @@ test('original P0 and new handoff need a task, executable scenario and concrete 
   const {read,write,check}=fixture(t);
   for(const [file,pattern,change] of [
     ['TASK_CENTER.md',/\[I61\]\(ISSUE_CENTER.md#td-i61\)/,''],
-    ['tests/browser.cjs',"'retry-owner',",''],
+    ['tests/focused.cjs',"'retry-owner',",''],
     ['ISSUE_CENTER.md',/^\| <a name="td-i124".+$/m,''],
     ['TASK_CENTER.md',/^\| \[I137\].+$/m,''],
     ['TASK_CENTER.md','[接续输入](tests/continuation.cjs)','[接续输入](tests/durability.cjs)'],
@@ -94,7 +94,7 @@ test('original P0 and new handoff need a task, executable scenario and concrete 
 test('changing tests or runtime invalidates evidence, and an unexecuted P0 cannot pass',t=>{
   const {file,write,read}=fixture(t);write('extension/content.js','// build');
   const review=require(file('scripts/review.cjs')),set=review.records();
-  const data={build:review.stamp(),completed:['center','timing',...review.suites,'installed'],integration:set.cases,browser:[...set.required]};
+  const data={build:review.stamp(),completed:['center','timing',...review.suites,'installed'],integration:require(file('tests/integration.cjs')),browser:require(file('tests/focused.cjs')).browser};
   assert.throws(()=>review.verify({...data,completed:data.completed.slice(0,-1)}),/Missing installation/);
   const recorded=read('ISSUE_CENTER.md').match(/现场复验包 `([a-f0-9]{64})`/)?.[1];
   data.zip=recorded;
@@ -111,7 +111,9 @@ test('changing tests or runtime invalidates evidence, and an unexecuted P0 canno
   live(sample);
   assert.equal(review.verify({...data,zip:'0'.repeat(64)}).length,set.states.size);
   assert.throws(()=>review.verify({...data,browser:data.browser.filter(n=>n!=='retry-owner')}),/retry-owner/);
-  assert.throws(()=>review.verify({...data,integration:data.integration.slice(1)}),/I124/);
+  assert.throws(()=>review.verify({...data,integration:data.integration.filter(n=>!n.startsWith('I124-'))}),/I124/);
+  assert.throws(()=>review.verify({...data,integration:data.integration.slice(1)}),/case in integration/);
+  assert.throws(()=>review.verify({...data,browser:[...data.browser,data.browser[0]]}),/case in browser/);
   for(const n of ['extension/content.js','extension/popup.js','extension/product.css','tests/next-input.cjs']){
     const old=read(n);write(n,old+'\n');assert.throws(()=>review.verify(data),/changed/);write(n,old);
   }

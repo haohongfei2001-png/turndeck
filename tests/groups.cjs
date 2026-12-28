@@ -58,7 +58,14 @@ async function check(ctx,worker){
   await c.page.evaluate(append);
   await c.root.locator('.turn.new').waitFor();
   await c.page.addInitScript('document.addEventListener("DOMContentLoaded",'+append.toString()+')');
+  const bookmark=()=>worker.evaluate(async()=>Object.entries(await chrome.storage.local.get(null))
+    .find(([k])=>k.startsWith('reading.'))?.[1]);
+  await c.page.waitForTimeout(500);
+  const lastRead=await bookmark();
+  assert.ok(lastRead?.until);
   await c.page.reload();await c.expect('edited first',0,340);
+  await c.page.waitForTimeout(450);
+  assert.deepEqual(await bookmark(),lastRead,'Passive session restoration must not renew a bookmark');
   assert.equal(await c.root.locator('.turn.new').count(),0,'No unread inference across reload');
   await c.cards.last().click();await c.place(0,340);
   await c.page.reload();await c.expect('edited first',0,340);
@@ -103,6 +110,25 @@ async function check(ctx,worker){
   assert.deepEqual(await stored(),[]);
   await c.page.close();const d=await create();assert.equal(await d.field.inputValue(),'');
   await toggle(true);
+  await d.page.reload();await d.field.waitFor();
+  await d.root.locator('textarea').last().fill('recover only the real draft');
+  await d.root.locator('[data-td-add]').click();
+  await d.page.waitForTimeout(300);
+  const sibling=await create();
+  await d.page.close();
+  await sibling.root.locator('.more').click();
+  assert.match(await sibling.root.locator('.recover-group').innerText(),/恢复 1 份/);
+  await sibling.page.close();
+  await worker.evaluate(()=>chrome.storage.local.set({split:false}));
+  const browse=await ctx.newPage();
+  await browse.goto(url);await browse.locator('#turndeck-root .entry').waitFor();
+  await browse.goto('about:blank');
+  const claims=await worker.evaluate(async()=>Object.keys(await chrome.storage.session.get(null)).filter(k=>k.includes('.lease.')));
+  assert.deepEqual(claims,[]);
+  const editor=await create();
+  assert.ok((await editor.root.locator('textarea').evaluateAll(es=>es.map(e=>e.value))).includes('recover only the real draft'));
+  await browse.close();
+  console.log('PASS · native browsing leaves the group available, no empty placeholders in the count');
   console.log('PASS · independent clear blocks stale writes, off-period drafts never survive reload');
 }
 async function run(){

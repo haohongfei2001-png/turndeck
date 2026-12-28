@@ -49,3 +49,16 @@ test('a quick frame callback cannot mask late or missing presentation',()=>{
   assert.deepEqual(inspect(run([]),16.7),['switch presentation incomplete']);
   assert.deepEqual(inspect(run([32,280]),null),['switch presentation spike']);
 });
+
+test('queue, handler and approximate remainder belong to the same observed event',()=>{
+  const {presentation}=require('./performance.cjs');
+  const samples=Array.from({length:18},(_,i)=>({sample:i+1,duration:32,queue:15,handler:8}));
+  samples.unshift({sample:21,duration:72,queue:2,handler:71},
+                  {sample:19,duration:56,queue:4,handler:6});
+  const result=presentation({expected:21,samples});
+  assert.deepEqual(result.p95Event,{sample:19,total:56,queue:4,handler:6,afterApprox:46});
+  assert.deepEqual(result.worstEvent,{sample:21,total:72,queue:2,handler:71,afterApprox:0});
+  assert.deepEqual(inspect({presentation:{switch:result}},16.7),
+    ['switch presentation incomplete','switch presentation']);
+  assert.deepEqual(presentation({expected:40,samples:[]}),{expected:40,reported:0,observed:null});
+});

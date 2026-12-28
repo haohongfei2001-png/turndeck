@@ -1,7 +1,6 @@
 // Real installed extension. The account, website, message IDs and all form actions
 // are local. No test may forward a request to ChatGPT or a connected application.
 'use strict';
-const {chromium}=require('playwright');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const ext=path.resolve(__dirname,'../extension');
 const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
@@ -650,10 +649,12 @@ check('desktop-'+phase,async({p,r,d,open,wait,sent})=>{
   assert.equal(await p.evaluate(()=>fixture.imports),1);
   assert.equal(await d.first().inputValue(),'保留第一稿');
 });
-const only=process.argv.slice(2).find(arg=>arg.startsWith('--'))?.slice(2);
+const only=require.main===module&&process.argv.slice(2).find(arg=>arg.startsWith('--'))?.slice(2);
 if(only)cases.length=0;
 require('./focused.cjs')(check,only);
+module.exports=cases.map(([name])=>name);
 async function run(){
+  const {chromium}=require('playwright');
   const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,executablePath:process.env.CHROMIUM_PATH,
     args:['--disable-extensions-except='+ext,'--load-extension='+ext],locale:'zh-CN',viewport:{width:1360,height:840}});
   try{

@@ -1,12 +1,13 @@
 'use strict';
 const by=id=>document.getElementById(id);
 const check=by('save'),clear=by('clear'),layout=by('layout'),statusText=document.querySelector('output');
+const retry=by('retry');
 const zh=/^zh/i.test(navigator.language);
 if(!zh){
   document.documentElement.lang='en';
   document.title='Turndeck · Settings';
   const copy={
-    title:'Settings', layoutLabel:'Next conversation', original:'Original view', split:'Split view',
+    retry:'Read again', title:'Settings', layoutLabel:'Next conversation', original:'Original view', split:'Split view',
     layoutHelp:'Remembers your latest choice. Changes here leave open pages alone. Start new chats in ChatGPT as usual.',
     saveLabel:'Keep unsent drafts in this browser',
     retention:'Drafts in regular chats are kept for 7 days after the last edit. Only attachment counts are saved. Add files again after reopening.',
@@ -25,14 +26,15 @@ if(!zh){
 const version=chrome.runtime.getManifest?.().version_name;
 if(version)by('version').textContent=(zh?'版本 ':'Version ')+version;
 let prefs,busy=false,dirty=false;
-async function apply(op){
+async function apply(op,keyboardTarget){
   if(busy){dirty=true;return}
   busy=true;
-  let focus=document.querySelector(':focus-visible');
+  let focus=keyboardTarget||document.querySelector(':focus-visible');
   const release=()=>{focus=null};
   addEventListener('pointerdown',release,true);
   addEventListener('keydown',release,true);
   const controls=[check,clear,layout];
+  retry.disabled=true;
   for(const el of controls)el.disabled=true;
   if(op!=='status'){
     statusText.removeAttribute('data-cleared');
@@ -45,7 +47,9 @@ async function apply(op){
       new Promise(resolve=>{timer=setTimeout(resolve,4000)})
     ]);
     if(typeof next?.enabled!=='boolean'||typeof next.epoch!=='string')throw Error();
+    if((op==='status'||op==='layout')&&typeof next.split!=='boolean')throw Error();
     prefs=next;
+    retry.hidden=true;
     check.checked=next.enabled;
     if(typeof next.split==='boolean')layout.value=next.split?'split':'original';
     document.documentElement.setAttribute('data-ready','');
@@ -55,30 +59,42 @@ async function apply(op){
     if(op==='clear')statusText.textContent=zh?'已清除恢复数据。':'Recovery data cleared.';
     if(op==='layout'||op==='retention')statusText.textContent=zh?'设置已保存。':'Settings saved.';
     for(const el of controls)el.disabled=false;
-    if(controls.includes(focus)&&document.activeElement===document.body&&document.hasFocus())focus.focus({preventScroll:true});
+    const reconnect=focus===retry;
+    if(reconnect)focus=layout;
+    if(controls.includes(focus)&&document.activeElement===document.body&&document.hasFocus()){
+      focus.focus({preventScroll:true});
+      if(reconnect)layout.closest('.row').scrollIntoView({block:'nearest'});
+    }
   }catch{
     document.documentElement.removeAttribute('data-ready');
     layout.selectedIndex=-1;
     statusText.setAttribute('data-error','');
-    statusText.textContent=zh?'无法核实设置，请重新加载此页。':'Unable to verify settings. Reload this page.';
+    // A lost acknowledgement does not prove a write failed. Re-read the
+    // settings independently. In particular, never repeat a clear.
+    retry.hidden=retry.disabled=false;
+    statusText.textContent=op==='clear'?
+      (zh?'无法确认是否已清除。重新读取只检查设置。':'Clear not confirmed. Read again checks settings only.'):
+      (zh?'无法核实设置，请重新读取。':'Unable to verify settings. Read them again.');
+    if(focus&&!document.hidden&&(document.activeElement===focus||document.activeElement===document.body))retry.focus();
   }finally{
     clearTimeout(timer);
     removeEventListener('pointerdown',release,true);
     removeEventListener('keydown',release,true);
     busy=false;
-    if(dirty){dirty=false;void apply('status')}
+    if(dirty){dirty=false;if(retry.hidden)void apply('status')}
   }
 }
+retry.onclick=e=>void apply('status',e.detail===0?retry:null);
 layout.onchange=()=>void apply('layout');
 check.onchange=()=>void apply('retention');
-clear.onclick=()=>{
+clear.onclick=e=>{
   if(confirm(zh?'清除此浏览器中所有账号的 Turndeck 恢复数据？此操作无法撤销。':
-    'Clear Turndeck recovery data for all accounts in this profile? This cannot be undone.'))void apply('clear');
+    'Clear Turndeck recovery data for all accounts in this profile? This cannot be undone.'))void apply('clear',e.detail===0?clear:null);
 };
 // Hidden settings tabs must not receive every draft edit as a storage event.
 // Re-read just the preferences on return, including changes in another window.
 function onPreference(changes){
-  if(changes.split||changes.recovery)void apply('status');
+  if(retry.hidden&&(changes.split||changes.recovery))void apply('status');
 }
 function watch(){
   const event=chrome.storage?.local?.onChanged;
@@ -88,7 +104,7 @@ function watch(){
 }
 document.addEventListener('visibilitychange',()=>{
   watch();
-  if(!document.hidden)void apply('status');
+  if(!document.hidden&&retry.hidden)void apply('status');
 });
 watch();
 void apply('status');

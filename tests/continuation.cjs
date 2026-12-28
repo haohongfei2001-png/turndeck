@@ -137,7 +137,13 @@ module.exports=check=>{
     await p.keyboard.press('Backspace');await p.keyboard.press('Control+z');
     assert.equal(await d.inputValue(),'提交快照');
     await p.keyboard.press('Shift+Enter');await p.keyboard.insertText('下一问');
-    assert.deepEqual(await values(d),['提交快照','\n下一问']);
+    const handoff=await d.evaluateAll(ns=>({
+      drafts:ns.map(n=>n.value),locked:ns[0].readOnly,
+      focus:ns.indexOf(ns[0].getRootNode().activeElement),button:send.disabled,
+      native:readText(),received:fixture.sent.slice()
+    }));
+    assert.deepEqual(handoff,{drafts:['提交快照','\n下一问'],locked:true,focus:1,
+      button:true,native:'提交快照',received:[]});
     assert.deepEqual(await sent(),[]);await p.evaluate(()=>{send.disabled=false});
     await wait(()=>fixture.sent.length);
     assert.deepEqual(await sent(),['提交快照']);
@@ -156,6 +162,23 @@ module.exports=check=>{
     await p.keyboard.type('abcdefghij',{delay:35});await frame(p);
     assert.deepEqual(await values(d),['不用改','续abcdefghij']);
     assert.deepEqual(await p.evaluate(()=>{fixture.mo.disconnect();return fixture.writes}),[]);
+  });
+  check('I151-wrap-last-draft',async({p,d,r,open,sent})=>{
+    await p.setViewportSize({width:1270,height:620});
+    await open();await d.fill('第一稿');
+    for(const text of ['第二稿','第三稿','第四稿']){
+      await r.locator('[data-td-add]').click();await d.last().fill(text);
+    }
+    await frame(p);
+    const lines='\n保留换行'.repeat(5);
+    await p.keyboard.insertText(lines);await frame(p);
+    assert.deepEqual(await values(d),['第一稿','第二稿','第三稿','第四稿'+lines]);
+    assert.ok(await d.last().evaluate(n=>{
+      const area=n.closest('.drafts'),row=n.closest('.draft');
+      return n.getRootNode().activeElement===n&&area.scrollTop>0&&
+        row.getBoundingClientRect().bottom<=area.getBoundingClientRect().bottom+1;
+    }),'The growing draft and its controls remain visible');
+    assert.deepEqual(await sent(),[]);
   });
   for(const hidden of [false,true])check('I152-duplicate-editor-'+(hidden?'cached':'visible'),async({p,d,open,sent,wait})=>{
     await open();await d.fill('单一目标');
@@ -180,6 +203,20 @@ module.exports=check=>{
     await d.press('Enter');await wait(()=>fixture.spare);await p.waitForTimeout(380);
     assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'交给唯一原生框');
     assert.equal(await p.evaluate(()=>fixture.spare.value),'勿动');
+  });
+  check('I153-switch-before-scroll-event',async({p,r,open})=>{
+    await open();
+    const rows=r.locator('.turn'),host=p.locator('#scroll');
+    await rows.first().click();await frame(p);
+    await rows.nth(1).evaluate(n=>{
+      document.querySelector('#scroll').scrollTop=185;
+      n.click();
+    });
+    await frame(p);
+    assert.equal(await rows.nth(1).getAttribute('aria-current'),'true');
+    assert.equal(await host.evaluate(n=>n.scrollTop),0);
+    await rows.first().click();await frame(p);
+    assert.ok(Math.abs(await host.evaluate(n=>n.scrollTop)-185)<2);
   });
   for(const jump of ['bottom','offset'])check('I153-switch-delayed-'+jump,async({p,r,open})=>{
     await open();

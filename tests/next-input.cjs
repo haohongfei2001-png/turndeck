@@ -196,31 +196,32 @@ module.exports=check=>{
     await d.evaluate(n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true})));
     assert.deepEqual(await sent(),[]);
   });
-  check('I135-local-copy',async({p,d,r,open})=>{
+  for(const native of [false,true])check(native?'I135-native-local-copy':'I135-local-copy',async({p,d,r,open})=>{
     await open();
     const ctx=p.context(),worker=ctx.serviceWorkers()[0],sibling=await ctx.newPage(),other=await ctx.newPage();
-    const copies=()=>worker.evaluate(async()=>Object.values(await chrome.storage.local.get(null))
-      .flatMap(x=>x.items||[]).filter(v=>v.startsWith('LOCAL-')).sort());
+    const prefix=native?'NATIVE-':'LOCAL-';
+    const copies=()=>worker.evaluate(async prefix=>Object.values(await chrome.storage.local.get(null))
+      .flatMap(x=>x.items||[]).filter(v=>v.startsWith(prefix)).sort(),prefix);
     const expectCopies=async wanted=>{
       for(let i=0;i<30&&JSON.stringify(await copies())!==JSON.stringify(wanted);i++)await p.waitForTimeout(50);
       assert.deepEqual(await copies(),wanted);
     };
     try{
       const url=p.url();
-      await d.fill('LOCAL-A');
+      await d.fill(prefix+'A');
       const edit=async (page,url,text)=>{
         await page.goto(url);const ui=page.locator('#turndeck-root');
         await require('./enter.cjs')(ui.locator('.entry'));
         await ui.locator('textarea').first().fill(text);
         return ui.locator('textarea').first();
       };
-      const live=await edit(sibling,url,'LOCAL-B');
-      await edit(other,url+'-other','LOCAL-C');
-      const saved=['LOCAL-A','LOCAL-B','LOCAL-C'];
+      const live=await edit(sibling,url,prefix+'B');
+      await edit(other,url+'-other',prefix+'C');
+      const saved=[prefix+'A',prefix+'B',prefix+'C'];
       await expectCopies(saved);
       await p.bringToFront();
-      const dialog=async match=>{
-        await p.evaluate(match=>{
+      const dialog=async (match,page=p)=>{
+        await page.evaluate(match=>{
           const row=document.createElement('div');
           row.dataset.sidebarArchiveChatgptId=location.pathname.slice(3);
           const link=document.createElement('a');
@@ -232,24 +233,41 @@ module.exports=check=>{
           const btn=document.createElement('button');btn.textContent='删除聊天';dlg.append(btn);document.body.append(dlg);
           btn.onclick=()=>{dlg.remove();row.remove();history.pushState({},'','/');document.body.append(document.createElement('div'))};
         },match);
-        await p.getByRole('button',{name:'删除聊天',exact:true}).click();
+        await page.getByRole('button',{name:'删除聊天',exact:true}).click();
       };
       const clear=r.locator('.local-copy button').first();
       await dialog(false);await p.waitForTimeout(300);
       assert.equal(await clear.count(),0);await expectCopies(saved);
+      if(native){
+        // A new native-only view may clear this chat after confirmation,
+        // without claiming any editor from either remaining tab.
+        await worker.evaluate(()=>chrome.storage.local.set({split:false}));
+        const view=await ctx.newPage();
+        try{
+          await view.goto(url);await view.locator('#turndeck-root .entry').waitFor();
+          assert.equal(await view.locator('#turndeck-root textarea:visible').count(),0);
+          await dialog(true,view);
+          const ask=view.locator('#turndeck-root .local-copy button').first();
+          await ask.waitFor();await expectCopies(saved);
+          view.once('dialog',dlg=>dlg.accept());await ask.click();
+          await expectCopies([prefix+'C']);
+          assert.equal(await live.inputValue(),prefix+'B');
+        }finally{await view.close();await worker.evaluate(()=>chrome.storage.local.set({split:true}))}
+        return;
+      }
       await p.goto(url);await require('./enter.cjs')(r.locator('.entry'));
       await dialog(true);
       await clear.waitFor({state:'visible'});await expectCopies(saved);
       await clear.evaluate(el=>el.click());await expectCopies(saved);
       p.once('dialog',dlg=>dlg.dismiss());await clear.click();await expectCopies(saved);
       p.once('dialog',dlg=>dlg.accept());await clear.click();
-      await expectCopies(['LOCAL-C']);
+      await expectCopies([prefix+'C']);
       await r.locator('.local-copy [role=status]').filter({hasText:'已清除'}).waitFor();
-      assert.equal(await live.inputValue(),'LOCAL-B');
-      await live.fill('LOCAL-NEW');await sibling.waitForTimeout(420);
-      await expectCopies(['LOCAL-C']);
+      assert.equal(await live.inputValue(),prefix+'B');
+      await live.fill(prefix+'NEW');await sibling.waitForTimeout(420);
+      await expectCopies([prefix+'C']);
       await sibling.reload();await require('./enter.cjs')(sibling.locator('#turndeck-root .entry'));
-      assert.equal(await live.inputValue(),'');await expectCopies(['LOCAL-C']);
+      assert.equal(await live.inputValue(),'');await expectCopies([prefix+'C']);
     }finally{await sibling.close();await other.close()}
   });
   check('I135-confirmed-removal',async({p,d,open,wait})=>{

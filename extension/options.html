@@ -32,7 +32,10 @@
     <p id="warning">清除后，已打开的页面会暂停保存。刷新前，请先复制要保留的草稿。</p>
     <button id="clear" aria-describedby="scope warning" disabled>清除恢复数据…</button>
   </section>
-  <output role="status"></output>
+  <div class="feedback">
+    <output role="status" id="status"></output>
+    <button id="retry" type="button" aria-describedby="status" hidden>重新读取</button>
+  </div>
   <details>
     <summary id="guide">使用与隐私</summary>
     <h3 id="begin">如何开始</h3>

@@ -244,4 +244,33 @@ module.exports = async function verifySession() {
   assert.deepEqual((await guest('read')).items.length,0);
   assert.ok(![...persistent.keys()].some(k=>k.startsWith('draft.')));
   console.log('PASS · interrupted cross-store clear finishes after worker restart without backfill');
+
+  // The other tab is still editing when just this chat's clear is interrupted.
+  const version=fresh.epoch,otherScope='a'.repeat(64);
+  const current=await send('context'),sibling=await transfer(111,'context',{scope});
+  const delayedSave=()=>transfer(111,'save',{scope,epoch:version,slot:sibling.slot,items:['old page']});
+  assert.equal(await delayedSave(),true);
+  assert.equal(await send('save',{scope:otherScope,epoch:version,items:['unrelated']}),true);
+  const request={confirmed:key.slice(3),epoch:version,slot:current.slot};
+  chrome.storage.session.remove=deny;
+  assert.equal(await send('clear-local-copy',request),false);
+  chrome.storage.session.remove=removeSession;
+  restartWorker();
+  assert.equal(await delayedSave(),false,'Stale tab revived a cleared conversation');
+  assert.equal((await send('read',{epoch:version})).length,0);
+  assert.equal((await send('read',{epoch:version,scope:otherScope})).items.join(),'unrelated');
+  assert.equal(await send('save',{epoch:version,items:['fresh edit']}),true);
+  assert.equal((await send('read',{epoch:version})).items.join(),'fresh edit');
+  console.log('PASS · interrupted single-chat clear rejects the old lease and allows fresh edits');
+  chrome.tabs.sendMessage=()=>new Promise(()=>{});
+  const stalled=manage('retention',{enabled:false,epoch:version});
+  const observed=send('context',{scope:otherScope});
+  let timer;
+  try{
+    const result=await Promise.race([Promise.all([stalled,observed]),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Frozen tab blocked another chat')),500)})]);
+    assert.equal(result[0].epoch,result[1].epoch);
+    assert.equal(result[1].enabled,false);
+  }finally{clearTimeout(timer)}
+  console.log('PASS · frozen recipients cannot block unrelated draft operations');
 };

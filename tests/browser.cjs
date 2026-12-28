@@ -5,18 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
-// preview.command also supports another locally installed testing build on macOS.
-function browserPath() {
-  if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
-  if (process.platform !== 'darwin' || fs.existsSync(chromium.executablePath())) return undefined;
-  const cache = path.join(require('node:os').homedir(), 'Library/Caches/ms-playwright');
-  if (!fs.existsSync(cache)) return undefined;
-  return fs.readdirSync(cache).filter(name => /^chromium-\d+$/.test(name))
-    .sort((a,b) => Number(b.slice(9)) - Number(a.slice(9)))
-    .map(name => path.join(cache, name, process.arch === 'arm64' ? 'chrome-mac-arm64' : 'chrome-mac-x64',
-      'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'))
-    .find(file => fs.existsSync(file));
-}
+const browserPath=require('../scripts/browser-path.cjs');
 
 const extension = path.resolve(__dirname, '../extension');
 const html = fs.readFileSync(path.join(__dirname, 'fixture.html'), 'utf8');
@@ -524,7 +513,7 @@ async function run(page) {
     const recovery=await context.newPage();
     try { await require('./recovery.cjs')(recovery,url,worker,assert,eventually); }
     finally { await recovery.close(); }
-    for(const name of ['retry-owner','focus-send','quote-recovery','history-target','viewport','destination','continuous','verbatim','quote-integrity','shared','temporary','transfer','delivery','parallel','native-return','reading','orient','question-surface','find-reading','editing','complex','shell','interaction','preference','local','quotes','materials','attachment-guard','boundaries','lifetime','history','waiting','sending','ack','pairing','layout','draft-edge','card-edge','stream-edge','navigation','appearance','theme-motion','resize-motion','deep-list','continuity','focus-rail','composition','precision','dictation','desktop-input']){
+    for(const name of require('./focused.cjs').browser){
       // Each independent scenario starts in the ordinary ChatGPT view.
       await context.serviceWorkers()[0].evaluate(()=>chrome.storage.local.remove('split'));
       const page = await context.newPage();

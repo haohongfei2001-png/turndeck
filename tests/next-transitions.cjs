@@ -165,4 +165,85 @@ module.exports=check=>{
       assert.equal(await d.inputValue(),'刷新后新稿');
     }finally{await opts.close()}
   });
+  check('I144-undo-clear',async({p,r,d,open})=>{
+    await open();await d.fill('撤销后只能留在本页');
+    const w=worker(p),opts=await p.context().newPage();
+    try{
+      await opts.route("chrome-extension://**/*",route=>route.continue());
+      await opts.goto(new URL('options.html',w.url()).href);
+      await r.locator('.draft .remove').click();
+      opts.once('dialog',dlg=>dlg.accept());await opts.locator('#clear').click();
+      await opts.locator('[data-cleared]').waitFor();
+      await r.locator('.undo').first().click();
+      assert.equal(await d.inputValue(),'撤销后只能留在本页');
+      assert.match(await d.getAttribute('title'),/仅保留在本页/);
+      assert.match(await r.locator('.draft-state').innerText(),/仅本页/);
+      await p.evaluate(()=>document.documentElement.lang='en');
+      await r.locator('.draft-state').filter({hasText:'This page only'}).waitFor();
+      await d.fill('修改仍不上盘');
+      await p.reload();await enter(r.locator('.entry'));assert.equal(await d.inputValue(),'');
+    }finally{await opts.close()}
+  });
+  check('I144-private-across-clear',async({p,r,d,open})=>{
+    await open();const w=worker(p),opts=await p.context().newPage();
+    const jump=async path=>{
+      await p.evaluate(path=>{history.pushState({},'',path);fixture.loadThread()},path);
+      await p.waitForTimeout(400);await enter(r.locator('.entry'));await d.first().waitFor();
+    };
+    try{
+      await opts.route("chrome-extension://**/*",route=>route.continue());
+      await opts.goto(new URL('options.html',w.url()).href);
+      await opts.locator('#save').uncheck();await opts.waitForSelector('#save:enabled');
+      const first=p.url();
+      await d.fill('私稿甲');await jump('/c/private-second-chat');await d.fill('私稿乙');
+      opts.once('dialog',dlg=>dlg.accept());await opts.locator('#clear').click();
+      await opts.locator('[data-cleared]').waitFor();
+      await jump(first);assert.equal(await d.inputValue(),'私稿甲');
+      await jump('/c/private-second-chat');assert.equal(await d.inputValue(),'私稿乙');
+      assert.equal(await w.evaluate(async()=>JSON.stringify(await chrome.storage.local.get(null)).includes('私稿')),false);
+      await p.reload();await enter(r.locator('.entry'));assert.equal(await d.inputValue(),'');
+    }finally{await opts.locator('#save').check();await opts.waitForSelector('#save:enabled');await opts.close()}
+  });
+  check('I139-files-policy',async({p,r,d,open})=>{
+    await open();
+    const first=p.url(),w=worker(p),opts=await p.context().newPage();
+    const jump=async path=>{
+      await p.evaluate(path=>{history.pushState({},'',path);fixture.loadThread()},path);
+      await p.waitForTimeout(400);await enter(r.locator('.entry'));await d.first().waitFor();
+    };
+    try{
+      await opts.route('chrome-extension://**/*',route=>route.continue());
+      await opts.goto(new URL('options.html',w.url()).href);
+      await d.fill('保留原件');
+      await d.evaluate(n=>{
+        n.focus();const data=new DataTransfer();
+        data.items.add(new File(['private data'],'sample.txt',{type:'text/plain'}));
+        n.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+      });
+      for(const enabled of [false,true]){
+        await jump('/c/changed-setting');
+        await opts.locator('#save').setChecked(enabled);await opts.waitForSelector('#save:enabled');
+        await jump(first);
+        assert.equal(await d.inputValue(),'保留原件');
+        assert.equal(await r.locator('.draft-file .file-name').textContent(),'sample.txt');
+        assert.doesNotMatch(await w.evaluate(async()=>JSON.stringify(await chrome.storage.local.get(null))),/private data|sample[.]txt/);
+      }
+    }finally{await opts.locator('#save').check();await opts.waitForSelector('#save:enabled');await opts.close()}
+  });
+  check('I139-tall-attachments',async({p,r,d,open,sent})=>{
+    await p.setViewportSize({width:1120,height:560});await open();
+    await d.evaluate(n=>{
+      n.focus();const data=new DataTransfer();
+      for(let i=0;i<8;i++)data.items.add(new File(['x'+i],i+'.txt',{type:'text/plain'}));
+      n.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+    });
+    const items=r.locator('.draft-file'),buttons=items.locator('button');
+    assert.equal(await items.count(),8);
+    await buttons.first().click();assert.equal(await items.count(),7);
+    await buttons.nth(2).focus();await p.keyboard.press('Enter');
+    assert.ok(await buttons.nth(2).evaluate(b=>b.getRootNode().activeElement===b));
+    await buttons.last().click();
+    assert.deepEqual(await items.locator('.file-name').allTextContents(),['1.txt','2.txt','4.txt','5.txt','6.txt']);
+    assert.deepEqual(await sent(),[]);
+  });
 };

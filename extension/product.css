@@ -13,6 +13,7 @@
 *{box-sizing:border-box}
 body,h1,h2,h3,p{margin:0;overflow-wrap:anywhere}
 header,.brand,.row,#settings{display:flex;align-items:center;gap:.6rem}
+.row{scroll-margin-block:1rem}
 header,.row{justify-content:space-between}
 .brand{font-size:.9375rem;font-weight:630;letter-spacing:-.025em}
 header{height:2.25rem}
@@ -44,8 +45,9 @@ input:checked::before{transform:translateX(1.125rem);background:var(--paper)}
 output:empty{display:none}
 output:not(:empty){display:block;margin-bottom:1rem;color:var(--muted)}
 output:not([data-error],[data-cleared]){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-output[data-error]{position:sticky;bottom:0;background:var(--paper);padding:.5rem 0}
-output[data-error]{color:var(--danger)}
+.feedback:has([data-error]){display:flex;align-items:center;flex-wrap:wrap;gap:.5rem;
+  position:sticky;bottom:0;background:var(--paper);padding:.75rem 0;border-top:1px solid var(--rule)}
+output[data-error]:not(:empty){flex:1 1 12rem;margin:0;color:var(--danger)}
 .popup{width:324px;padding:16px 20px 20px;font-size:.9375rem}
 .popup header{margin-bottom:1rem}
 #settings{gap:.35rem;border:0;padding:.35rem .55rem;font-size:.8125rem;margin-right:-.5rem;color:var(--muted);min-height:2rem}

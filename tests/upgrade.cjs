@@ -66,7 +66,7 @@ async function check(context, live, staged) {
   // Match the normal unpacked-install flow in this throwaway profile only.
   const manager=await context.newPage();
   await manager.goto('chrome://extensions/');
-  const mode=manager.locator('extensions-toolbar #devMode');
+  const mode=manager.locator('extensions-toolbar #devMode,developer-mode-switch #dev-switch:visible');
   await mode.waitFor();
   if(!(await mode.evaluate(el=>el.checked)))await mode.click();
   assert.equal(await mode.evaluate(el=>el.checked),true);

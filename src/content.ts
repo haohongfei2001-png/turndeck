@@ -790,7 +790,7 @@
   // The shell adjusts its offset on open and may repeatedly move the
   // scroll host to either end when a question arrives. Preserve the old reply only through that
   // layout change. A real gesture takes priority in the very same frame.
-  let settling:{id:string;intent:number;height?:number;restored?:boolean;until:number}|undefined;
+  let settling:{id:string;intent:number;height?:number;restored?:boolean;painting?:boolean;until:number}|undefined;
   function keepLine(height?:number){
     settling={id:selected,intent:readingIntent,height,until:performance.now()+350};
   }
@@ -806,9 +806,9 @@
   // from its ordinal in the original answer, never from stored reply text.
   type Bookmark=TurndeckReading.Bookmark;
   let bookmarks:Bookmark[]=[],placeTimer=0;
-  type RecoveryContext=Policy&{slot:string;places?:Bookmark[]};
+  type RecoveryContext=Policy&{slot:string;token?:string;places?:Bookmark[]};
   type StoredDrafts={epoch?:string;ids?:string[];items?:unknown;expires?:number[];pending?:number[];receipts?:number[];quotes?:number[];sources?:(QuoteSource|null)[];files?:number[]};
-  let draftSlot='',recoveryEpoch='',persistDrafts=true,switching=false;
+  let draftSlot='',previewToken='',recoveryEpoch='',persistDrafts=true,switching=false;
   // A confirmed clear invalidates this tab's writer until it reads a
   // fresh context. Keep old and newly typed text visible without retrying
   // writes under the revoked epoch or claiming a storage failure.
@@ -823,7 +823,7 @@
       // Never let a pre-clear in-memory cache repopulate the new storage.
       known.clear();draftIds.clear();originalRows.clear();deadlines.clear();quotedRows.clear();sourceRows.clear();fileRows.clear();detachedGroups.clear();pendingRows.clear();
     }
-    draftSlot=data.slot;recoveryEpoch=data.epoch;persistDrafts=data.enabled;
+    draftSlot=data.slot;previewToken=data.token||'';recoveryEpoch=data.epoch;persistDrafts=data.enabled;
     if(data.places)bookmarks=data.places;
   }
   async function offerGroups(){
@@ -950,7 +950,7 @@
     if(scroller.scrollTop===appliedScroll&&(saved?.left??0)===scroller.scrollLeft)return;
     const layout=settling;
     if(layout&&appliedScroll>=0){
-      if(layout.id===selected&&layout.intent===readingIntent&&performance.now()<layout.until&&
+      if(layout.id===selected&&layout.intent===readingIntent&&(layout.painting||performance.now()<layout.until)&&
          (layout.height===undefined
            ? layout.restored||scroller.scrollTop<1||scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-1
            : saved&&layout.height!==scroller.scrollHeight)){
@@ -985,7 +985,7 @@
     if(el.scrollLeft||el.scrollTop)place.inner.unshift([index,el.textContent?.length??0,el.scrollLeft,el.scrollTop]);
     rememberFor(turn,place);saveLater();
   },{...listen,capture:true,passive:true});
-  function restorePosition(){
+  function restorePosition(atOrigin=false){
     if(!scroller||!selected)return;
     if(!positions.has(selected)&&bookmarks.length){
       const turn=turns[rows.get(selected)?.index??-1];
@@ -993,6 +993,11 @@
       if(point&&turn.id===selected)rememberFor(turn,bookmarkPlace(turn,point));
     }
     const place=positions.get(selected);
+    // When both answers start at the origin there is nothing to restore.
+    // Reading scrollTop after swapping their visibility would force layout.
+    if(atOrigin&&!place?.y&&!place?.left&&!place?.anchor&&!place?.inner?.length){
+      appliedScroll=0;return;
+    }
     if(place?.inner?.length){
       const turn=turns[rows.get(selected)?.index??-1];
       if(turn?.id===selected){
@@ -1082,7 +1087,7 @@
   const privateKey=()=>JSON.stringify([account.replace(/^temporary:/,''),key]);
   function parkPrivateEditors(){
     if(!key||!account||!drafts.length)return;
-    if(scope&&draftSlot&&writerAudience&&!privateTab&&persistDrafts){
+    if(scope&&draftSlot&&writerAudience&&!privateTab){
       const retained=drafts.filter(d=>!d.pageOnly&&!needsReview(d)&&!d.originalOnly&&d!==pending);
       if(retained.length)parked.set(draftSlot,{scope,epoch:recoveryEpoch,audience:writerAudience,retained});
     }
@@ -1093,7 +1098,7 @@
     if(!account||identity(key)!==account||key!==route()||!writerAudience||writerAudience!==audience())return;
     const held=parked.get(draftSlot);
     parked.delete(draftSlot);
-    if(held&&held.scope===scope&&held.epoch===recoveryEpoch&&held.audience===writerAudience&&persistDrafts){
+    if(held&&held.scope===scope&&held.epoch===recoveryEpoch&&held.audience===writerAudience){
       drafts=drafts.map(d=>{
         const saved=held.retained.find(row=>row.storageId===d.storageId&&row.expires===d.expires&&
           row.input.value===d.input.value&&row.expires>Date.now()&&!d.originalOnly&&!needsReview(d)&&
@@ -1110,7 +1115,7 @@
     if(drafts.length===1&&!drafts[0].input.value&&drafts[0].quote===undefined&&!hasFiles(drafts[0]))drafts=[];
     for(const d of previous.retained){
       if(d.quote!==undefined)restoreQuote(d,d.source);
-      describeRetention(d.input,true);
+      showStorage(d);
     }
     // Keep page-only editors interleaved with their original neighbours.
     // A changed order would silently redirect the next quote to another draft.
@@ -1160,8 +1165,8 @@
     const control=target.closest('button');
     if(!control||!/^(删除聊天|刪除聊天|Delete chat)$/i.test(control.textContent?.trim()||''))return;
     const dialog=control.closest<HTMLElement>('[role="dialog"][aria-modal="true"],[role="alertdialog"][aria-modal="true"]');
-    if(!dialog||dialog.closest('main,form')||!visible(dialog)||!scope||!draftSlot||!runtime||!account.startsWith('['))return;
-    const id=key.slice(3),owner=account,request={...recoveryId(),confirmed:id};
+    if(!dialog||dialog.closest('main,form')||!visible(dialog)||!scope||!(draftSlot||previewToken)||!runtime||!account.startsWith('['))return;
+    const id=key.slice(3),owner=account,request={...recoveryId(),previewToken,confirmed:id};
     const row=document.querySelector('[data-sidebar-archive-chatgpt-id="'+id+'"]');
     const link=row?.querySelector<HTMLAnchorElement>('a[aria-current][href="'+key+'"]');
     const title=link?.textContent?.trim();
@@ -1216,7 +1221,7 @@
   // Deletion needs both a trusted confirmation and a subsequent site receipt
   // naming the same conversation. A redirect, timeout or missing item is never proof.
   document.addEventListener('click',event=>{
-    if(!event.isTrusted||!scope||!draftSlot||!runtime||privateTab||!account||identity(key)!==account||
+    if(!event.isTrusted||!scope||!(draftSlot||previewToken)||!runtime||privateTab||!account||identity(key)!==account||
        key!==route()||!(event.target instanceof Element))return;
     const confirm=event.target.closest('[data-testid="delete-conversation-confirm-button"]');
     if(!confirm){offerLocalClear(event.target);return}
@@ -1224,7 +1229,7 @@
     if(!dialog||dialog.closest('main [data-message-author-role]'))return;
     const id=key.slice(3);
     if(dialog.getAttribute('data-conversation-id')!==id)return;
-    const request={...recoveryId(),op:'erase-conversation',confirmed:id},owner=account;
+    const request={...recoveryId(),previewToken,op:'erase-conversation',confirmed:id},owner=account;
     const observer=new MutationObserver(records=>{
       if(ownerIdentity(request.key)!==owner){stop();return}
       for(const record of records)for(const n of record.addedNodes){
@@ -1254,13 +1259,13 @@
       if(erasedKey){
         for(const map of [known,draftIds,originalRows,deadlines,quotedRows,sourceRows,fileRows,pendingRows,unreadable,pageOnly])
           map.delete(erasedKey);
-        privateEditors.delete(JSON.stringify([account,erasedKey]));
+        if(!msg.localOnly)privateEditors.delete(JSON.stringify([account,erasedKey]));
       }
       if(scope!==msg.erased)return;
       if(msg.localOnly){
         // Revoking a local copy cannot discard the sibling tab's live input.
-        draftSlot='';bookmarks=[];forgetRemoval();
-        for(const d of drafts){d.pageOnly=true;showStorage(d)}
+        draftSlot='';bookmarks=[];
+        for(const d of [...drafts,...removed.map(item=>item.draft)]){d.pageOnly=true;showStorage(d)}
         return;
       }
       forgetRemoval();readEpoch++;sendAttempt++;
@@ -1271,12 +1276,16 @@
       localOffer?.();
       if(msg.epoch===recoveryEpoch)return;
       clearedLease=true;
-      parked.clear();detachedGroups.clear();privateEditors.clear();known.clear();
-      for(const d of drafts){d.pageOnly=true;showStorage(d)}
+      // Page-only editors never entered recovery storage. They may be
+      // the sole copy of unsent text in a different chat in this document.
+      parked.clear();detachedGroups.clear();known.clear();
+      for(const d of [...drafts,...removed.map(item=>item.draft)]){d.pageOnly=true;showStorage(d)}
       return;
     }
     if(msg.prior!==recoveryEpoch)return;
-    parked.clear();recoveryEpoch=msg.epoch;persistDrafts=msg.enabled;
+    // A policy change does not invalidate untouched local File objects.
+    for(const held of parked.values())if(held.epoch===msg.prior)held.epoch=msg.epoch;
+    recoveryEpoch=msg.epoch;persistDrafts=msg.enabled;
     for(const d of drafts)describeRetention(d.input,d.pageOnly);
   };
   // Only the installed toolbar can ask this frame to use its existing controls.
@@ -1419,7 +1428,12 @@
         if(scope&&!privateTab&&!draftSlot&&lateContext){
           await lateContext;
           if(!current())return;
-          if(!draftSlot)throw Error();
+        }
+        if(scope&&!privateTab&&!draftSlot){
+          const data=await runtime.sendMessage({op:'context',scope,key}) as RecoveryContext;
+          if(!current())return;
+          if(!data?.slot)throw Error();
+          useContext(data);
         }
         const result=stored??await runtime.sendMessage({op:'read',...recoveryId(),resume:unreadable.has(key)}) as StoredDrafts|string[]|null;
         if(current()&&!Array.isArray(result)&&result?.epoch&&result.epoch!==recoveryEpoch&&(!scope||privateTab)){
@@ -1491,9 +1505,9 @@
   }
   // A row can have a layout box and still be entirely clipped by the
   // scrolling draft group. Check the actual target, never choose a substitute.
-  function draftInView(d:Draft){
+  function draftInView(d:Draft,target:HTMLElement=d.input){
     if(!active||!d.row.isConnected||d.row.hidden)return false;
-    const row=d.input.getBoundingClientRect(),area=group.getBoundingClientRect(),frame=write.getBoundingClientRect();
+    const row=target.getBoundingClientRect(),area=group.getBoundingClientRect(),frame=write.getBoundingClientRect();
     const left=Math.max(0,row.left,area.left,frame.left),right=Math.min(innerWidth,row.right,area.right,frame.right);
     const top=Math.max(0,row.top,area.top,frame.top),bottom=Math.min(innerHeight,row.bottom,area.bottom,frame.bottom);
     if(right<=left||bottom<=top)return false;
@@ -1540,7 +1554,19 @@
   group.addEventListener('click',event=>{
     if(event.target===group)parkDraftFocus();
   });
+  // Measure after layout and only if the focused field has actually resized.
+  // Do not scroll on focus, after a manual scroll, or on behalf of a sibling.
+  let revealEdit:Draft|undefined;
+  const editedSize=new ResizeObserver(entries=>{
+    const d=revealEdit;
+    if(!d||!entries.some(e=>e.target===d.input))return;
+    revealEdit=undefined;
+    if(!active||!d.row.isConnected||shadow.activeElement!==d.input)return;
+    const clipped=d.row.getBoundingClientRect().bottom-group.getBoundingClientRect().bottom;
+    if(clipped>0)group.scrollTop+=clipped;
+  });
   function guardDraftViewport(){
+    revealEdit=undefined;
     if(port)unpinMic();
     group.classList.toggle('scrolled',group.scrollTop>1);
     const owner=deliveryReview?.owner;
@@ -1594,7 +1620,7 @@
     const next=drafts.findIndex(d=>d.order>draft.order);
     group.insertBefore(draft.row,drafts[next]?.row??null);
     drafts.splice(next<0?drafts.length:next,0,draft);
-    if(savingOff())markEdit(draft);
+    if(savingOff()||clearedLease||scope&&!privateTab&&!draftSlot)markEdit(draft);
     if(!removed.length)forgetRemoval();else describeUndo();
     updateControls();size(input);focusDraft(draft);
     input.setSelectionRange(item.start,item.end,item.direction);
@@ -1682,6 +1708,7 @@
     // Cover keyboard commands and editing paths that bypass keydown.
     const guard=(event:Event)=>{
       if(event instanceof KeyboardEvent&&['Tab','Escape'].includes(event.key))return;
+      if(event.target instanceof HTMLButtonElement&&event.target.closest('.draft-file')&&draftInView(draft,event.target))return;
       if(draftInView(draft))return;
       event.preventDefault();event.stopImmediatePropagation();
       if(row.contains(shadow.activeElement))parkDraftFocus();
@@ -1723,7 +1750,16 @@
     if(!prepared){row.append(input);group.append(row)}
     row.append(tools);
     drafts.push(draft);
-    input.addEventListener('focus',()=>{editing=draft});
+    const trackSize=()=>{
+      editing=draft;
+      editedSize.disconnect();editedSize.observe(input);
+    };
+    input.addEventListener('focus',trackSize);
+    input.addEventListener('blur',()=>{
+      editedSize.unobserve(input);
+      if(revealEdit===draft)revealEdit=undefined;
+    });
+    if(shadow.activeElement===input)trackSize();
     input.addEventListener('input',()=>{
       if(!drafts.includes(draft)||disposed||key!==route())return;
       markEdit(draft);
@@ -1733,10 +1769,7 @@
       dismissReview();
       refreshEditor(draft);
       size(input);save();
-      if(shadow.activeElement===input){
-        const clipped=row.getBoundingClientRect().bottom-group.getBoundingClientRect().bottom;
-        if(clipped>0)group.scrollTop+=clipped;
-      }
+      if(shadow.activeElement===input)revealEdit=draft;
     });
     input.addEventListener('keydown',e=>{
       // Some IMEs drop the flag on the final key before compositionend.
@@ -2131,6 +2164,8 @@
       if(wasHidden!==hidden)row.hidden=hidden;
       if(row.hasAttribute('data-submitting')!==(d===pending))row.toggleAttribute('data-submitting',d===pending);
       const name=d.originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+(i+1);
+      if(!row.hasAttribute('role'))row.setAttribute('role','group');
+      if(row.getAttribute('aria-label')!==name)row.setAttribute('aria-label',name);
       if(input.getAttribute('aria-label')!==name)input.setAttribute('aria-label',name);
       if(input.readOnly!==readOnly)input.readOnly=readOnly;
       const remove=$<HTMLButtonElement>('.remove',row)!;
@@ -2469,12 +2504,19 @@
       text.append(create('span','file-stem',suffix?title.slice(0,-suffix.length):title));
       if(suffix)text.append(create('span','file-extension',suffix));
       const remove=button(file?['移除附件','Remove attachment']:['移除待补附件','Discard missing attachments'],'M6 6l12 12M6 18L18 6',()=>{
-        if(!chip.isConnected||!editable(d)||!draftInView(d)||d.files!==files)return;
+        if(!chip.isConnected||!editable(d)||!draftInView(d,remove)||d.files!==files)return;
+        const refocus=shadow.activeElement===remove;
         const next=files?.filter((_,i)=>i!==index);
         const lost=file?missing:0;
         showFiles(d,next?.length?next:lost?null:undefined,lost);
         materialChanged(d);
+        if(refocus){
+          const buttons=d.row.querySelectorAll<HTMLButtonElement>('.draft-file button');
+          if(buttons.length)buttons[index<0?buttons.length-1:Math.min(index,buttons.length-1)].focus();
+          else focusDraft(d);
+        }
       });
+      remove.setAttribute('aria-description',title);
       chip.append(glyph('M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5ZM14 3v5h5M8 13h8M8 17h6'),text);
       if(file&&/^image\/(png|jpeg|gif|webp|avif)$/i.test(file.type)){
         const img=create('img');img.alt='';img.decoding='async';
@@ -4118,16 +4160,18 @@
     pauseFollow();scroller.scrollTop+=box.top-view.top-Math.min(140,view.height*.28);
     rememberPosition();
   }
-  function choose(id:string) {
+  function choose(id:string,record=true) {
     if(!active||!scroller)return;
     pauseFollow();
     const previous=selected;
+    const atOrigin=!!previous&&previous!==id&&appliedScroll===0&&
+      scroller.scrollTop===0&&scroller.scrollLeft===0;
     // A quick switch can beat the deferred scroll write. Flush only an
     // actual reading position, without persisting every card on the way.
     if(previous!==id&&placeTimer&&positions.has(previous))storePlace();
     const tail=turns.at(-1);
     const leavingTail=!previous||reading(tail);
-    selected=id;saveLater();
+    selected=id;if(record)saveLater();
     if(reading(tail))leftReply=undefined;
     else if(leavingTail&&tail?.response==='ready')leftReply=replySnapshot(tail);
     const opened=turns[rows.get(id)?.index??-1]??turns.find(x=>x.id===id);
@@ -4158,11 +4202,17 @@
     for(const d of drafts)if(d.quote&&!d.quote.answer.hasAttribute('data-td-hidden'))
       $('.quote-limit',d.row)?.remove();
     if(!to?.shared||from?.answers!==to.answers||previous===id){
-      restorePosition();
+      restorePosition(atOrigin);
       // After a switch the shell may shift the text by a partial viewport
       // or follow the bottom. Yield immediately on the next real gesture.
-      if(previous!==id&&appliedScroll>0&&appliedScroll+scroller.clientHeight<scroller.scrollHeight-1)
-        settling={id,intent:readingIntent,restored:main?.hasAttribute('data-app-shell-main-surface'),until:performance.now()+160};
+      if(previous!==id&&appliedScroll>0&&appliedScroll+scroller.clientHeight<scroller.scrollHeight-1){
+        // A throttled window may not paint even once within 160 ms. Cover
+        // the first two paints as well, always yielding to a real gesture.
+        const guard={id,intent:readingIntent,restored:main?.hasAttribute('data-app-shell-main-surface'),
+          until:performance.now()+160,painting:true};
+        settling=guard;
+        requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{guard.painting=false})));
+      }
     }
   }
   function findScroll(el:El) {
@@ -4540,15 +4590,15 @@
       if(privateTab)return;
       scopeKeys.set(scope,path);
       const intent=readingIntent;
-      const request=runtime?.sendMessage({op:'context',scope,key:path}) as Promise<RecoveryContext>|undefined;
+      const request=runtime?.sendMessage({op:'context',scope,key:path,preview:true}) as Promise<RecoveryContext>|undefined;
       const records=await readMetadata(request);
       if(epoch!==scopeEpoch||disposed)return;
-      if(records?.slot)useContext(records);
+      if(records?.slot||records?.token)useContext(records);
       else if(request){
         // The short wait gates the automatic opening only. A late reply
         // can still supply its lease, without undoing a later user choice.
         lateContext=request.then(data=>{
-          if(disposed||epoch!==scopeEpoch||key!==route()||identity(key)!==account||!data?.slot||draftSlot)return;
+          if(disposed||epoch!==scopeEpoch||key!==route()||identity(key)!==account||!(data?.slot||data?.token)||draftSlot)return;
           useContext(data);
           if(!active)return;
           for(const d of drafts)describeRetention(d.input,d.pageOnly);
@@ -4562,9 +4612,9 @@
             const initial=turns.find(t=>t.id===selected);
             if(initial)for(const q of initial.shared??[initial])positions.delete(q.id);
             rememberFor(resume,bookmarkPlace(resume,last));
-            choose(resume.id);revealSelected();
+            choose(resume.id,false);revealSelected();
           }
-          renderTurns();saveLater();
+          renderTurns();if(!resume)saveLater();
         }).catch(()=>{});
       }
     }finally{
@@ -4633,14 +4683,14 @@
     syncAudience();
     for(const d of drafts)size(d.input);
     selected='';
-    choose(initial.id);
+    choose(initial.id,!automatic||!resumed);
     if(!automatic){
       if(narrow)pick.focus({preventScroll:true});
       else rows.get(selected)?.row.focus({preventScroll:true});
     }
     scroller.addEventListener('scroll',rememberPosition,{passive:true});
     scroller.addEventListener('scrollend',finishReading,{passive:true});
-    if(scroller.scrollTop>0){
+    if(scroller.scrollTop>0&&!(automatic&&resumed)){
       appliedScroll=-1;rememberPosition();
       if(selectedBefore)keepLine(scroller.scrollHeight);
     }
@@ -4683,6 +4733,7 @@
   window.addEventListener('afterprint',endPrint,listen);
 
   function closeReader(focus:boolean) {
+    editedSize.disconnect();revealEdit=undefined;
     unpinMic();releaseVoice();
     for(const target of all('[data-td-anchor]'))unpin(target);
     if(!active)return;
@@ -4772,8 +4823,9 @@
       const retry=deliveryReview?.button;
       if(retry)retry.textContent=t('核对原对话','Check original chat');
     }
-    for(const {input,row,quote,source,pageOnly,filesMissing} of [...drafts,...removed.map(item=>item.draft)]){
-      describeRetention(input,pageOnly);
+    for(const d of [...drafts,...removed.map(item=>item.draft)]){
+      const {input,row,quote,source,filesMissing}=d;
+      showStorage(d,!!$('.draft-state.failed',row));
       if(!row.isConnected)for(const b of row.querySelectorAll('button')){
         const words=titles.get(b);
         if(words)label(b,t(...words));
@@ -4822,7 +4874,7 @@
           known.clear();draftIds.clear();originalRows.clear();deadlines.clear();pageOnly.clear();quotedRows.clear();sourceRows.clear();fileRows.clear();unreadable.clear();pendingRows.clear();
         }
         if(!switched&&placeTimer)storePlace();
-        bookmarks=[];draftSlot='';lateContext=undefined;detachedGroups.clear();account=user;scope=undefined;scopeEpoch++;
+        bookmarks=[];draftSlot='';previewToken='';lateContext=undefined;detachedGroups.clear();account=user;scope=undefined;scopeEpoch++;
         if(conversation())beginAudience();else {writerAudience='pending';waitingProject=undefined}
         identifying=user.startsWith('[');
         if(identifying)void identify(user,path,scopeEpoch).catch(()=>{});
