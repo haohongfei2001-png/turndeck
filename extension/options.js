@@ -16,7 +16,7 @@ if(!zh){
     guide:'Using Turndeck and privacy', begin:'Getting started',
     start:'Open an existing chat or ask a question. Choose “Read by question” or use the extension icon. Select a question to read its answer. Draft several questions and send one at a time. To leave, choose “Restore conversation” under More.',
     privacy:'What stays on this device',
-    local:'Turndeck runs only on chatgpt.com and uses browser storage. Regular drafts may include text and quotes. Reading positions are kept separately for 30 days. Guest, temporary and private chats do not use regular long-term recovery. ChatGPT handles sending.',
+    local:'Turndeck runs only on chatgpt.com and uses browser storage. Regular drafts may include text and quotes. Reading positions are kept separately for 30 days. Guest, temporary and private chats do not use regular long-term recovery. ChatGPT handles sending. After deleting the open chat, use “Clear this chat’s copy” if offered to remove only its local data.',
     update:'Reconnecting, updating or removing',
     recover:'Save important drafts, quotes and files separately. Check that Turndeck is enabled and allowed on chatgpt.com before refreshing. Update in the same folder and reload the extension. Disable or remove it in the browser’s extension manager. Local copies cannot be restored after removal.'
   };

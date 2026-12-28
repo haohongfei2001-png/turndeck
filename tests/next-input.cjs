@@ -196,6 +196,62 @@ module.exports=check=>{
     await d.evaluate(n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true})));
     assert.deepEqual(await sent(),[]);
   });
+  check('I135-local-copy',async({p,d,r,open})=>{
+    await open();
+    const ctx=p.context(),worker=ctx.serviceWorkers()[0],sibling=await ctx.newPage(),other=await ctx.newPage();
+    const copies=()=>worker.evaluate(async()=>Object.values(await chrome.storage.local.get(null))
+      .flatMap(x=>x.items||[]).filter(v=>v.startsWith('LOCAL-')).sort());
+    const expectCopies=async wanted=>{
+      for(let i=0;i<30&&JSON.stringify(await copies())!==JSON.stringify(wanted);i++)await p.waitForTimeout(50);
+      assert.deepEqual(await copies(),wanted);
+    };
+    try{
+      const url=p.url();
+      await d.fill('LOCAL-A');
+      const edit=async (page,url,text)=>{
+        await page.goto(url);const ui=page.locator('#turndeck-root');
+        await require('./enter.cjs')(ui.locator('.entry'));
+        await ui.locator('textarea').first().fill(text);
+        return ui.locator('textarea').first();
+      };
+      const live=await edit(sibling,url,'LOCAL-B');
+      await edit(other,url+'-other','LOCAL-C');
+      const saved=['LOCAL-A','LOCAL-B','LOCAL-C'];
+      await expectCopies(saved);
+      await p.bringToFront();
+      const dialog=async match=>{
+        await p.evaluate(match=>{
+          const row=document.createElement('div');
+          row.dataset.sidebarArchiveChatgptId=location.pathname.slice(3);
+          const link=document.createElement('a');
+          link.href=location.pathname;link.ariaCurrent='page';link.textContent='我的测试';
+          row.append(link);document.body.append(row);
+          const dlg=document.createElement('div');dlg.setAttribute('role','dialog');dlg.ariaModal='true';
+          dlg.style.cssText='position:fixed;left:40%;top:30%;z-index:2147483647;background:white';
+          dlg.textContent='删除聊天？这将永久删除“'+(match?'我的测试':'别的对话')+'”。';
+          const btn=document.createElement('button');btn.textContent='删除聊天';dlg.append(btn);document.body.append(dlg);
+          btn.onclick=()=>{dlg.remove();row.remove();history.pushState({},'','/');document.body.append(document.createElement('div'))};
+        },match);
+        await p.getByRole('button',{name:'删除聊天',exact:true}).click();
+      };
+      const clear=r.locator('.local-copy button').first();
+      await dialog(false);await p.waitForTimeout(300);
+      assert.equal(await clear.count(),0);await expectCopies(saved);
+      await p.goto(url);await require('./enter.cjs')(r.locator('.entry'));
+      await dialog(true);
+      await clear.waitFor({state:'visible'});await expectCopies(saved);
+      await clear.evaluate(el=>el.click());await expectCopies(saved);
+      p.once('dialog',dlg=>dlg.dismiss());await clear.click();await expectCopies(saved);
+      p.once('dialog',dlg=>dlg.accept());await clear.click();
+      await expectCopies(['LOCAL-C']);
+      await r.locator('.local-copy [role=status]').filter({hasText:'已清除'}).waitFor();
+      assert.equal(await live.inputValue(),'LOCAL-B');
+      await live.fill('LOCAL-NEW');await sibling.waitForTimeout(420);
+      await expectCopies(['LOCAL-C']);
+      await sibling.reload();await require('./enter.cjs')(sibling.locator('#turndeck-root .entry'));
+      assert.equal(await live.inputValue(),'');await expectCopies(['LOCAL-C']);
+    }finally{await sibling.close();await other.close()}
+  });
   check('I135-confirmed-removal',async({p,d,open,wait})=>{
     await open();
     const owner=p.url().split('/').pop(),ctx=p.context(),worker=ctx.serviceWorkers()[0];
@@ -229,9 +285,23 @@ module.exports=check=>{
       await p.locator('[data-testid=delete-conversation-confirm-button]').click();
       await p.evaluate(id=>{fixture.receipt('other',true);fixture.receipt(id,false)},owner);
       assert.deepEqual(await copies(),['ERASE-CURRENT','ERASE-SIBLING']);
+      // Another tab can move to a sibling chat before the receipt. Its
+      // cached drafts must not resurrect on a same-document history trip.
+      const visit=async id=>{
+        await other.evaluate(id=>{history.pushState({},'', '/c/'+id);fixture.loadThread()},id);
+        await other.waitForTimeout(240);
+        await require('./enter.cjs')(ui.locator('.entry'));
+      };
+      await visit(owner+'-away');
+      await ui.locator('.draft textarea').first().fill('KEEP-AWAY');
       await p.evaluate(id=>fixture.receipt(id,true),owner);
       for(let i=0;i<25&&(await copies()).length;i++)await p.waitForTimeout(80);
       assert.deepEqual(await copies(),[]);
+      await other.waitForTimeout(200);
+      assert.equal(await ui.locator('.draft textarea').first().inputValue(),'KEEP-AWAY');
+      await visit(owner);
+      assert.ok(!(await ui.locator('.draft textarea').evaluateAll(ns=>ns.some(n=>n.value==='ERASE-SIBLING'))),
+        'Deleted draft came back from the other tab’s in-memory cache');
       await other.reload();await p.waitForTimeout(250);assert.deepEqual(await copies(),[]);assert.ok(await stillHere());
     }finally{await third.close();await other.close()}
   });

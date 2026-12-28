@@ -181,6 +181,27 @@ module.exports=check=>{
     assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'交给唯一原生框');
     assert.equal(await p.evaluate(()=>fixture.spare.value),'勿动');
   });
+  for(const jump of ['bottom','offset'])check('I153-switch-delayed-'+jump,async({p,r,open})=>{
+    await open();
+    const rows=r.locator('.turn'),host=p.locator('#scroll');
+    if(jump==='offset')await p.locator('main').evaluate(n=>n.setAttribute('data-app-shell-main-surface',''));
+    await rows.first().click();
+    await host.evaluate(n=>n.scrollTop=185);await frame(p);
+    await rows.nth(1).click();await frame(p);
+    await rows.first().click();
+    // Site scroll anchoring may shift an interior line, even without a resize.
+    const before=await host.evaluate((n,jump)=>{
+      requestAnimationFrame(()=>n.scrollTop=jump==='bottom'?n.scrollHeight:n.scrollTop+85);
+      return n.scrollTop;
+    },jump);
+    assert.ok(Math.abs(before-185)<2);
+    await frame(p);await frame(p);
+    const after=await host.evaluate(n=>n.scrollTop);
+    assert.ok(Math.abs(after-before)<2,'Delayed site scroll replaced the reading position: '+after);
+    await p.mouse.move(900,340);await p.mouse.wheel(0,-700);
+    await p.waitForFunction(()=>document.querySelector('#scroll').scrollTop===0);
+    await frame(p);assert.equal(await host.evaluate(n=>n.scrollTop),0);
+  });
   for(const during of ['submit','arrival','reset'])check('I153-keep-line-'+during,async({p,r,d,open,sent,wait})=>{
     await open();await r.locator('.turn').first().click();
     await p.locator('#scroll').evaluate(n=>n.scrollTop=185);await p.waitForTimeout(300);

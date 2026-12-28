@@ -227,4 +227,21 @@ module.exports = async function verifySession() {
   assert.equal((await restore()).length,0);
   assert.ok(![...db.keys(),...persistent.keys()].some(k=>k.startsWith('withdraw.')));
   console.log('PASS · simultaneous write/remove failure quarantines stale rows across worker restart');
+
+  // Interruption after deleting the first store but before clearing the
+  // second must not let a stale page write back after the worker restarts.
+  const oldEpoch=resumed.epoch;
+  assert.equal(await writeGroup(['before-clear'],[id3],{epoch:oldEpoch}),true);
+  assert.equal(await guest('save',{items:['private-copy'],epoch:oldEpoch}),true);
+  const removeSession=chrome.storage.session.remove;
+  chrome.storage.session.remove=deny;
+  assert.equal(await manage('clear',{epoch:oldEpoch}),null);
+  chrome.storage.session.remove=removeSession;
+  restartWorker();
+  assert.equal(await writeGroup(['resurrected'],[id3],{epoch:oldEpoch}),false,'Old editor restored cleared data');
+  const fresh=await manage('status',{});
+  assert.notEqual(fresh.epoch,oldEpoch);
+  assert.deepEqual((await guest('read')).items.length,0);
+  assert.ok(![...persistent.keys()].some(k=>k.startsWith('draft.')));
+  console.log('PASS · interrupted cross-store clear finishes after worker restart without backfill');
 };

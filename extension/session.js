@@ -49,6 +49,7 @@ const ttl = 7 * 24 * 60 * 60 * 1000;
 const prefix = 'draft.';
 const preferences = 'split';
 const serial = 'local';
+const keysOf=async area=>area.getKeys?area.getKeys():Object.keys(await area.get(null));
 // A group is leased to a tab, but expiration belongs to each draft.
 // Keep any quote and receipt indices aligned when an older sibling expires.
 function prune(record,now=Date.now()){
@@ -104,8 +105,13 @@ async function cleaned(key,record){
   return next;
 }
 async function cleanup() {
-  const data=await local.get(null);
-  const keys=storage.getKeys?await storage.getKeys():Object.keys(await storage.get(null));
+  // A confirmed, interrupted wipe takes precedence over expiration and recovery.
+  const pending=(await local.get(settingsKey))[settingsKey];
+  if(pending?.wipe===1)await finishClear(pending);
+  const keys=await keysOf(storage);
+  const all=await keysOf(local);
+  const localMarkers=all.filter(k=>k.startsWith(blockPrefix));
+  const data=localMarkers.length?await local.get(localMarkers):{};
   const markers=keys.filter(k=>k.startsWith(blockPrefix));
   const sessionMarkers=markers.length?await storage.get(markers):{};
   for(const entries of [data,sessionMarkers]){
@@ -114,9 +120,14 @@ async function cleanup() {
       blocked.set(slot,[...(blocked.get(slot)||[]),...ids]);
     }
   }
-  for(const key of new Set([...Object.keys(data),...blocked.keys()])){
-    if(key.startsWith(prefix))await cleaned(key,data[key]);
-    if(/^(reading|activity)\./.test(key)&&data[key]?.until<=Date.now())await local.remove(key);
+  // Bound peak memory on wake-up even with many independent conversations.
+  const records=[...new Set([...all,...blocked.keys()])].filter(k=>k.startsWith(prefix)||/^(reading|activity)\./.test(k));
+  for(let i=0;i<records.length;i+=32){
+    const chunk=records.slice(i,i+32),values=await local.get(chunk);
+    for(const key of chunk){
+      if(key.startsWith(prefix))await cleaned(key,values[key]);
+      else if(values[key]?.until<=Date.now())await local.remove(key);
+    }
   }
 }
 if (local) {
@@ -141,6 +152,7 @@ async function storePolicy(next){
 async function policy(reserve=false){
   if(!settings){
     const row=(await local.get(settingsKey))[settingsKey];
+    if(row?.wipe===1)return finishClear(row);
     settings=row?{enabled:row.enabled,epoch:row.epoch}:defaults;
     reserved=typeof row?.pad==='string';
   }
@@ -148,8 +160,9 @@ async function policy(reserve=false){
   return settings;
 }
 async function available(scope){
-  const claimed=new Set(Object.entries(await storage.get(null)).filter(([k])=>k.includes('.lease.')).map(([,slot])=>slot));
-  const keys=local.getKeys?await local.getKeys():Object.keys(await local.get(null));
+  const leases=(await keysOf(storage)).filter(k=>k.endsWith('.lease.'+scope));
+  const claimed=new Set(leases.length?Object.values(await storage.get(leases)):[]);
+  const keys=await keysOf(local);
   const choices=keys.filter(k=>k.startsWith(prefix+scope+'.')&&!claimed.has(k));
   if(!choices.length)return [];
   const data=await local.get(choices),groups=[];
@@ -225,26 +238,33 @@ async function manage(message){
   if(message.epoch!==prefs.epoch)return;
   const clear=message.op==='clear';
   const next={enabled:clear?prefs.enabled:message.enabled,epoch:crypto.randomUUID()};
-  const beforeClear=clear?Object.keys(await storage.get(null)):[];
   if(clear){
-    const keys=local.getKeys?await local.getKeys():Object.keys(await local.get(null));
-    const remove=keys.filter(k=>k.startsWith(prefix)||k.startsWith(blockPrefix)||/^(reading|activity)\./.test(k));
-    if(remove.length)await local.remove(remove);
-    // Invalidate leases and guest copies only for explicit clearing.
-    // Choosing not to save new edits must leave old records and leases intact.
-    const entries=await storage.get(null);
-    const temporary=Object.keys(entries).filter(k=>/^tab\.\d+\./.test(k)||k.startsWith(blockPrefix));
-    if(temporary.length)await storage.remove(temporary);
-    blocked.clear();
+    // Install a durable write barrier *before* either store changes. wipe:1
+    // fits the reserved pad even at quota. Repeating the wipe is idempotent.
+    await local.set({[settingsKey]:{...next,wipe:1}});
+    settings=undefined;reserved=false;
+    return finishClear(next,prefs.epoch);
   }
   await storePolicy(next);
-  if(chrome.tabs.sendMessage){
-    const keys=clear?beforeClear:storage.getKeys?await storage.getKeys():Object.keys(await storage.get(null));
-    const tabs=new Set(keys.map(key=>/^tab\.(\d+)\./.exec(key)?.[1]).filter(Boolean));
-    // Never send draft text, account IDs or conversation identifiers to other tabs.
-    await Promise.allSettled([...tabs].map(tab=>
-      chrome.tabs.sendMessage(Number(tab),{op:'retention',prior:prefs.epoch,clear,...next})));
-  }
+  await notifyTabs(await keysOf(storage),{op:'retention',prior:prefs.epoch,...next});
+  return next;
+}
+async function notifyTabs(keys,message){
+  if(!chrome.tabs.sendMessage)return;
+  const tabs=new Set(keys.map(key=>/^tab\.(\d+)\./.exec(key)?.[1]).filter(Boolean));
+  await Promise.allSettled([...tabs].map(tab=>chrome.tabs.sendMessage(Number(tab),message)));
+}
+async function finishClear({enabled,epoch},prior){
+  const next={enabled,epoch};
+  const keys=await keysOf(local),sessionKeys=await keysOf(storage);
+  const remove=keys.filter(k=>k.startsWith(prefix)||k.startsWith(blockPrefix)||/^(reading|activity)\./.test(k));
+  if(remove.length)await local.remove(remove);
+  // In-flight generation barriers are not drafts and must survive this action.
+  const temporary=sessionKeys.filter(k=>/^tab\.\d+\./.test(k)||k.startsWith(blockPrefix));
+  if(temporary.length)await storage.remove(temporary);
+  blocked.clear();
+  await storePolicy(next);
+  await notifyTabs(sessionKeys,{op:'retention',prior,clear:true,...next});
   return next;
 }
 function compact(record){
@@ -396,21 +416,26 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const {scope,op}=message;
   if (scope!==undefined && (!/^[0-9a-f]{64}$/.test(scope) || typeof scope!=='string' ||
       !message.key.startsWith('/c/') || !local))return;
-  if(scope&&!privateTab&&op==='erase-conversation'){
+  if(scope&&!privateTab&&['erase-conversation','has-local-copy','clear-local-copy'].includes(op)){
     run(serial,async()=>{
       if(message.confirmed!==message.key.slice(3)||!message.slot||message.epoch!==(await policy()).epoch)return false;
-      const leases=await storage.get(null);
-      if(leases[tabKey(id)+'lease.'+scope]!==message.slot)return false;
+      const lease=tabKey(id)+'lease.'+scope;
+      if((await storage.get(lease))[lease]!==message.slot)return false;
+      const leases=await keysOf(storage);
       const draft=prefix+scope+'.',withdraw=blockPrefix+draft;
       const related=k=>k.startsWith(draft)||k.startsWith(withdraw)||k==='reading.'+scope||k==='activity.'+scope;
-      const keys=local.getKeys?await local.getKeys():Object.keys(await local.get(null));
-      const owners=Object.keys(leases).filter(k=>k.startsWith('tab.')&&k.endsWith('.lease.'+scope));
-      await storage.set({['erased.'+scope]:true});
+      const keys=await keysOf(local);
+      if(op==='has-local-copy')return keys.some(related)||leases.some(related);
+      const localOnly=op==='clear-local-copy';
+      const owners=leases.filter(k=>k.startsWith('tab.')&&k.endsWith('.lease.'+scope));
+      // Manual clearing is not a website deletion. Keep generation guards,
+      // revoke old writers and allow a fresh lease after reloading.
+      if(!localOnly)await storage.set({['erased.'+scope]:true});
       await local.remove(keys.filter(related));
-      await storage.remove([...owners,...Object.keys(leases).filter(k=>related(k)||k==='flight.'+scope)]);
+      await storage.remove([...owners,...leases.filter(k=>related(k)||!localOnly&&k==='flight.'+scope)]);
       for(const k of blocked.keys())if(k.startsWith(draft))blocked.delete(k);
       if(chrome.tabs.sendMessage)await Promise.allSettled(owners.map(k=>
-        chrome.tabs.sendMessage(Number(k.split('.')[1]),{op:'retention',erased:scope})));
+        chrome.tabs.sendMessage(Number(k.split('.')[1]),{op:'retention',erased:scope,localOnly})));
       return true;
     }).then(respond,()=>respond(false));
     return true;
@@ -466,7 +491,7 @@ chrome.tabs.onRemoved.addListener(id => {
   const outstanding=jobs.get(serial);
   const release=run(id, async () => {
     if(outstanding)await outstanding.catch(()=>{});
-    const all = storage.getKeys ? await storage.getKeys() : Object.keys(await storage.get(null));
+    const all = await keysOf(storage);
     const keys = all.filter(k => k.startsWith(tabKey(id)));
     if (keys.length) await storage.remove(keys);
   });

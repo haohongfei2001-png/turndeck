@@ -25,6 +25,18 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
         await tab.keyboard.insertText('改');assert.equal(await rows.first().inputValue(),'乙改改');
         assert.equal(await rows.last().inputValue(),rest[1]);continue;
       }
+      // Signed-in ChatGPT captures printable keys on the document and writes
+      // into its composer when it sees a non-editable target in the reader.
+      await tab.evaluate(()=>{
+        document.addEventListener('keydown',event=>{
+          if(event.key==='t'&&!event.composedPath()[0]?.matches('input,textarea,[contenteditable=true]')){
+            event.preventDefault();
+            document.querySelector('#prompt-textarea').textContent='unclaimed key';
+          }
+        },true);
+      });
+      await tab.keyboard.press('t');
+      assert.equal((await tab.locator('#prompt-textarea').innerText()).trim(),'','Neutral keys reached the hidden composer');
       if(trigger==='arrow'||trigger==='delete')await tab.keyboard.insertText('abc');
       else await tab.keyboard.press('Enter');
       await tab.waitForTimeout(230);
@@ -40,6 +52,14 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
         assert.deepEqual(await ui.locator('textarea:visible').evaluateAll(xs=>xs.map(n=>n.value)),rest);
         await tab.setViewportSize({width:1440,height:900});
       }
+      await ui.locator('.more').focus();
+      await tab.keyboard.press('t');
+      await ui.evaluate(host=>host.shadowRoot.activeElement?.blur());
+      await tab.keyboard.press('t');
+      assert.equal((await tab.locator('#prompt-textarea').innerText()).trim(),'','Reading or menu keys reached the hidden composer');
+      await ui.locator('.more').press('Space');
+      assert.equal(await ui.locator('.more').getAttribute('aria-expanded'),'true','Keep native control activation');
+      await tab.keyboard.press('Escape');
       await tab.reload();await require('./enter.cjs')(ui.locator('.entry'));
       await rows.nth(1).waitFor();
       assert.deepEqual(await rows.evaluateAll(xs=>xs.map(n=>n.value)),rest);

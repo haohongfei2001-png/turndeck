@@ -17,7 +17,7 @@
   type Turn = {id: string; question: string; user: El; answers: El[]; promptId?: string; replyId?: string;
     assistant?: El; segments?: El[]; shared?: Turn[]; ambiguous?: boolean; response?: 'waiting'|'ready'|'failed'};
   type Draft = {originalOnly?:boolean;storageId:string;pageOnly?:boolean;awaitingDelivery?:string;expires:number; quote?:Quote|null; source?:QuoteSource; files?:File[]|null; filesMissing?:number; order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
-  type Policy={epoch:string;prior?:string;enabled:boolean;erased?:string;clear?:boolean};
+  type Policy={epoch:string;prior?:string;enabled:boolean;erased?:string;localOnly?:boolean;clear?:boolean};
   type PolicyListener=(message:Policy&{op:string;from?:string;token?:string},
     sender:{id?:string;tab?:unknown;url?:string},respond:(reply:unknown)=>void)=>void;
   type Session = {id?:string; onMessage?:{addListener(fn:PolicyListener):void;removeListener(fn:PolicyListener):void}; sendMessage(message: unknown): Promise<unknown>};
@@ -790,7 +790,7 @@
   // The shell adjusts its offset on open and may repeatedly move the
   // scroll host to either end when a question arrives. Preserve the old reply only through that
   // layout change. A real gesture takes priority in the very same frame.
-  let settling:{id:string;intent:number;height?:number;until:number}|undefined;
+  let settling:{id:string;intent:number;height?:number;restored?:boolean;until:number}|undefined;
   function keepLine(height?:number){
     settling={id:selected,intent:readingIntent,height,until:performance.now()+350};
   }
@@ -952,7 +952,7 @@
     if(layout&&appliedScroll>=0){
       if(layout.id===selected&&layout.intent===readingIntent&&performance.now()<layout.until&&
          (layout.height===undefined
-           ? scroller.scrollTop<1||scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-1
+           ? layout.restored||scroller.scrollTop<1||scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-1
            : saved&&layout.height!==scroller.scrollHeight)){
         restorePosition();return;
       }
@@ -1152,12 +1152,74 @@
     }
     if(d.pageOnly)showStorage(d);
   }
+  // The app shell currently supplies no receipt. A matched request can only
+  // offer a separate local action after leaving the chat, never authorize it.
+  let localOffer:(()=>void)|undefined;
+  let dismissStaleOffer:(()=>void)|undefined;
+  function offerLocalClear(target:Element){
+    const control=target.closest('button');
+    if(!control||!/^(删除聊天|刪除聊天|Delete chat)$/i.test(control.textContent?.trim()||''))return;
+    const dialog=control.closest<HTMLElement>('[role="dialog"][aria-modal="true"],[role="alertdialog"][aria-modal="true"]');
+    if(!dialog||dialog.closest('main,form')||!visible(dialog)||!scope||!draftSlot||!runtime||!account.startsWith('['))return;
+    const id=key.slice(3),owner=account,request={...recoveryId(),confirmed:id};
+    const row=document.querySelector('[data-sidebar-archive-chatgpt-id="'+id+'"]');
+    const link=row?.querySelector<HTMLAnchorElement>('a[aria-current][href="'+key+'"]');
+    const title=link?.textContent?.trim();
+    if(!link||!title||!['page','true'].includes(link.getAttribute('aria-current')||'')||
+      row?.querySelectorAll('a').length!==1||!dialog.innerText.includes(title))return;
+    localOffer?.();
+    const stillHere=()=>!disposed&&ownerIdentity(request.key)===owner;
+    const home=()=>stillHere()&&location.pathname==='/'&&!new URLSearchParams(location.search).has('temporary-chat')&&!document.querySelector('a[href="'+request.key+'"]');
+    const box=create('div','local-copy');
+    box.setAttribute('role','group');box.setAttribute('aria-label',t('Turndeck 本机恢复','Turndeck local recovery'));
+    const note=create('span','',t('这条对话在本机还有恢复数据。','Local recovery data remains for this chat.'));
+    note.setAttribute('role','status');
+    const clear=create('button','',t('清除此条…','Clear this chat’s copy…'));
+    const close=button(['关闭','Dismiss'],'M6 6l12 12M6 18L18 6',()=>stop());
+    let timeout=0;
+    const stop=()=>{
+      clearTimeout(timeout);observer.disconnect();box.remove();
+      live.signal.removeEventListener('abort',stop);
+      if(localOffer===stop){localOffer=undefined;dismissStaleOffer=undefined}
+    };
+    const observer=new MutationObserver(()=>{
+      if(!stillHere()||route()&&route()!==request.key){stop();return}
+      if(!home()||dialog.isConnected&&visible(dialog))return;
+      observer.disconnect();
+      void runtime!.sendMessage({...request,op:'has-local-copy'}).then(exists=>{
+        if(localOffer!==stop)return;
+        if(!exists||!home()){stop();return}
+        box.append(note,clear,close);shadow.append(box);
+        clearTimeout(timeout);timeout=window.setTimeout(stop,45000);
+      }).catch(stop);
+    });
+    clear.onclick=async event=>{
+      if(!event.isTrusted||!home()||!box.isConnected||document.hidden)return;
+      if(!window.confirm(t('仅清除刚才这条对话在此浏览器中的全部草稿副本和阅读位置？其他对话不受影响。已打开的稿件仅保留在原页面。此操作无法撤销。',
+        'Clear all saved drafts and reading positions for just this chat? Other chats are unaffected. Open drafts stay on their pages only. This cannot be undone.')))return;
+      if(!home()||localOffer!==stop)return;
+      clear.disabled=true;
+      let ok=false;
+      try{ok=await runtime!.sendMessage({...request,op:'clear-local-copy'})===true}catch{}
+      if(localOffer!==stop)return;
+      clear.remove();
+      note.textContent=ok?t('已清除此条对话的本机副本。','Local copy cleared.'):
+        t('未能确认清除，请到 Turndeck 设置核对清除范围。','Clear not confirmed. Check the scope in Turndeck settings.');
+      clearTimeout(timeout);timeout=window.setTimeout(stop,ok?3500:15000);
+    };
+    localOffer=stop;
+    dismissStaleOffer=()=>{if(!stillHere()||box.isConnected&&location.pathname!=='/')stop()};
+    timeout=window.setTimeout(stop,10000);
+    live.signal.addEventListener('abort',stop,{once:true});
+    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-hidden','data-state','hidden']});
+  }
   // Deletion needs both a trusted confirmation and a subsequent site receipt
   // naming the same conversation. A redirect, timeout or missing item is never proof.
   document.addEventListener('click',event=>{
     if(!event.isTrusted||!scope||!draftSlot||!runtime||privateTab||!account||identity(key)!==account||
        key!==route()||!(event.target instanceof Element))return;
     const confirm=event.target.closest('[data-testid="delete-conversation-confirm-button"]');
+    if(!confirm){offerLocalClear(event.target);return}
     const dialog=confirm?.closest('[role="dialog"],[role="alertdialog"],dialog');
     if(!dialog||dialog.closest('main [data-message-author-role]'))return;
     const id=key.slice(3);
@@ -1179,24 +1241,41 @@
     observer.observe(document.body,{subtree:true,childList:true});
     live.signal.addEventListener('abort',stop,{once:true});
   },{capture:true,...listen});
+  // A sibling tab may already have navigated elsewhere when deletion is
+  // confirmed. Resolve the old cache key without broadcasting chat IDs.
+  const scopeKeys=new Map<string,string>();
   const retentionChanged:PolicyListener=(msg,sender)=>{
     if(disposed||sender.tab||sender.id!==extensionId||msg?.op!=='retention')return;
     if(msg.erased){
       for(const [id,item] of parked)if(item.scope===msg.erased)parked.delete(id);
       for(const id of detachedGroups.keys())if(id.startsWith('draft.'+msg.erased+'.'))detachedGroups.delete(id);
+      const erasedKey=scopeKeys.get(msg.erased);
+      scopeKeys.delete(msg.erased);
+      if(erasedKey){
+        for(const map of [known,draftIds,originalRows,deadlines,quotedRows,sourceRows,fileRows,pendingRows,unreadable,pageOnly])
+          map.delete(erasedKey);
+        privateEditors.delete(JSON.stringify([account,erasedKey]));
+      }
       if(scope!==msg.erased)return;
-      for(const map of [known,draftIds,originalRows,deadlines,quotedRows,sourceRows,fileRows,pendingRows])map.delete(key);
-      privateEditors.delete(privateKey());forgetRemoval();readEpoch++;sendAttempt++;
+      if(msg.localOnly){
+        // Revoking a local copy cannot discard the sibling tab's live input.
+        draftSlot='';bookmarks=[];forgetRemoval();
+        for(const d of drafts){d.pageOnly=true;showStorage(d)}
+        return;
+      }
+      forgetRemoval();readEpoch++;sendAttempt++;
       closeReader(false);drafts=[];group.replaceChildren();draftSlot='';bookmarks=[];pending=null;receipt=null;
       scope=undefined;writerAudience='';return;
     }
-    if(msg.prior!==recoveryEpoch)return;
     if(msg.clear){
+      localOffer?.();
+      if(msg.epoch===recoveryEpoch)return;
       clearedLease=true;
       parked.clear();detachedGroups.clear();privateEditors.clear();known.clear();
       for(const d of drafts){d.pageOnly=true;showStorage(d)}
       return;
     }
+    if(msg.prior!==recoveryEpoch)return;
     parked.clear();recoveryEpoch=msg.epoch;persistDrafts=msg.enabled;
     for(const d of drafts)describeRetention(d.input,d.pageOnly);
   };
@@ -1436,6 +1515,28 @@
     if(selection?.isCollapsed)selection.removeAllRanges();
   }
   group.addEventListener('focus',clearEditorCaret);
+  // Signed-in ChatGPT forwards unclaimed typing to its native composer at
+  // document capture, before a shadow listener can protect a hidden editor.
+  function neutralReaderTarget(event:Event){
+    if(!active||nativeOpen||host.hasAttribute('data-covered'))return false;
+    if(event.target===document.body||event.target===html)
+      return !$('dialog[open],[aria-modal="true"]')&&!nativeMenu();
+    if(event.target!==host)return false;
+    const field=event.composedPath()[0];
+    return field instanceof HTMLElement&&!field.matches('textarea,input,[contenteditable="true"]');
+  }
+  window.addEventListener('keydown',event=>{
+    if(event.metaKey||event.ctrlKey||event.altKey||
+       event.key.length!==1&&event.key!=='Process'&&event.keyCode!==229&&event.key!=='Enter')return;
+    if(!neutralReaderTarget(event))return;
+    // Keep Space/Enter activation and scrolling, as well as normal shortcuts.
+    if(event.key==='Enter'&&shadow.activeElement!==group)return;
+    if(event.key!==' ')event.preventDefault();
+    event.stopPropagation();
+  },{...listen,capture:true});
+  window.addEventListener('paste',event=>{
+    if(neutralReaderTarget(event)){event.preventDefault();event.stopPropagation()}
+  },{...listen,capture:true});
   group.addEventListener('click',event=>{
     if(event.target===group)parkDraftFocus();
   });
@@ -4056,7 +4157,13 @@
     }
     for(const d of drafts)if(d.quote&&!d.quote.answer.hasAttribute('data-td-hidden'))
       $('.quote-limit',d.row)?.remove();
-    if(!to?.shared||from?.answers!==to.answers||previous===id)restorePosition();
+    if(!to?.shared||from?.answers!==to.answers||previous===id){
+      restorePosition();
+      // After a switch the shell may shift the text by a partial viewport
+      // or follow the bottom. Yield immediately on the next real gesture.
+      if(previous!==id&&appliedScroll>0&&appliedScroll+scroller.clientHeight<scroller.scrollHeight-1)
+        settling={id,intent:readingIntent,restored:main?.hasAttribute('data-app-shell-main-surface'),until:performance.now()+160};
+    }
   }
   function findScroll(el:El) {
     let p=el.parentElement;
@@ -4431,6 +4538,7 @@
       if(disposed||epoch!==scopeEpoch||account!==user||path!==key)return;
       scope=Array.from(digest,x=>x.toString(16).padStart(2,'0')).join('');
       if(privateTab)return;
+      scopeKeys.set(scope,path);
       const intent=readingIntent;
       const request=runtime?.sendMessage({op:'context',scope,key:path}) as Promise<RecoveryContext>|undefined;
       const records=await readMetadata(request);
@@ -4701,6 +4809,7 @@
     try {
       const path=route();
       const user=identity(path);
+      dismissStaleOffer?.();
       if(key!==path || account!==user) {
         cancelResumeFocus();parkPrivateEditors();
         const switched=account!==user;
@@ -4708,7 +4817,7 @@
         const reopen=active&&!changing&&!pending;
         // A hop through the empty home route does not prove the transcript
         // has changed. Keep its binding until the next surface is coherent.
-        if(switched)parked.clear();
+        if(switched){parked.clear();scopeKeys.clear()}
         if(switched||!recoverable()){
           known.clear();draftIds.clear();originalRows.clear();deadlines.clear();pageOnly.clear();quotedRows.clear();sourceRows.clear();fileRows.clear();unreadable.clear();pendingRows.clear();
         }

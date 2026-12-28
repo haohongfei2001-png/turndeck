@@ -44,6 +44,13 @@ namespace TurndeckTheme {
       background:var(--ink); color:var(--surface); font-size:13px; line-height:20px; padding:5px 10px;
       border-radius:9px; white-space:nowrap; opacity:0; pointer-events:none; transition:opacity .12s }
     .entry:is(:focus-visible,:hover):after { opacity:1 }
+    .local-copy { position:fixed; z-index:36; top:64px; left:50%; transform:translateX(-50%);
+      width:max-content; max-width:calc(100vw - 24px); display:flex; align-items:center; gap:6px;
+      font-size:13px; padding:6px 6px 6px 14px; background:var(--surface); border:1px solid var(--edge);
+      box-shadow:var(--float); border-radius:16px }
+    .local-copy button:not(.icon) { padding:6px 8px; min-height:32px; font-weight:550; flex:none }
+    @media(max-width:440px) { .local-copy { flex-wrap:wrap; justify-content:flex-end }
+      .local-copy span { margin-right:auto } }
     .send-notice:not(:empty) { position:fixed; z-index:31; right:14px; top:calc(45% + 26px);
       width:min(280px,90vw); padding:10px 13px; background:var(--surface); color:var(--ink);
       border:1px solid var(--edge); border-radius:12px; box-shadow:var(--shadow); pointer-events:none }
