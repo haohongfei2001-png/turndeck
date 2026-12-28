@@ -24,6 +24,22 @@ async function scenario(ctx,name,test){
     assert.deepEqual(errors,[]);console.log('PASS · '+name);
   }finally{await p.close()}
 }
+check('finish-key',async({p,r,d,open,wait,sent})=>{
+  await open();await d.fill('第一问');await r.locator('[data-td-add]').click();await d.last().fill('下一问');
+  await d.first().press('Enter');
+  await wait(()=>fixture.pending);
+  await d.nth(1).waitFor({state:'detached'});await d.focus();await later(p);
+  await p.keyboard.press('Enter');await later(p);
+  assert.deepEqual(await sent(),['第一问']);assert.ok(await p.evaluate(()=>fixture.pending));
+  // After native completion the very next event can precede the next frame.
+  const ready=await r.evaluate(async root=>{
+    fixture.finish();await Promise.resolve();
+    return !root.shadowRoot.querySelector('.send').disabled;
+  });
+  assert.equal(ready,true);assert.deepEqual(await sent(),['第一问']);
+  await p.keyboard.press('Enter');await wait(()=>fixture.sent.length===2);
+  await later(p);assert.deepEqual(await sent(),['第一问','下一问']);
+});
 check('delayed-button',async({p,r,d,open,wait,sent,finish})=>{
   await open();await d.fill('甲');await r.locator('[data-td-add]').click();await d.last().fill('乙');
   await p.evaluate(()=>editor.addEventListener('input',()=>{

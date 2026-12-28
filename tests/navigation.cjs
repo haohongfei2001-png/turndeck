@@ -77,4 +77,24 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await p.evaluate(()=>fixture.loadThread());
   await edit.waitFor();assert.equal(await edit.inputValue(),'原会话');
   console.log('PASS · a homepage between two chats preserves the stale transcript guard');
+  // The original form gets its owner between two frames. Do not wait for a
+  // paint between this last old-page update and the URL switching.
+  await p.goto(otherUrl);await require('./enter.cjs')(entry);await edit.fill('B 草稿');
+  await p.evaluate(async path=>{
+    fixture.receipts=[];
+    document.querySelector('section .whitespace-pre-wrap').textContent='B 最后一次更新';
+    document.querySelector('form').dataset.conversation='B';
+    await Promise.resolve();
+    history.pushState({},'',path);
+  },url);
+  await blocked();
+  await p.evaluate(()=>{
+    document.querySelector('section .whitespace-pre-wrap').textContent='A 问题';
+  });
+  await blocked();
+  await p.evaluate(()=>document.querySelector('form').dataset.conversation='A');
+  await require('./enter.cjs')(entry);
+  await eventually(async()=>await edit.inputValue()==='原会话','Missing original after late owner');
+  assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+  console.log('PASS · late owner before next frame cannot expose a draft beside another chat');
 };

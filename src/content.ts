@@ -4840,6 +4840,14 @@
   const observer = new MutationObserver(records=>{
     if(disposed||!validReader())return;
     if(key!==route()){schedule();return}
+    // A reused, initially unlabelled form can receive its owner just before
+    // navigation. Bind that evidence now, while the old URL still applies.
+    // Otherwise both the old question and its form look new on the next frame.
+    if(binding?.path===key && !binding.owner && records.some(r=>
+      r.attributeName==='data-conversation'||r.attributeName==='data-conversation-id')){
+      const m=conversation(), e=editor();
+      if(m&&e)surface(m,e,key,true);
+    }
     for(const record of records){
       const node=record.target instanceof Element?record.target:record.target.parentElement;
       if(!node)continue;
@@ -4894,6 +4902,19 @@
           (child.matches(structural) || child.querySelector(structural))))continue;
       }
       schedule();
+    }
+    // An Enter or click can arrive after native completion but before the
+    // next paint. Reconcile both controls together, never replay a busy key.
+    // Only inspect the transcript on an end signal, not on each token.
+    if(active && busy && !pending && records.some(({attributeName:a,oldValue:v,removedNodes})=>
+      a==='data-testid' && v==='stop-button' || a==='data-stop-generating' && v!==null ||
+      a==='aria-label' && /^(stop|停止|中止)/i.test(v||'') ||
+      a==='class' && /(?:^|\s)result-streaming(?:\s|$)/.test(v||'') ||
+      (a==='data-is-streaming'||a==='data-streaming') && v!==null && v!=='false' ||
+      !a && [...removedNodes].some(n=>n instanceof HTMLElement && n.matches('button') && isStop(n))
+    ) && !streaming()){
+      if(refreshFrame)cancelAnimationFrame(refreshFrame);
+      refresh();
     }
   });
   observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
