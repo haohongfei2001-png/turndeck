@@ -81,6 +81,7 @@ function plan(){
     assert.deepEqual(JSON.parse(next),data,'Check metadata layout in '+n);
     files.set(n,next);
   }
+  require('./review.cjs').records(files.get('ISSUE_CENTER.md'),files.get('TASK_CENTER.md'));
   // Validate the prospective pages before touching files, including routed links.
   for(const [n,s] of files)if(n.endsWith('.md')){
     for(const [,dest] of s.matchAll(/\]\(([^)\s]+)\)/g)){

@@ -636,6 +636,10 @@ check('desktop-'+phase,async({p,r,d,open,wait,sent})=>{
   assert.equal(await p.evaluate(()=>fixture.imports),1);
   assert.equal(await d.first().inputValue(),'保留第一稿');
 });
+// Run the new counterexamples alone against v6, automatically in v7 and later.
+if(process.argv.includes('--next-input'))cases.length=0;
+if(process.argv.includes('--next-input')||Number(require('../extension/manifest.json').version_name)>=7)
+  require('./next-input.cjs')(check);
 async function run(){
   const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,executablePath:process.env.CHROMIUM_PATH,
     args:['--disable-extensions-except='+ext,'--load-extension='+ext],locale:'zh-CN',viewport:{width:1360,height:840}});

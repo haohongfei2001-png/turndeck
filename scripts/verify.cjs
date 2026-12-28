@@ -24,5 +24,6 @@ run('center checks',node,'--test','tests/center.test.cjs');
 run('timing checks',node,'--test','tests/performance.test.cjs');
 for(const suite of ['integration','browser','groups','persistence','options-appearance','daily','reentry','restart','activity','print','upgrade','design','multiline'])
   run(suite,node,'tests/'+suite+'.cjs',...(['upgrade','design'].includes(suite)?[previous]:[]));
+if(Number(version)>=7)run('review evidence',node,'scripts/review.cjs');
 run('package','python3','scripts/package.py');
 console.log('Completed offline verification of Turndeck '+version+'. Review timings separately.');

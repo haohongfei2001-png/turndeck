@@ -94,3 +94,39 @@ test('replace the current version in place, retain evidence, dependencies and ol
   write(master,read(master).replace('# Turndeck '+next+' ','# Turndeck '+v+' '));
   sync(false);assert.equal(manifest().version_name,next);
 });
+
+test('handoff keeps all issues and tasks, even when changing versions',t=>{
+  const {read,write,sync,check}=fixture(t);
+  const issues=read('ISSUE_CENTER.md'),rule=read(master);
+  const row=issues.split('\n').find(x=>x.startsWith('| <a name="td-i124"'));
+  assert.ok(row);
+  write('ISSUE_CENTER.md',issues.replace(row,''));
+  assert.match(check(false),/I124/);
+  write('ISSUE_CENTER.md',issues+'\n'+row+'\n');
+  assert.match(sync(false),/I124/);
+  write('ISSUE_CENTER.md',issues);
+  write(master,rule.replace(/^\| \[I137\].+$/m,''));
+  assert.match(sync(false),/I137/);
+  write(master,rule);check();
+});
+test('v7 blocks open issues, unsupported exclusions, empty evidence and different binaries',t=>{
+  const {read,write,sync,run}=fixture(t);
+  const name='ISSUE_CENTER.md',review=ok=>run(process.execPath,['scripts/review.cjs'],ok);
+  write('extension/content.js','// fixture v7');
+  // Simulate the milestone in a temporary copy without changing real results.
+  if(JSON.parse(read('extension/manifest.json')).version_name==='6'){
+    write(master,read(master).replace('# Turndeck 6 ','# Turndeck 7 '));sync();
+  }
+  const initial=read(name).replace(/^\*\*复验构建\*\* · .+$/m,'**复验构建** · 待复验')
+    .replace(/^(\| <a name="td-i(?:12[4-9]|13[0-7])".+ \| )[^|]+ \|$/gm,'$1待复验 |');
+  write(name,initial);
+  const log=review(false);assert.match(log,/I124 .* I137/);
+  const stamp=log.match(/复验构建 · (\d+ \/ [a-f0-9]{64})/)[1];
+  const done=initial.replace('复验构建** · 待复验','复验构建** · '+stamp)
+    .replaceAll(' | 待复验 |',' | 通过 · 隔离测试的模拟结果 |');
+  write(name,done.replace('通过 · 隔离测试的模拟结果','通过'));assert.match(review(false),/I124/);
+  write(name,done.replace(' | 通过 ·',' | 排除 ·'));assert.match(review(false),/I124/);
+  write(name,done.replace(/(td-i135".+? )通过 ·/,'$1排除 ·'));review(true);
+  write('extension/content.js','// different build');
+  assert.match(review(false),/同一构建/);
+});
