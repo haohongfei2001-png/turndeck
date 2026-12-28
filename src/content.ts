@@ -22,8 +22,7 @@
   type Session = {id?:string; onMessage?:{addListener(fn:PolicyListener):void;removeListener(fn:PolicyListener):void}; sendMessage(message: unknown): Promise<unknown>};
   const runtime = (globalThis as typeof globalThis & {chrome?: {runtime?: Session}}).chrome?.runtime;
   const extensionId=runtime?.id;
-  const $ = <E extends El = El>(s: string, within: ParentNode = document) => within.querySelector<E>(s);
-  const all = (s: string, within: ParentNode = document) => [...within.querySelectorAll<El>(s)];
+  const {$,all}=TurndeckPage;
   const html = document.documentElement;
   const chinese=()=>/^zh/i.test(html.lang || navigator.language);
   let zh=chinese();
@@ -61,372 +60,7 @@
   host.id = 'turndeck-root';
   const shadow = host.attachShadow({mode:'open'});
   const style = create('style');
-  style.textContent = `
-    @media print { :host { display:none!important } }
-    :host([data-covered]) { display:none!important }
-    :host { all:initial; color-scheme:light;
-      --bg:var(--td-bg,var(--app-color-background-surface,#fff)); --ink:var(--app-color-text-foreground,#0d0d0d);
-      --muted:#606060; --sub:#707070; --rule:#ececec; --edge:#dedede;
-      --surface:var(--color-background-control-opaque,#fff); --shade:#f5f5f5; --hover:#0000000d; --focus:#b4b4b4;
-      --sel:#ebebeb; --accent:var(--ink); --dot:#393939; --on:#fff; --danger:#b42318;
-      --bubble:var(--color-background-user-message,rgba(233,233,233,.5));
-      --bubble-text:var(--color-text-user-message,#0d0d0d);
-      --send:var(--color-background-composer-primary,#000); --send-ink:var(--color-text-composer-primary,#fff);
-      --shadow:0 2px 8px #0000000b,0 1px 3px #00000005;
-      --float:0 2px 6px #0000000a,0 8px 32px #00000014;
-      --pad:clamp(12px,1vw,18px); --inset:16px;
-      font:14px/1.5 var(--font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif);
-      color:var(--ink); -webkit-font-smoothing:antialiased; text-align:start; }
-    :host([data-dark]) { color-scheme:dark;
-      --bg:var(--td-bg,var(--app-color-background-surface,#212121)); --ink:var(--app-color-text-foreground,#fafafa);
-      --muted:#b9b9b9; --sub:#aaa; --rule:#383838; --edge:#484848;
-      --surface:var(--color-background-control-opaque,#303030); --shade:#3c3c3c; --hover:#ffffff14; --focus:#737373;
-      --sel:#414141; --dot:#dedede; --on:#171717; --danger:#ffafa8;
-      --bubble:var(--color-background-user-message,rgba(50,50,50,.85)); --bubble-text:var(--color-text-user-message,#fff);
-      --send:var(--color-background-composer-primary,#fff); --send-ink:var(--color-text-composer-primary,#000);
-      --shadow:inset 0 0 1px #ffffff26,0 1px 3px #0001; --float:0 1px 4px #0002,0 8px 32px #0005 }
-    * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:transparent transparent }
-    *:hover { scrollbar-color:color-mix(in srgb,var(--muted) 26%,transparent) transparent }
-    [hidden] { display:none!important }
-    button,input,textarea { appearance:none; font:inherit; border:none; background:none; color:inherit;
-      padding:0; margin:0; min-width:0 }
-    button { cursor:pointer; border-radius:8px; transition:background-color .13s,color .13s; touch-action:manipulation }
-    button:enabled:hover { background:var(--hover); color:var(--ink) }
-    button:enabled:active { background-color:color-mix(in srgb,var(--muted) 15%,transparent); transition:none }
-    button:focus-visible,.resize-handle:focus-visible { outline:2px solid var(--dot); outline-offset:-2px }
-    button:disabled { cursor:default; opacity:.4 }
-    svg { display:block; width:18px; height:18px; fill:none; stroke:currentColor;
-      stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex:none }
-    .icon { width:32px; height:32px; flex:none; display:grid; place-items:center; color:var(--muted) }
-    .entry { position:fixed; right:calc(12px + var(--td-right,0px)); top:calc(45% - 18px); width:36px; height:36px;
-      z-index:30; background:var(--surface); border:1px solid var(--edge); border-radius:12px;
-      box-shadow:var(--shadow); color:var(--muted) }
-    .entry:enabled:hover { background:var(--sel); color:var(--accent) }
-    .entry:after { content:attr(aria-label); position:absolute; right:calc(100% + 8px);
-      background:var(--ink); color:var(--surface); font-size:13px; line-height:20px; padding:5px 10px;
-      border-radius:9px; white-space:nowrap; opacity:0; pointer-events:none; transition:opacity .12s }
-    .entry:is(:focus-visible,:hover):after { opacity:1 }
-    .send-notice:not(:empty) { position:fixed; z-index:31; right:14px; top:calc(45% + 26px);
-      width:min(280px,90vw); padding:10px 13px; background:var(--surface); color:var(--ink);
-      border:1px solid var(--edge); border-radius:12px; box-shadow:var(--shadow); pointer-events:none }
-    aside { position:fixed; z-index:34; top:var(--td-top); left:var(--td-left); bottom:0; display:flex;
-      flex-direction:column; background:var(--bg); border-right:1px solid var(--rule);
-      isolation:isolate; container-type:inline-size }
-    .resize-handle { position:absolute; top:0; right:-4px; bottom:0; width:8px; touch-action:none; cursor:col-resize }
-    .resize-handle:after { content:""; position:absolute; inset:0 3px; transition:background .14s .08s }
-    .resize-handle:hover:after,.resize-handle:active:after { background:color-mix(in srgb,var(--dot) 60%,transparent) }
-    .tools,.dock,.search,.mobile-bar { display:flex; align-items:center; gap:4px }
-    nav,.write,.search {
-      --pad:clamp(12px,4.5cqi,18px);
-      --inset:clamp(14px,5cqi,16px)
-    }
-    .search { background:var(--surface); margin:var(--pad) var(--pad) 0; padding:0 4px 0 var(--inset); height:40px;
-      border-radius:22px; flex:none; color:var(--sub); box-shadow:0 0 0 1px var(--edge) }
-    .search:focus-within { box-shadow:0 0 0 1px var(--dot),0 0 0 4px color-mix(in srgb,var(--dot) 8%,transparent) }
-    .search:focus-within>svg { color:var(--accent) }
-    .search input { outline:none; flex:1; margin-left:4px; color:var(--ink) }
-    .search svg { width:17px; height:17px }
-    .empty { font-size:13px; padding:10px 12px 0; color:var(--muted); text-align:center }
-    nav,.drafts { overflow:auto; overscroll-behavior:contain; scroll-padding-block:6px }
-    nav { padding:var(--pad); flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
-    /* Follow the site's message colors, including its user-selected accent.
-       Short questions hug the text. Long ones can use the full reading width. */
-    .card { position:relative; --card:var(--bubble); background-color:var(--card); --vertical:9px;
-      width:fit-content; min-width:44px; max-width:100%; margin:0 0 12px auto;
-      border-radius:21px; transition:background-color .08s }
-    .card:is(.deferred,.clipped,.full),.card:has(.material) { width:100% }
-    .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 54px; overflow:clip }
-    /* An offscreen row keeps its last height. A fixed inline size also
-       keeps a drag from rewrapping distant text. Resume before it enters. */
-    /* Container units on descendants would invalidate every distant turn
-       on each pixel of a resize, even with content-visibility:auto. */
-    :host(:not([data-narrow])) .card.deferred {
-      --pad:12px; --inset:14px; width:calc(254px - 2 * var(--pad)); max-width:none
-    }
-    .card:last-child { margin-bottom:0 }
-    .card.selected { --card:color-mix(in srgb,var(--bubble) 93%,var(--bubble-text)) }
-    @media (hover:hover) {
-      /* Highlight immediately. Only soften the exit, never the press. */
-      .card:hover { transition:none; --card:color-mix(in srgb,var(--bubble) 96%,var(--bubble-text)) }
-      .card.selected:hover { --card:color-mix(in srgb,var(--bubble) 90%,var(--bubble-text)) }
-    }
-    .card:has(.turn:active) { --card:color-mix(in srgb,var(--bubble) 87%,var(--bubble-text)); transition:none }
-    .card.selected:before { content:""; position:absolute; right:-8px; top:0; bottom:0; margin:auto;
-      width:3px; height:22px; border-radius:4px; background:var(--dot); pointer-events:none }
-    .card.selected.full:before { top:var(--vertical); bottom:auto }
-    .turn,.turn:enabled:is(:hover,:active) { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
-      color:var(--bubble-text); background:none; font-size:16px; line-height:24px; overflow-wrap:anywhere;
-      border-radius:inherit; line-break:strict; text-wrap:pretty }
-    .turn span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
-      white-space:pre-wrap; overflow:hidden }
-    /* Only the last line yields space to the independent disclosure. */
-    .clipped:not(.full) span:before { content:""; float:right; width:60px; height:calc(3lh - 1px);
-      shape-outside:inset(2lh 0 0 0) }
-    .card.full span { display:block }
-    .card.full:not(.tall) span:after { content:""; display:inline-block; width:60px; height:1px }
-    .expand { position:absolute; right:calc(var(--inset) - 6px); bottom:calc(var(--vertical) - 4px);
-      font-size:13px; height:32px; display:flex; align-items:center; gap:2px; color:var(--bubble-text); padding:0 5px; opacity:.8 }
-    :host([data-dark]) mark { background:#665123; color:var(--ink) }
-    mark { background:color-mix(in srgb,#efb928 40%,transparent); color:inherit; border-radius:3px }
-    .card:is(.full,:has(.material)) { display:grid; grid-template-columns:minmax(0,1fr) }
-    .card:is(.full,:has(.material)) :is(.turn,.expand) { grid-area:1 / 1 }
-    .card:is(.full,:has(.material)) .expand { position:static; align-self:end; justify-self:end;
-      margin:0 calc(var(--inset) - 6px) calc(var(--vertical) - 4px) 0 }
-    .card.full:not(.tall) .turn:dir(rtl)+.expand { justify-self:start; margin-inline:calc(var(--inset) - 6px) 0 }
-    .card.full.tall .turn { padding-bottom:46px }
-    .card.full.tall .expand { position:sticky; bottom:4px; height:36px; min-width:56px;
-      justify-content:center; margin-top:32px; isolation:isolate }
-    /* The fade can cover the column. Only the visible control may collapse it. */
-    .card.full.tall .expand:before { content:""; position:absolute; inset:-9px -24px -16px -100vw;
-      background:linear-gradient(transparent,var(--card) 10px),linear-gradient(transparent,var(--bg) 10px); pointer-events:none; z-index:-1 }
-    .card.full.tall { overflow:clip }
-    .card.full.tall.selected:before { right:6px; top:13px }
-    .card.full.tall .turn:is(.new,.busy):before { left:4px }
-    .card.full.tall .turn.needs:after { left:2px }
-    .selected .expand,.expand:enabled:hover { color:var(--bubble-text); opacity:1 }
-    .expand:enabled:hover { text-decoration:underline; text-underline-offset:3px }
-    .expand svg { width:14px; height:14px; transition:transform .15s }
-    .full .expand svg { transform:rotate(180deg) }
-    .turn.new:before,.turn.busy:before { content:""; position:absolute; left:-11px; top:calc(var(--vertical) + 8px);
-      box-sizing:border-box; width:8px; height:8px; background:var(--dot); border-radius:50% }
-    .awaiting { position:fixed; z-index:28; top:calc(var(--td-top) + 58px); right:calc(30px + var(--td-right,0px));
-      color:var(--muted); text-align:center }
-    .has-progress:before { content:""; position:absolute; left:1px; top:2px;
-      box-sizing:border-box; width:8px; height:8px; border-radius:50%; border:2px solid var(--dot);
-      background:var(--surface); animation:breathe 1.6s ease-in-out infinite }
-    .turn.busy:before { animation:breathe 1.6s ease-in-out infinite; border:2px solid var(--dot); background:var(--card) }
-    @keyframes breathe { 50% { opacity:.54 } }
-    .write { position:relative; max-height:60%; display:flex; flex-direction:column; min-height:0;
-      padding:6px var(--pad) var(--pad) }
-    .write:before { content:""; position:absolute; bottom:100%; left:1px; right:0; height:12px;
-      pointer-events:none; background:linear-gradient(transparent,var(--bg)) }
-    /* A draft always has a full-width writing area above a stable action row. */
-    .write { --rim:calc(var(--inset) - 1px); --action:36px }
-    .drafts { min-height:0; scrollbar-width:none; padding:6px; margin:0 -6px -6px;
-      display:flex; flex-direction:column; gap:12px; overflow-anchor:none }
-    .drafts.scrolled { mask-image:linear-gradient(transparent,#000 12px) }
-    .draft { display:flex; flex-wrap:wrap; align-items:center; gap:9px 0;
-      padding:13px var(--rim) 7px; background:var(--surface);
-      border:1px solid color-mix(in srgb,var(--ink) 10%,transparent);
-      border-radius:26px; flex:none; box-shadow:var(--shadow);
-      transition:border-color .14s,box-shadow .14s }
-    .draft:hover { border-color:color-mix(in srgb,var(--ink) 18%,transparent) }
-    .draft:focus-within { border-color:var(--focus); box-shadow:var(--shadow) }
-    .draft.dragging { border-color:var(--dot); background:color-mix(in srgb,var(--shade) 60%,var(--surface)); box-shadow:0 0 0 2px var(--rule) }
-    .drafts:focus-visible { outline:2px solid var(--dot); outline-offset:-2px; border-radius:26px }
-    .draft,.tools { cursor:text }
-    textarea { outline:none; resize:none; display:block; width:100%; flex:0 0 100%;
-      font-size:16px; line-height:25px; padding:0; min-height:25px; max-height:clamp(75px,21dvh,264px);
-      caret-color:var(--ink); overflow-wrap:anywhere; letter-spacing:0 }
-    textarea::placeholder,input::placeholder { color:var(--sub); opacity:1 }
-    @supports (field-sizing:content) { textarea { field-sizing:content } }
-    .quote.arrived { background-color:var(--sel); box-shadow:inset 3px 0 var(--dot); border-radius:6px }
-    .quote { display:flex; flex:0 0 100%; min-width:0; align-items:center; gap:8px;
-      margin:0; padding:1px 0 1px 10px; border-left:2px solid var(--edge);
-      color:var(--muted); font-size:13px; line-height:20px }
-    .quote span { flex:1; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
-      overflow:hidden; overflow-wrap:anywhere; white-space:pre-wrap; tab-size:4 }
-    .quote svg { width:15px; height:15px }
-    .quote-limit { flex:0 0 100%; font-size:13px; line-height:19px; color:var(--muted) }
-    .draft-file { flex:0 0 100%; min-width:0; display:grid;
-      grid-template-columns:32px minmax(0,1fr) 26px; grid-template-rows:auto auto;
-      align-items:center; column-gap:9px; padding:8px; background:var(--shade);
-      border:1px solid var(--rule); border-radius:14px; color:var(--ink); cursor:default }
-    .draft-file > :is(svg,img) { grid-column:1; grid-row:1 / 3; justify-self:center; flex:none }
-    .draft-file > svg { width:24px; height:24px; color:var(--muted); stroke-width:1.5 }
-    .draft-file img { width:32px; height:32px; object-fit:cover; border-radius:5px }
-    .draft-file .file-name { grid-column:2; grid-row:1; display:flex; min-width:0;
-      font-size:14px; line-height:20px; overflow:hidden; white-space:nowrap }
-    .file-stem { overflow:hidden; text-overflow:ellipsis; min-width:0 }
-    .file-extension { flex:none }
-    .draft-file > small { grid-column:2; grid-row:2; color:var(--muted); font-size:12px; line-height:17px }
-    .draft-file > .icon { grid-column:3; grid-row:1 / 3; width:26px; height:28px; color:var(--muted) }
-    .draft-file > .icon svg { width:15px; height:15px }
-    .quote-choice { flex:0 0 100%; min-width:0; display:flex; align-items:center;
-      gap:6px; font-size:13px; color:var(--muted) }
-    .quote-choice span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1 }
-    .quote-choice button,.repair { color:var(--accent); padding:5px; flex:none }
-    .cancel-upload { padding:4px 6px; color:var(--accent) }
-    .draft-state { flex:0 0 100%; font-size:12px; line-height:18px; color:var(--muted) }
-    .draft-state.failed,.draft-file.missing { color:var(--danger) }
-    .tools { --outset:calc(var(--rim) - 7px); flex:0 0 calc(100% + 2 * var(--outset));
-      margin-inline:calc(-1 * var(--outset)); min-height:var(--action); gap:2px; justify-content:flex-start }
-    .tools .icon { width:34px; height:34px; color:var(--muted); border-radius:50% }
-    .tools .icon svg { width:18px; height:18px; stroke-width:1.7 }
-    .tools .attach { color:var(--ink); width:var(--action); height:var(--action) }
-    .tools .attach svg { width:22px; height:22px; stroke-width:1.9 }
-    .tools .remove:enabled:hover { color:var(--danger) }
-    .tools .mic { margin-left:auto; color:var(--ink); margin-right:5px }
-    .tools .mic.native-mic { opacity:0 }
-    .tools .mic:not([hidden])+.send { margin-left:0 }
-    .draft.recording { border-color:var(--focus) }
-    .voice { display:flex; align-items:center; justify-content:space-between; width:100%;
-      padding:0 6px; color:var(--ink); font-size:13px }
-    .voice .icon { width:32px; height:32px; color:var(--ink) }
-    .voice .finish { background:var(--send); color:var(--send-ink); border-radius:50% }
-    .tools .send { margin-left:auto; background:var(--send); color:var(--send-ink);
-      width:var(--action); height:var(--action); transition:background-color .14s,opacity .14s }
-    .tools .send svg { width:20px; height:20px; stroke-width:2.1 }
-    .tools .send:enabled:hover { color:var(--send-ink); background:color-mix(in srgb,var(--send) 84%,var(--send-ink)) }
-    .tools .send:enabled:active { background:color-mix(in srgb,var(--send) 72%,var(--send-ink)) }
-    .tools .send:disabled { opacity:.25 }
-    .tools .send:focus-visible { outline-color:var(--send-ink); outline-offset:-4px }
-    @media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)) {
-      .draft:not(:hover,:focus-within) .remove { opacity:0; pointer-events:none }
-      .draft:is(:hover,:focus-within) .remove { transition:none }
-    }
-    .pick span { margin-inline-start:9px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-    .status { color:var(--muted); margin:0 4px 6px; font-size:13px; overflow-wrap:anywhere }
-    .status:empty { display:none }
-    .dock { color:var(--muted); font-size:12px; flex:none; flex-wrap:wrap;
-      margin-bottom:4px; gap:5px 6px }
-    .draft-actions { display:flex; flex:1 0 max-content; justify-content:flex-end; min-height:32px; order:1 }
-    .draft-actions [data-td-add] { display:flex; gap:6px; width:auto; height:32px; padding:0 10px;
-      font-size:14px; font-weight:500; color:var(--muted); border-radius:18px }
-    .draft-actions [data-td-add]:enabled:hover { color:var(--ink) }
-    .draft-actions [data-td-add] svg { width:17px; height:17px }
-    @container (max-width:345px) {
-      .dock:has(.configuration .settings:nth-child(3)) [data-td-add] { width:32px; padding:0; justify-content:center }
-      .dock:has(.configuration .settings:nth-child(3)) [data-td-add] span { display:none }
-      .dock:has(.configuration .settings:nth-child(3)) [data-td-add] svg { width:19px; height:19px }
-    }
-    .composer-note { text-align:start; padding:4px 6px; overflow-wrap:anywhere }
-    .composer-note:enabled { color:var(--accent) }
-    .composer-note:disabled { opacity:1 }
-    /* Keep the glyph legible across the bubble edge and keyboard outline.
-       The target fits inside the rail padding and never covers the first glyph. */
-    .source-action { --radius:clamp(12px,var(--pad) - 2px,14px);
-      position:absolute; left:calc(0px - var(--radius)); top:50%; transform:translateY(-50%);
-      width:calc(2 * var(--radius)); height:calc(2 * var(--radius));
-      border-radius:50%; background:var(--surface); color:var(--muted);
-      border:1px solid var(--edge); box-shadow:var(--shadow); opacity:0; pointer-events:none }
-    .source-action svg { width:16px; height:16px }
-    .source-action:enabled:hover,.source-action:enabled:active { background:var(--shade); color:var(--ink) }
-    .card.selected:is(:hover,:focus-within) .source-action { opacity:1; pointer-events:auto }
-    .card.selected:not(.tall):is(:hover,:focus-within):has(.source-action) .turn:is(.new,.busy):before { opacity:0 }
-    /* Expanded questions already have a sticky footer. Share its clear space. */
-    .card.full.tall .source-action { position:sticky; grid-area:1 / 1; justify-self:start; align-self:end;
-      left:auto; top:auto; bottom:8px; transform:none; margin:0 0 8px calc(var(--inset) - 5px); z-index:1 }
-    .card:not(.selected) .source-action { display:none }
-    .settings,.need,.material,.older { display:flex; align-items:center; color:var(--accent);
-      font-size:13px; max-width:100%; min-height:30px; padding:4px 8px; gap:6px; overflow-wrap:anywhere }
-    .configuration { display:flex; flex-wrap:wrap; align-items:center; min-width:0; max-width:100%;
-      flex:0 1 auto; gap:2px; padding-left:calc(var(--inset) - 6px) }
-    .configuration:empty { display:none }
-    .settings { display:block; color:var(--muted); text-align:start; white-space:nowrap;
-      text-overflow:ellipsis; overflow:hidden; padding-inline:6px }
-    .settings:enabled:hover { background:var(--shade) }
-    .settings[aria-pressed=true] { background:var(--sel); color:var(--accent); font-weight:550 }
-    .need { font-weight:550; background:var(--sel) }
-    .material { justify-self:start; margin:0 6px 6px 8px }
-    .material canvas { height:32px; width:38px; object-fit:cover; border-radius:6px }
-    .turn.needs:after,.has-action:after { content:'!'; position:absolute; top:4px; right:3px;
-      font-size:13px; line-height:18px; width:12px; text-align:center; border-radius:4px;
-      color:var(--accent); background:var(--sel); font-weight:700; box-shadow:none }
-    .turn.needs:after { left:-12px; right:auto; top:calc(var(--vertical) + 3px) }
-    .turn.needs:before { display:none }
-    .dock:not(:has(> :not([hidden]))) { display:none }
-    .has-unread:not(.has-action):after { content:""; width:7px; height:7px; position:absolute; top:4px; right:4px;
-      background:var(--dot); border-radius:50%; box-shadow:0 0 0 2px var(--bg) }
-    .scope-notice { padding:10px; color:var(--accent); font-size:13px; line-height:1.45 }
-    .dock .undo { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-    .original-note { flex:1 0 100%; display:flex; align-items:baseline; justify-content:space-between;
-      font-size:13px; line-height:1.5; color:var(--muted); gap:4px }
-    .original-note button { color:var(--accent); white-space:nowrap; padding:4px 0 }
-    .draft:has(.original-note) :is(.attach,.send) { display:none }
-    .tools:has(.check-delivery) .send { display:none }
-    .tools .check-delivery { margin-inline-start:auto; font-size:13px; height:var(--action);
-      border-radius:20px; padding-inline:10px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
-      background:var(--shade) }
-    .undo,.check-delivery { font-weight:550; padding:5px 6px; color:var(--accent) }
-    .newest { color:var(--accent); text-align:center; align-self:center; border-radius:16px;
-      font-size:13px; padding:6px 12px; flex:none; background:var(--sel); min-height:30px }
-    .newest:hover { background:var(--hover) }
-    .utilities,.restore { position:fixed; top:calc(var(--td-top) + 10px); right:calc(6px + var(--td-right,0px)); z-index:32 }
-    .restore { left:calc(var(--td-left) + 6px); right:auto }
-    .more,.restore { width:34px; height:34px; border-radius:10px; background:var(--td-bg) }
-    .more[aria-expanded=true] { background:var(--shade); color:var(--ink) }
-    .choices { max-height:calc(100dvh - var(--td-top) - 64px); overflow-y:auto; position:absolute; top:40px; right:0; width:max-content; min-width:182px; max-width:calc(100vw - 24px); padding:5px;
-      background:var(--surface); border:1px solid var(--edge); border-radius:14px; box-shadow:var(--float) }
-    .choices button { display:flex; width:100%; height:auto; min-height:40px; text-align:start; overflow-wrap:anywhere; justify-content:flex-start; gap:11px;
-      padding:10px; color:var(--ink); align-items:center; border-radius:9px }
-    .choices svg { color:var(--muted) }
-    .choices button:is(:hover,:focus-visible) svg { color:var(--ink) }
-    .choices button:last-child { margin-top:7px; position:relative }
-    .choices button:last-child:before { content:""; position:absolute; left:10px; right:10px; top:-4px; height:1px; background:var(--rule) }
-    .dismiss { position:absolute; top:10px; left:calc(100% + 5px); width:34px; height:34px;
-      color:var(--ink); border-radius:50%; background:var(--surface); box-shadow:var(--shadow) }
-    .dismiss:enabled:hover { background:var(--bg); color:var(--accent) }
-    .shade { position:fixed; inset:0 var(--td-right,0px) 0 0; background:#0d122052; z-index:33 }
-    .mobile-bar { position:fixed; bottom:0; left:var(--td-left); right:var(--td-right,0px); z-index:31; padding:8px 54px 8px 10px;
-      border-top:1px solid var(--rule); background:var(--surface); gap:6px; height:60px }
-    :host([data-dark]) .mobile-bar { --shade:#3b3b40; --hover:#46464b }
-    .mobile-bar button { height:40px; border-radius:12px; gap:9px; padding:0 12px }
-    .passages { display:flex; align-items:center; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums }
-    .passages .icon { padding:0 }
-    .passages output { min-width:44px; text-align:center; white-space:nowrap; padding:0 4px }
-    .search .passages { flex:none; gap:0 }
-    .search .passages .icon { width:28px; height:32px }
-    .search input { min-width:0; width:0 }
-    .turn.matched { box-shadow:inset 0 0 0 1.5px color-mix(in srgb,#da9e25 70%,transparent) }
-    mark.current { background:color-mix(in srgb,#efb928 76%,transparent) }
-    .turn span.short { display:block; height:72px }
-    .card.clipped:not(.full) span.short:before { display:none }
-    .short i { display:block; font-style:normal; overflow:hidden }
-    .short .lead { height:48px }
-    .short .ending { height:24px; margin-inline-end:62px; white-space:nowrap; text-overflow:ellipsis }
-    .ending:before,.ending.middle:after { content:"…" }
-    .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--shade); color:var(--ink) }
-    .pick svg { color:var(--accent) }
-    .pencil { width:40px; background:var(--sel); color:var(--accent) }
-    :host([data-narrow]) .utilities { top:auto; bottom:13px; right:calc(10px + var(--td-right,0px)) }
-    :host([data-narrow]) .more { background:transparent }
-    :host([data-narrow]) .more:is(:hover,[aria-expanded=true]) { background:var(--hover) }
-    :host([data-narrow]) .choices { top:auto; bottom:42px }
-    :host([data-narrow]) aside[role=dialog] { box-shadow:var(--float) }
-    aside[role=dialog] .write { display:none }
-    /* Keep the same editors mounted across breakpoints, including the IME session. */
-    aside.composing { top:auto; bottom:60px; right:var(--td-right,0px); border:0; z-index:30 }
-    aside.composing > :not(.write) { display:none }
-    aside.composing .write { max-height:min(44dvh,calc(var(--room) - 144px)); overflow:auto }
-    aside.composing .drafts { min-height:92px }
-    aside[role=dialog] > .icon.stop { align-self:center; flex:none; margin-bottom:6px }
-    .pencil[aria-expanded=true] { background:var(--shade); color:var(--muted) }
-    aside { --room:calc(100dvh - var(--td-top)) }
-    aside:not(.composing):has(.search:not([hidden])) { --room:calc(100dvh - var(--td-top) - var(--pad) - 40px) }
-    @media(max-height:660px) {
-      .card { --vertical:8px; margin-bottom:10px }
-      .write { padding-top:3px; padding-bottom:10px }
-    }
-    @media (max-height:600px) { .draft { padding-block:10px 7px; row-gap:6px } }
-    /* Short windows keep the full action row while the text area scrolls. */
-    @media (max-height:520px) {
-      .write { max-height:min(72%,calc(var(--room) - 62px)); overflow:auto }
-      .write { --action:32px }
-      .draft { border-radius:24px; padding-block:10px 7px; row-gap:6px }
-      textarea { min-height:26px; max-height:15vh }
-      .drafts .draft:only-child:not(:has(> div:not(.tools,[hidden]))) {
-        flex:0 1 auto; min-height:85px; flex-flow:column nowrap;
-        & > textarea { flex:0 1 auto; width:100% }
-        & > .tools { flex:none; width:calc(100% + 2 * var(--outset)); align-self:flex-start }
-      }
-      aside.composing .write { max-height:min(52dvh,calc(var(--room) - 136px)) }
-      .write .drafts { min-height:98px }
-    }
-    @media (forced-colors:active) {
-      .draft:not(:hover,:focus-within) .remove { opacity:1; pointer-events:auto }
-      .card { outline:1px solid CanvasText; outline-offset:-1px }
-      .card.selected:before { forced-color-adjust:none; background:Highlight }
-      .turn.new:before,.has-unread:after { forced-color-adjust:none; background:CanvasText; border-color:Canvas }
-      .turn.busy:before,.has-progress:before { forced-color-adjust:none; background:Canvas; border-color:CanvasText;
-        box-shadow:none; animation:none }
-      button:focus-visible { outline:2px dashed Highlight }
-      textarea:focus-visible,input:focus-visible { outline:1px solid Highlight }
-    }
-    :host([data-theme-change]) :is(button,.card,.draft), :host([data-theme-change]) .resize-handle::after {
-      transition:none!important }
-    @media (prefers-reduced-motion:reduce) { *,*::before,*::after {transition:none!important;animation:none!important} }
-  `;
+  style.textContent = TurndeckTheme.reader;
   const openPath='M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M10 4v16 M6 9h1 M6 12h1';
   const penPath='M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7 M10 14l1-4 8-8 3 3-8 8z';
   const searchPath='M21 21l-5.5-5.5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0';
@@ -894,61 +528,7 @@
   shadow.append(style,entry,aside,utility,restore,bar,shade);
   document.body.append(host);
 
-  const shellEditor='form[data-thread-find-composer] [data-composer-markdown][contenteditable="true"]';
-  // The app shell retains previous pages, including their forms and
-  // duplicate ids. Never bind a new URL to the first cached conversation.
-  const pageMarker='[data-app-shell-active-page]';
-  function currentElement(selector:string){
-    const first=$(selector);
-    if(!first||!first.closest('[data-app-shell-active-page="false"]'))return first;
-    return all(selector).find(el=>!el.closest('[data-app-shell-active-page="false"]'))??null;
-  }
-  const conversation=()=>currentElement('main[data-slot="conversation"],main#main,main');
-  const editor = () => currentElement(shellEditor+', #mobile-composer-prompt, #prompt-textarea[contenteditable=true], textarea#prompt-textarea, form[data-type="unified-composer"] [contenteditable="true"]');
-  // A non-editable suggestion can still be in the editor during the
-  // input event. Ignore only that widget, without touching the native DOM.
-  const suggestion='[data-cumberbatch][contenteditable="false"]';
-  function withoutSuggestion(e:El){
-    if(!e.matches(shellEditor)||!$(suggestion,e))return;
-    const copy=e.cloneNode(true) as El;
-    for(const node of all(suggestion,copy))node.remove();
-    if(!$('img:not(.ProseMirror-separator),[contenteditable="false"]',copy))return copy;
-  }
-  function onlySuggestion(e:El){
-    if(e.children.length!==1||!e.firstElementChild?.matches('p[data-empty-paragraph="true"]'))return false;
-    return withoutSuggestion(e)?.textContent==='';
-  }
-  const content = (e:El) => onlySuggestion(e)?'': (e instanceof HTMLTextAreaElement ? e.value : e.innerText).replace(/\r\n/g,'\n').trim();
-  const form = (e:El) => e.closest('form') || e.closest('#thread-bottom-container') || e.parentElement!;
-  const visible = (el: El | null) => !!el && !!el.getClientRects().length && !el.hidden;
-  // An old submit ID can survive a control changing to recording or voice mode.
-  const audioControl=(b:El)=>b.matches('[data-dictation-button],[data-composer-voice-start],[data-composer-dictation],[data-start-dictation],[data-submit-dictation],[data-cancel-dictation],[data-send-dictation],[data-recording="true"]')||
-    /voice|dictat|microphone|record|audio|语音|語音|听写|聽寫|麦克风|麥克風|录音|錄音/i
-      .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
-  const otherAction=(b:HTMLButtonElement)=>audioControl(b)||/stop|停止|中止/i
-    .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
-  // A stable test id alone is not an authorization to click. A second
-  // live target, a conflicting label or a foreign form cancels the handoff.
-  function nativeSubmit(e:El) {
-    const owner=form(e);
-    const buttons=all('button[data-testid="send-button"],button[data-composer-submit],button[data-composer-primary-action],button#composer-submit-button',owner)
-      .filter((b):b is HTMLButtonElement=>b instanceof HTMLButtonElement&&visible(b)&&
-        !b.closest('[inert],[hidden],[aria-hidden=true]')&&getComputedStyle(b).visibility==='visible'&&!otherAction(b));
-    if(buttons.length!==1)return null;
-    const b=buttons[0];
-    if(b.form!==(owner instanceof HTMLFormElement?owner:null)||b.type==='reset'||b.hasAttribute('formaction'))return null;
-    const label=(b.ariaLabel||b.innerText||b.title||'').trim();
-    const declared=b.dataset.sendLabel?.trim();
-    if(declared&&label!==declared)return null;
-    return /^(?:send(?: message| prompt)?|发送(?:消息|提示|提示词)?|傳送(?:訊息|提示)?|送出(?:訊息|提示)?)$/i.test(label)||
-      !!declared&&label===declared ? b : null;
-  }
-  const isStop = (b:El) => !audioControl(b)&&(b.dataset.testid === 'stop-button' || b.hasAttribute('data-stop-generating')
-    || /^(stop|停止|中止)/i.test(b.ariaLabel || '') || (b.hasAttribute('data-stop-label') && b.ariaLabel===b.getAttribute('data-stop-label')));
-  const stopButton = () => {
-    const e = editor();
-    return e && all('button[data-composer-primary-action],button[data-composer-submit],button[data-testid="stop-button"],button#composer-submit-button,button[data-stop-generating]',form(e)).find(b=>visible(b)&&isStop(b));
-  };
+  const {shellEditor, pageMarker, currentElement, conversation, editor, withoutSuggestion, onlySuggestion, content, form, visible, otherAction, nativeSubmit, isStop, stopButton}=TurndeckPage;
   const streamMarker='.result-streaming,[data-is-streaming="true"],[data-message-role="assistant"][data-streaming]:not([data-streaming="false"])';
   // Only native branch visibility matters. The reader itself hides the active
   // reply when someone is reading an earlier answer.
@@ -1099,6 +679,7 @@
   }
   const reading=(turn?:Turn)=>!!turn&&(turn.id===selected||!!turn.shared?.some(x=>x.id===selected));
   function rememberFor(turn:Turn,place:Place){
+    TurndeckReading.track(place,turn);
     for(const peer of turn.shared??[turn])positions.set(peer.id,place);
   }
   const matches=(turn:Turn,b:Bookmark)=>b[1]===version(turn)&&
@@ -1193,8 +774,9 @@
   let resizeTimer=0, answerTimer=0, refreshFrame=0, noticeTimer=0;
   // Keep a text position as well as a pixel offset. Line wrapping can change
   // while another answer is selected or while the panel is being resized.
-  type InnerOffset=[number,number,number,number];
-  type Place = {inner?:InnerOffset[];y:number; left:number; anchor?:{node:Text; index:number; dy:number}};
+  type InnerOffset=TurndeckReading.InnerOffset;
+  type Place=TurndeckReading.Place;
+  const {textAnchor,lineTop,bookmarkPlace}=TurndeckReading;
   const positions = new Map<string,Place>();
   let appliedScroll=-1;
   // A shrinking image can clamp the old scroll offset to the new bottom.
@@ -1203,26 +785,11 @@
     const limit=el.scrollHeight-el.clientHeight;
     return appliedScroll>limit&&Math.abs(el.scrollTop-limit)<1;
   }
-  // Use the same visible text before entering the reader and after a reflow.
-  // The initial native view does not yet have any extension attributes.
-  function textAnchor(box:DOMRect,owns:(node:Text)=>boolean):Place['anchor']{
-    const range=document.caretRangeFromPoint?.(box.left+box.width*.46,box.top+Math.min(box.height/6,72));
-    if(!range||!(range.startContainer instanceof Text)||!owns(range.startContainer))return;
-    // A caret at the very end of a paragraph and one at the start of
-    // the next have the same flat text offset. Keep it on the last glyph.
-    const node=range.startContainer,index=range.startOffset;
-    if(index&&index===node.length){
-      const width=index>1&&/[\uDC00-\uDFFF]/.test(node.data[index-1])?2:1;
-      range.setStart(node,index-width);range.collapse(true);
-    }
-    const dy=range.getBoundingClientRect().top-box.top;
-    if(dy>=0&&dy<=box.height)return {node:range.startContainer,index:range.startOffset,dy};
-  }
   const live = new AbortController();
   const listen = {signal:live.signal};
   // Save offsets and message identities only. The text node is reconstructed
   // from its ordinal in the original answer, never from stored reply text.
-  type Bookmark=[string,string,number,number,number,number,InnerOffset[]?];
+  type Bookmark=TurndeckReading.Bookmark;
   let bookmarks:Bookmark[]=[],placeTimer=0;
   type RecoveryContext=Policy&{slot:string;places?:Bookmark[]};
   type StoredDrafts={epoch?:string;ids?:string[];items?:unknown;expires?:number[];pending?:number[];receipts?:number[];quotes?:number[];sources?:(QuoteSource|null)[];files?:number[]};
@@ -1290,18 +857,6 @@
     }finally{switching=write.inert=false}
   }
   const version=(t:Turn)=>t.replyId||'';
-  function bookmarkPlace(turn:Turn,b:Bookmark):Place{
-    const place:Place={y:b[2],left:b[3],inner:b[6]};
-    if(b[4]>=0&&turn.assistant){
-      const walker=document.createTreeWalker(turn.assistant,NodeFilter.SHOW_TEXT);
-      let offset=b[4],node;
-      while((node=walker.nextNode()) instanceof Text){
-        if(offset<node.length){place.anchor={node,index:offset,dy:b[5]};break}
-        offset-=node.length;
-      }
-    }
-    return place;
-  }
   function storePlace(){
     clearTimeout(placeTimer);placeTimer=0;
     const turn=turns.find(t=>t.id===selected);
@@ -1384,14 +939,6 @@
     saveLater();
     appliedScroll=y;
   }
-  function lineTop(anchor:NonNullable<Place['anchor']>){
-    if(!anchor.node.isConnected||anchor.index>anchor.node.length)return;
-    const marker=document.createRange();
-    marker.setStart(anchor.node,anchor.index);
-    marker.collapse(true);
-    const rect=marker.getBoundingClientRect();
-    if(rect.height>0)return rect.top;
-  }
   // Offsets only, scoped to the matching question and answer version.
   const codeBlocks=(turn:Turn)=>turn.answers.flatMap(answer=>all('pre',answer));
   document.addEventListener('scroll',event=>{
@@ -1427,12 +974,22 @@
         }
       }
     }
+    if(place?.anchor&&!place.anchor.node.isConnected){
+      const turn=turns[rows.get(selected)?.index??-1];
+      if(turn?.id===selected)TurndeckReading.reconnect(place,turn);
+    }
     const anchor=place?.anchor;
     let y=place?.y??0;
     if(anchor&&anchor.node.parentElement?.closest('[data-td-answer]')){
       const line=lineTop(anchor);
       if(line!==undefined){
         y=scroller.scrollTop+line-scroller.getBoundingClientRect().top-anchor.dy;
+        // Media can insert siblings before a live paragraph. Refresh its
+        // path before a later redraw can mistake a repeated line for this one.
+        if(Math.abs(place.y-y)>.5){
+          const turn=turns[rows.get(selected)?.index??-1];
+          if(turn?.id===selected){anchor.path=undefined;TurndeckReading.track(place,turn)}
+        }
         // Keep the fallback current if a later rerender detaches this node.
         place.y=y;
       }
@@ -1620,24 +1177,10 @@
     if(scope&&!privateTab&&!draftSlot)return;
     // All indices are relative to this projection, including receipts,
     // quote sources and attachment flags. A later edit cannot declassify a draft.
-    const retained=drafts.filter(d=>!d.pageOnly);
-    const items=retained.map(d=>d.input.value);
-    const expires=retained.map(d=>d.expires);deadlines.set(key,expires);
-    const quotes=retained.flatMap((d,i)=>d.quote!==undefined?[i]:[]);
-    // One index per file. Keep counts across repeated reloads without saving
-    // filenames, types, upload identifiers or file contents. v3 wrote one index per row.
-    const files=retained.flatMap((d,i)=>Array<number>((d.files?.length??0)+(d.filesMissing??0)).fill(i));
-    fileRows.set(key,files);
-    const pendingItems=retained.flatMap((d,i)=>needsReview(d)?[i]:[]);
-    pendingRows.set(key,pendingItems);
-    const receipts=retained.flatMap((d,i)=>d.originalOnly?[i]:[]);
-    originalRows.set(key,receipts);
-    if(!items.some(Boolean)&&!quotes.length&&!files.length)items.length=0;
-    const ids=retained.slice(0,items.length).map(d=>d.storageId);
-    draftIds.set(key,ids);
-    quotedRows.set(key,quotes);
-    const sources=items.map((_,i)=>retained[i].source??null);
-    sourceRows.set(key,sources);
+    const {items,expires,quotes,files,pendingItems,receipts,ids,sources}=
+      TurndeckDrafts.project<QuoteSource,Draft>(drafts,needsReview);
+    deadlines.set(key,expires);fileRows.set(key,files);pendingRows.set(key,pendingItems);
+    originalRows.set(key,receipts);draftIds.set(key,ids);quotedRows.set(key,quotes);sourceRows.set(key,sources);
     const savedKey=key;
     // An empty list is authoritative while the asynchronous storage removal is in flight.
     known.set(key,items);
@@ -1893,12 +1436,13 @@
     save();
   };
   function describeRetention(input:HTMLTextAreaElement,privateDraft=false){
-    input.title=input.parentElement?.querySelector('.draft-state.failed')?
+    const title=input.parentElement?.querySelector('.draft-state.failed')?
       t('未保存，刷新前请复制此稿','Not saved. Copy this draft before reloading.'):privateDraft?t('此稿仅保留在本页','This draft stays on this page only'):
       scope&&!privateTab&&!persistDrafts?t('已关闭保存，新建或改写的稿件只留本页','Saving off. New or edited drafts stay on this page only.'):
       scope&&!privateTab&&persistDrafts?t('未发稿在此设备保留 7 天，可逐条移除','Unsent drafts stay on this device for 7 days. Remove them individually.')
       :recoverable()?t('草稿仅在当前标签页内保留','Drafts stay in this tab only'):t('草稿仅保留在本页','Drafts stay on this page only');
-    input.setAttribute('aria-description',input.title);
+    if(input.title!==title)input.title=title;
+    if(input.getAttribute('aria-description')!==title)input.setAttribute('aria-description',title);
   }
   // Chromium can direct a native history command at the last changed
   // control, even while a different textarea owns the caret. Intercept only
@@ -1922,88 +1466,21 @@
     if(y<field.scrollTop)field.scrollTop=Math.max(0,y-2);
     else if(y+h>field.scrollTop+field.clientHeight)field.scrollTop=y+h-field.clientHeight+2;
   }
-  type PasteFiles={added:File[];missing:number;restored:number};
-  const pasteEdits=new WeakMap<HTMLTextAreaElement,PasteFiles>();
-  type DraftEdit={paste?:PasteFiles;value:string;start:number;end:number;direction:'forward'|'backward'|'none'};
-  const historyFor=new WeakMap<HTMLTextAreaElement,(redo:boolean)=>void>();
+  const {historyFor,pasteEdits}=TurndeckDrafts;
   function bindHistory(d:Draft){
-    const field=d.input;
-    const back:DraftEdit[]=[],forward:DraftEdit[]=[];
-    const snapshot=():DraftEdit=>({value:field.value,start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection});
-    let prior=snapshot(),before:DraftEdit|undefined,composing=false,replaying=false,kind='',time=0;
-    const reset=()=>{kind='';before=undefined};
-    const record=(from:DraftEdit,type:string)=>{
-      const next=snapshot(),now=performance.now();
-      if(from.value!==prior.value){back.length=forward.length=0;kind=''}
-      const paste=pasteEdits.get(field);
-      if(paste){from.paste=paste;pasteEdits.delete(field)}
-      if(paste||from.value!==next.value){
-        const merge=type===kind&&now-time<1000&&from.start===from.end&&from.start===prior.end&&
-          /^(insertText|deleteContentBackward|deleteContentForward)$/.test(type);
-        if(!merge){
-          back.push(from);
-          // Bound retained snapshots even for long pasted text.
-          let size=0;
-          for(let i=back.length-1;i>=0;i--){
-            size+=back[i].value.length;
-            if(back.length-i>80||size>500000&&i<back.length-1){back.splice(0,i+1);break}
-          }
-        }
-        forward.length=0;kind=type;time=now;
-      }
-      before=undefined;prior=next;
-    };
-    field.addEventListener('beforeinput',event=>{
-      if(composing||event.isComposing)return;
-      before=snapshot();
-      // Chromium can edit one paragraph at a time for a multiline insertion.
-      // Keep the same undo snapshot and replace the selected range once.
-      const text=event.data;
-      if(!event.isTrusted||event.defaultPrevented||!event.cancelable||field.readOnly||
-         !text||text.length<2||!text.includes('\n')||
-         (event.inputType!=='insertText'&&event.inputType!=='insertFromPaste'))return;
-      event.preventDefault();
-      field.setRangeText(text.replace(/\r\n?/g,'\n'),before.start,before.end,'end');
-      field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertFromPaste',data:text}));
-      revealCaret(field);
+    return TurndeckDrafts.bind(d.input,visible,revealCaret,({added,missing,restored},redo)=>{
+      const files=d.files??[];
+      const next=redo?[...files,...added]:files.filter(f=>!added.includes(f));
+      const left=(d.filesMissing??0)===(redo?missing:restored)?(redo?restored:missing):d.filesMissing;
+      showFiles(d,next.length?next:undefined,left);
+      if(stagedUpload?.draft===d){stagedUpload=undefined;uploadOwner=undefined}
     });
-    field.addEventListener('compositionstart',()=>{composing=true;before=snapshot();kind=''});
-    const endComposition=()=>{
-      if(!composing)return;
-      composing=false;record(before??prior,'composition');
-    };
-    field.addEventListener('compositionend',endComposition);
-    field.addEventListener('input',event=>{
-      if(!composing&&!replaying)record(before??prior,(event as InputEvent).inputType||'');
-    });
-    field.addEventListener('blur',()=>{endComposition();reset()});
-    historyFor.set(field,redo=>{
-      if(field.readOnly||composing||!visible(field))return;
-      if(prior.value!==field.value){back.length=forward.length=0;prior=snapshot();reset();return}
-      const state=(redo?forward:back).pop();
-      if(!state)return;
-      (redo?back:forward).push({...snapshot(),paste:state.paste});reset();
-      if(state.paste){
-        const {added,missing,restored}=state.paste;
-        const files=d.files??[];
-        const next=redo?[...files,...added]:files.filter(f=>!added.includes(f));
-        const left=(d.filesMissing??0)===(redo?missing:restored)?(redo?restored:missing):d.filesMissing;
-        showFiles(d,next.length?next:undefined,left);
-        if(stagedUpload?.draft===d){stagedUpload=undefined;uploadOwner=undefined}
-      }
-      field.value=state.value;field.setSelectionRange(state.start,state.end,state.direction);
-      prior=snapshot();replaying=true;
-      try{field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:redo?'historyRedo':'historyUndo'}))}
-      finally{replaying=false}
-      revealCaret(field);
-    });
-    return ()=>composing;
   }
   function draftHistory(event:Event,redo:boolean){
     const field=shadow.activeElement;
     if(!active||!(field instanceof HTMLTextAreaElement)||!historyFor.has(field)||!event.cancelable)return;
     event.preventDefault();event.stopImmediatePropagation();
-    if(editing&&field===editing.input&&draftInView(editing))historyFor.get(field)!(redo);
+    if(editing&&editing!==pending&&field===editing.input&&draftInView(editing))historyFor.get(field)!(redo);
   }
   document.addEventListener('beforeinput',event=>{
     if(event.inputType==='historyUndo'||event.inputType==='historyRedo')draftHistory(event,event.inputType==='historyRedo');
@@ -2027,6 +1504,29 @@
     const send=button(['发送到当前对话','Send to the current conversation'],'M12 20V4 M5 11l7-7 7 7',event=>{if(event.isTrusted)void submit(draft)});
     send.dataset.tdSend=''; send.classList.add('send');
     const draft:Draft={row,input,send,storageId:crypto.randomUUID(),pageOnly:temporary,order:draftOrder++,expires:Date.now()+7*86400000};
+    // Direct insertions (dictation, emoji and accessibility text) need not send
+    // a keydown. Intercept intent before history or native editing sees it.
+    input.addEventListener('beforeinput',event=>{
+      if(pending!==draft)return;
+      event.preventDefault();event.stopImmediatePropagation();
+      const text=event.inputType==='insertLineBreak'?'\n':event.data;
+      if(!event.cancelable||!event.inputType.startsWith('insert')||!text)return;
+      const next=nextEditor(draft);
+      if(next){replaceSelection(next.input,text,0,0,event.inputType);revealCaret(next.input)}
+    },true);
+    input.addEventListener('paste',event=>{
+      if(pending!==draft)return;
+      event.preventDefault();event.stopImmediatePropagation();
+      const data=event.clipboardData,text=data?.getData('text/plain');
+      if(!data||!text&&!data.types.includes('Files'))return;
+      const next=nextEditor(draft);
+      if(!next)return;
+      if(data.files.length||data.types.includes('Files'))
+        next.input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+      else if(text){replaceSelection(next.input,text,0,0,'insertFromPaste');revealCaret(next.input)}
+    },true);
+    input.addEventListener('cut',event=>{if(pending===draft)event.preventDefault()});
+    input.addEventListener('compositionstart',()=>{if(pending===draft)nextEditor(draft)},true);
     const composing=bindHistory(draft);
     // Cover keyboard commands and editing paths that bypass keydown.
     const guard=(event:Event)=>{
@@ -2071,7 +1571,16 @@
     row.append(input,tools);
     group.append(row);
     drafts.push(draft);
-    input.addEventListener('focus',()=>{editing=draft});
+    input.addEventListener('focus',()=>{
+      editing=draft;
+      if(continueFrom&&continueFrom!==draft)endContinuation();
+    });
+    input.addEventListener('blur',()=>{
+      // Native insertion may borrow and return focus within the same turn.
+      if(continueFrom===draft)queueMicrotask(()=>{
+        if(continueFrom===draft&&shadow.activeElement!==input)endContinuation();
+      });
+    });
     input.addEventListener('input',()=>{
       if(!drafts.includes(draft)||disposed||key!==route())return;
       markEdit(draft);
@@ -2079,9 +1588,12 @@
 
       // An edit may be undone or pasted back. Only hide the old retry action.
       dismissReview();
-      updateControls();size(input);save();
-      if(shadow.activeElement===input && row.getBoundingClientRect().bottom>group.getBoundingClientRect().bottom)
-        group.scrollTop+=row.getBoundingClientRect().bottom-group.getBoundingClientRect().bottom;
+      refreshEditor(draft);
+      size(input);save();
+      if(shadow.activeElement===input){
+        const clipped=row.getBoundingClientRect().bottom-group.getBoundingClientRect().bottom;
+        if(clipped>0)group.scrollTop+=clipped;
+      }
     });
     input.addEventListener('keydown',e=>{
       // Some IMEs drop the flag on the final key before compositionend.
@@ -2092,9 +1604,9 @@
         return;
       }
       // Put new typing in its own editor before the native key's default action.
-      if(e.isTrusted&&draft===pending&&continueFrom===draft&&drafts.length===1&&
+      if(e.isTrusted&&acceptsContinuation(draft)&&
          !e.metaKey&&!e.ctrlKey&&!e.altKey&&(e.key.length===1||e.key==='Process'||e.keyCode===229)){
-        continueFrom=undefined;makeDraft('',true);return;
+        nextEditor(draft);return;
       }
       if(e.key==='Enter')e.stopPropagation();
       if(e.isTrusted && e.key==='Enter' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && e.keyCode!==229) {
@@ -2104,6 +1616,7 @@
     });
     updateControls();size(input);if(!restored)syncMics();
     if(focus){focusDraft(draft);save()}
+    return draft;
   }
   // The site accepted the question but displayed a different representation.
   // Keep the original in the same expiring record. No separate archive, no retry.
@@ -2165,6 +1678,7 @@
     }
   }
   const note=create('span','',t('正在回答，可继续写','Generating · Keep writing'));
+  note.setAttribute('role','status');
   let stoppedId='';
   const stop=button(['停止生成','Stop generating'],'M7 7h10v10H7z',e=>{
     if(!e.isTrusted)return;
@@ -2283,7 +1797,7 @@
     const controls=configControls().filter(configName);
     const e=editor();
     nativeTools.hidden=!nativeOpen&&(!e||!contextButton(e));
-    nativeTools.disabled=!!pending||!!voice;
+    disabled(nativeTools,!!pending||!!voice);
     nativeTools.setAttribute('aria-expanded',String(nativeOpen));
     nativeTools.setAttribute('aria-pressed',String(nativeOpen));
     const toolsLabel=nativeOpen?t('收起原输入框','Hide original'):t('原生工具','Native tools');
@@ -2379,11 +1893,43 @@
 
   }
   let continueFrom:Draft|undefined;
+  function acceptsContinuation(d:Draft){
+    return d===pending&&continueFrom===d&&shadow.activeElement===d.input&&!d.originalOnly&&active&&!d.row.hidden;
+  }
+  function endContinuation(){
+    if(continueFrom&&pending===continueFrom)continueFrom.input.readOnly=true;
+    continueFrom=undefined;
+  }
+  function nextEditor(d:Draft){
+    if(!acceptsContinuation(d)||!draftInView(d)||route()!==key||identity(key)!==account)return;
+    endContinuation();
+    const blank=drafts.find(x=>x!==d&&!x.input.readOnly&&!x.input.value&&x.quote===undefined&&
+      !hasFiles(x)&&!needsReview(x)&&draftInView(x));
+    if(blank){focusDraft(blank);return blank}
+    return makeDraft('',true);
+  }
   let composerBlocked=false,uploadOwner:Draft|undefined;
   function leaveDraft(event:Event){
-    if(continueFrom&&event.isTrusted&&!event.composedPath().includes(continueFrom.row))continueFrom=undefined;
+    if(continueFrom&&event.isTrusted&&!event.composedPath().includes(continueFrom.row))endContinuation();
   }
   for(const type of ['pointerdown','wheel','touchstart'])document.addEventListener(type,leaveDraft,{...listen,capture:true,passive:true});
+  function disabled(button:HTMLButtonElement,state:boolean){
+    if(button.disabled!==state)button.disabled=state;
+  }
+  function refreshAdd(available:Draft[]){
+    const hide=!!available.length&&!available.some(d=>d.input.value.trim()||d.quote!==undefined||hasFiles(d)||needsReview(d));
+    if(add.hidden!==hide)add.hidden=hide;
+  }
+  // A keystroke changes just this editor and possibly the shared Add button.
+  // Global transitions (voice, native UI, pending, echo) still update every row.
+  function refreshEditor(d:Draft,rows?:Draft[],remove=$<HTMLButtonElement>('.remove',d.row)!){
+    const available=rows??drafts.filter(x=>!x.row.hidden);
+    const blank=available.length===1&&!d.input.value&&d.quote===undefined&&!hasFiles(d);
+    if(remove.hidden!==blank)remove.hidden=blank;
+    disabled(d.send,busy||!!pending||waitingForAnswer||nativeOpen||!!voice||d.input.readOnly||!composer||
+      composerBlocked&&uploadOwner!==d||(!d.input.value.trim()&&!hasFiles(d))||!!d.filesMissing||!!$('.quote-choice',d.row));
+    if(!rows)refreshAdd(available);
+  }
   function updateControls() {
     const locked=busy||!!pending||waitingForAnswer;
     const message=cancelText?t('等待发送按钮','Waiting for Send'):abortUpload?t('附件上传中','Uploading files'):busy ? t('正在回答，可继续写','Generating · Keep writing')
@@ -2399,30 +1945,38 @@
     const transfer=echoed&&continueFrom===echoed&&
       (echoed.input===shadow.activeElement||echoed.send===shadow.activeElement)&&draftInView(echoed);
     if(echoed)continueFrom=undefined;
-    drafts.forEach(({input,row,send},i)=>{
-      const singleBlank=available.length===1&&!input.value&&drafts[i].quote===undefined&&!hasFiles(drafts[i]);
+    drafts.forEach((d,i)=>{
+      const {row,input}=d,wasHidden=row.hidden,hidden=d===echoed;
+      const frozen=voice?.d===d||pending===d;
+      const readOnly=frozen||!!d.originalOnly;
       for(const b of row.querySelectorAll<HTMLButtonElement>('.quote button,.quote-choice button,.attach,.draft-file button'))
-        b.disabled=voice?.d.input===input||pending?.input===input||row.hasAttribute('data-original');
-      const wasHidden=row.hidden;
-      row.hidden=drafts[i]===echoed;
-      input.setAttribute('aria-label',drafts[i].originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+(i+1));
-      input.readOnly=voice?.d.input===input||pending?.input===input||row.hasAttribute('data-original');
-      send.disabled=locked||nativeOpen||!!voice||input.readOnly||!composer||composerBlocked&&uploadOwner!==drafts[i]||(!input.value.trim()&&!hasFiles(drafts[i]))||!!drafts[i].filesMissing||!!$('.quote-choice',row);
+        disabled(b,readOnly);
+      if(wasHidden!==hidden)row.hidden=hidden;
+      if(row.hasAttribute('data-submitting')!==(d===pending))row.toggleAttribute('data-submitting',d===pending);
+      const name=d.originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+(i+1);
+      if(input.getAttribute('aria-label')!==name)input.setAttribute('aria-label',name);
+      // Browser insertions without a key event require an editable target.
+      // The source never accepts edits. Announce it as locked even while it
+      // is routing the first input event into the continuation.
+      if(readOnly&&input.getAttribute('aria-readonly')!=='true')input.setAttribute('aria-readonly','true');
+      if(!readOnly&&input.hasAttribute('aria-readonly'))input.removeAttribute('aria-readonly');
+      const block=readOnly&&!acceptsContinuation(d);
+      if(input.readOnly!==block)input.readOnly=block;
       const remove=$<HTMLButtonElement>('.remove',row)!;
-      remove.hidden=singleBlank;
-      remove.disabled=voice?.d.input===input||pending?.input===input;
-      if(wasHidden&&!row.hidden)size(input);
+      disabled(remove,frozen);
+      refreshEditor(d,available,remove);
+      if(wasHidden&&!hidden)size(input);
     });
     if(port&&(pending||!port.slot.isConnected))unpinMic();
     if(actions.parentElement!==dock)dock.append(actions);
-    add.hidden=!!available.length&&!available.some(d=>d.input.value.trim()||d.quote!==undefined||hasFiles(d)||needsReview(d));
+    refreshAdd(available);
     if(transfer)settleFocus();
     if(locked && !note.isConnected) dock.append(note);
     if(locked && stopButton()){if(!stop.parentElement)dock.append(stop);placeNeed()}else stop.remove();
     if(!locked)note.remove();
     if(!pending||!abortUpload&&!cancelText)cancelUpload.remove();
-    nativeTools.disabled=!!pending||!!voice;
-    if(active)for(const control of config.children)(control as HTMLButtonElement).disabled=!!pending||control.hasAttribute('data-unavailable');
+    disabled(nativeTools,!!pending||!!voice);
+    if(active)for(const control of config.children)disabled(control as HTMLButtonElement,!!pending||control.hasAttribute('data-unavailable'));
   }
 
   // Persist only the selected excerpt with its source identity and offset.
@@ -3681,7 +3235,7 @@
     }
   }
   async function submit(d:Draft) {
-    const text=d.input.value, e=editor(), from=key;
+    const locked=TurndeckDrafts.lock(d),text=locked.text,e=editor(),from=key;
     if(identity(from)!==account||account==='conflict')return;
     if(nativeOpen || voice || d.originalOnly || d.input.readOnly || !validReader() || !active || !drafts.includes(d) || !draftInView(d) || (!text.trim()&&!hasFiles(d)) || pending || streaming() || waitingForAnswer || busy || from!==route())return;
     if(!navigator.onLine) {
@@ -3704,7 +3258,7 @@
     const attempt=++sendAttempt;
     const user=account, quote=d.quote, files=d.files;
     const current=()=>attempt===sendAttempt&&!disposed&&active&&key===from&&route()===from&&pending===d&&
-      identity(from)===user&&account===user&&drafts.includes(d)&&d.input.value===text&&d.quote===quote&&d.files===files;
+      identity(from)===user&&account===user&&drafts.includes(d)&&locked.unchanged();
     if(configPending()){
       notify(['请先完成原页操作','Complete the action on the original page first']);return;
     }
@@ -3714,7 +3268,7 @@
       resume.configuration===configState()&&hasAttachments(e)&&resume.check()!=='failed';
     const blocked=(el:El)=>reuse?unavailable(el)||populated(el)||!quoteMatches(el,d)||resume.check()==='failed':
       occupied(el)||!!nativeQuote(el);
-    if(!e||!boundComposer(e)||blocked(e)) {
+    if(!e||!boundComposer(e)||blocked(e)||!TurndeckPage.soleEditor(e)) {
       notify(['请查看原输入框。草稿已保留。','Check the original composer. Your draft is safe.']);
       return;
     }
@@ -3807,10 +3361,10 @@
         }
       }
       if(statusCopy===otherBusy){clearTimeout(noticeTimer);status.textContent=''}
-      if(!boundComposer(e)||configState()!==configuration||
+      if(!boundComposer(e)||!TurndeckPage.soleEditor(e)||configState()!==configuration||
           blocked(e)||configPending()||streaming()||!navigator.onLine)return;
       if(!validDestination())return;
-      const unchanged=()=>current()&&boundComposer(e)&&!streaming()&&navigator.onLine&&
+      const unchanged=()=>current()&&boundComposer(e)&&TurndeckPage.soleEditor(e)&&!streaming()&&navigator.onLine&&
         !configPending()&&configState()===configuration&&validDestination();
       if(files?.length&&guestPhotosOnly(e)&&!photoSet(files)){notify(guestLimit);return}
       if(!reuse&&quote!==undefined&&!await attachQuote(e,d,unchanged)){
@@ -3904,6 +3458,10 @@
         }
         if(!send||isStop(send)||!visible(send)||send.matches(':disabled,[aria-disabled=true],[data-visually-disabled=true],[aria-busy=true],[data-loading=true]'))continue;
         if(!validDestination(true))return;
+        if(!TurndeckPage.soleEditor(e)){
+          notify(['网页上有多个输入框，未发送。请核对原对话。','More than one composer. Check the chat before sending.']);
+          return;
+        }
         if(cancelledText)break;
         monitor.disconnect();transcript.disconnect();gate.stop();gate=undefined;
         if(cancelText){cancelText=undefined;cancelUpload.remove()}

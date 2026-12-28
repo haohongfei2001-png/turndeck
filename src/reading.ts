@@ -1,0 +1,75 @@
+// Locate a line in the native answer without copying its contents. Paths are
+// short-lived, version-scoped and never persisted. Bookmarks still use offsets.
+namespace TurndeckReading {
+  type Answer={answers:HTMLElement[];assistant?:HTMLElement};
+  export type InnerOffset=[number,number,number,number];
+  export type Place = {inner?:InnerOffset[];y:number; left:number; anchor?:{node:Text; index:number; dy:number;path?:number[]}};
+  export type Bookmark=[string,string,number,number,number,number,InnerOffset[]?];
+  // Use the same visible text before entering the reader and after a reflow.
+  // The initial native view does not yet have any extension attributes.
+  export function textAnchor(box:DOMRect,owns:(node:Text)=>boolean):Place['anchor']{
+    const range=document.caretRangeFromPoint?.(box.left+box.width*.46,box.top+Math.min(box.height/6,72));
+    if(!range||!(range.startContainer instanceof Text)||!owns(range.startContainer))return;
+    // A caret at the very end of a paragraph and one at the start of
+    // the next have the same flat text offset. Keep it on the last glyph.
+    const node=range.startContainer,index=range.startOffset;
+    if(index&&index===node.length){
+      const width=index>1&&/[\uDC00-\uDFFF]/.test(node.data[index-1])?2:1;
+      range.setStart(node,index-width);range.collapse(true);
+    }
+    const dy=range.getBoundingClientRect().top-box.top;
+    if(dy>=0&&dy<=box.height)return {node:range.startContainer,index:range.startOffset,dy};
+  }
+  export function lineTop(anchor:NonNullable<Place['anchor']>){
+    if(!anchor.node.isConnected||anchor.index>anchor.node.length)return;
+    const marker=document.createRange();
+    marker.setStart(anchor.node,anchor.index);
+    marker.collapse(true);
+    const rect=marker.getBoundingClientRect();
+    if(rect.height>0)return rect.top;
+  }
+  export function bookmarkPlace(turn:Answer,b:Bookmark):Place{
+    const place:Place={y:b[2],left:b[3],inner:b[6]};
+    if(b[4]>=0&&turn.assistant){
+      const walker=document.createTreeWalker(turn.assistant,NodeFilter.SHOW_TEXT);
+      let offset=b[4],node;
+      while((node=walker.nextNode()) instanceof Text){
+        if(offset<node.length){place.anchor={node,index:offset,dy:b[5]};break}
+        offset-=node.length;
+      }
+    }
+    track(place,turn);
+    return place;
+  }
+
+  // Bound work on the scroll path even in a very large generated table.
+  // A missing path falls back to the last measured scroll position.
+  export function track(place:Place,turn:Answer){
+    const a=place.anchor;
+    if(!a||a.path)return;
+    const index=turn.answers.findIndex(root=>root.contains(a.node));
+    if(index<0)return;
+    let node:Node=a.node,budget=256;
+    const path:number[]=[];
+    while(node!==turn.answers[index]){
+      if(!node.parentNode||path.length>=32)return;
+      let i=0;
+      for(let n=node.previousSibling;n;n=n.previousSibling){
+        if(--budget<0)return;
+        i++;
+      }
+      path.push(i);node=node.parentNode;
+    }
+    a.path=[index,...path.reverse()];
+  }
+  // A replacement paragraph is not a new turn. Never jump to the first
+  // matching sentence elsewhere, especially in repeated examples or code.
+  export function reconnect(place:Place,turn:Answer){
+    const a=place.anchor;
+    if(!a?.path||a.node.isConnected)return;
+    const [index,...path]=a.path;
+    let node:Node|undefined=turn.answers[index];
+    for(const i of path)node=node?.childNodes[i];
+    if(node instanceof Text&&node.isConnected&&node.data===a.node.data&&a.index<=node.length)a.node=node;
+  }
+}

@@ -9,10 +9,13 @@ const suites=['integration','browser','groups','persistence','options-appearance
 const proof=path.join(root,'.local/verification.json');
 function records(issues=read('ISSUE_CENTER.md'),tasks=read('TASK_CENTER.md')){
   const cases=[],required=new Set(),p0=new Set(),work=new Map();
-  require('../tests/next-input.cjs')(name=>cases.push(name));
-  require('../tests/next-transitions.cjs')(name=>cases.push(name));
-  require('../tests/web-recovery.cjs')(name=>cases.push(name));
-  require('../tests/durability.cjs')(name=>cases.push(name));
+  const families=new Map();
+  require('../tests/focused.cjs')((name,run,family)=>{
+    assert.equal(typeof run,'function',name);
+    const id=name.split('-')[0];
+    if(!families.has(id))families.set(id,new Set());
+    families.get(id).add(family);cases.push(name);
+  });
   assert.equal(new Set(cases).size,cases.length,'Duplicate test name');
   const critical=issues.split('## 安全与提交\n')[1].split('\n## ')[0];
   const dispatcher=read('tests/browser.cjs');
@@ -29,6 +32,8 @@ function records(issues=read('ISSUE_CENTER.md'),tasks=read('TASK_CENTER.md')){
   }
   for(const [,id,key,priority,row] of tasks.matchAll(/^\| \[(I\d+)\]\(ISSUE_CENTER.md#td-(i\d+)\) · (P[0-2]|风险) (.*)$/gm)){
     assert.ok(key===id.toLowerCase()&&!work.has(id)&&/TD-\d+/.test(row)&&row.includes('](tests/'),id+' invalid task');
+    for(const family of families.get(id)??[])
+      assert.ok(row.includes('](tests/'+family+'.cjs)'),id+' task links to a different regression: '+family);
     work.set(id,priority);
     if(priority==='P0'){assert.ok(!p0.has(id),id);p0.add(id)}
   }
@@ -71,7 +76,10 @@ function verify(data,beforePackaging=false){
     console.log('Live evidence belongs to a different or unverified build.');
     return [...states.keys()];
   }
-  return [...states].filter(([,s])=>!s.startsWith('通过 · ')&&!s.startsWith('排除 · ')).map(([id])=>id);
+  // A current package header cannot promote a passing historical row.
+  const current=read('ISSUE_CENTER.md').split('\n## ').find(section=>section.includes(live[0]));
+  return [...states].filter(([id,s])=>!current?.includes('name="td-'+id.toLowerCase()+'"')||
+    !s.startsWith('通过 · ')&&!s.startsWith('排除 · ')).map(([id])=>id);
 }
 module.exports={records,stamp,verify,suites,proof,packageHash};
 if(require.main===module){

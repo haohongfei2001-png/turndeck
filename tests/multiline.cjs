@@ -20,10 +20,16 @@ const url='https://chatgpt.com/c/td-multiline';
       const ui=document.querySelector('#turndeck-root').shadowRoot;
       const start=e=>{
         if(!e.isTrusted||!(e.type==='keydown'?e.key==='Enter':e.target.closest('.send')))return;
+        const row=e.target.closest('.draft'),field=row.querySelector('textarea'),original=field.value;
         const sample=fixture.timing={start:e.timeStamp,inputs:0,dispatch:performance.now()-e.timeStamp};
         requestAnimationFrame(()=>{
           sample.frame=performance.now()-sample.start;
-          sample.feedback=!!ui.querySelector('textarea[readonly]')||fixture.pending;
+          // The focused source must route the next native beforeinput. A
+          // readonly field elsewhere is not feedback for the submitted row.
+          const status=ui.querySelector('.dock > span[role=status]');
+          const locked=row.matches('[data-submitting]')&&field.ariaReadOnly==='true'&&
+            row.querySelector('.send').disabled&&status?.getClientRects().length&&status.textContent;
+          sample.feedback=field.value===original&&!!(locked||fixture.pending);
         });
       };
       ui.addEventListener('keydown',start,true);ui.addEventListener('click',start,true);

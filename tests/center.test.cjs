@@ -83,6 +83,8 @@ test('original P0 and new handoff need a task, executable scenario and concrete 
     ['tests/browser.cjs',"'retry-owner',",''],
     ['ISSUE_CENTER.md',/^\| <a name="td-i124".+$/m,''],
     ['TASK_CENTER.md',/^\| \[I137\].+$/m,''],
+    ['TASK_CENTER.md','[接续输入](tests/continuation.cjs)','[接续输入](tests/durability.cjs)'],
+    ['tests/focused.cjs',",'continuation'",''],
     ['tests/next-input.cjs',"check('I127-unexpected-file'","if(false)check('I127-unexpected-file'"],
     ['ISSUE_CENTER.md',/^(\| <a name="td-i124".+? \| )[^|]+ \|$/m,'$1通过 · 已检查 |']]){
     const raw=read(file);write(file,raw.replace(pattern,change));check(false);write(file,raw);
@@ -95,7 +97,8 @@ test('changing tests or runtime invalidates evidence, and an unexecuted P0 canno
   const data={build:review.stamp(),completed:['center','timing',...review.suites],integration:set.cases,browser:[...set.required]};
   const recorded=read('ISSUE_CENTER.md').match(/现场复验包 `([a-f0-9]{64})`/)?.[1];
   data.zip=recorded;
-  review.verify(data);
+  const pending=review.verify(data);
+  assert.ok(pending.includes('I147'),'An earlier site observation cannot pass this build');
   assert.equal(review.verify({...data,zip:'0'.repeat(64)}).length,set.states.size);
   assert.throws(()=>review.verify({...data,browser:data.browser.filter(n=>n!=='retry-owner')}),/retry-owner/);
   assert.throws(()=>review.verify({...data,integration:data.integration.slice(1)}),/I124/);

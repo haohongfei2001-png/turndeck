@@ -650,14 +650,9 @@ check('desktop-'+phase,async({p,r,d,open,wait,sent})=>{
   assert.equal(await p.evaluate(()=>fixture.imports),1);
   assert.equal(await d.first().inputValue(),'保留第一稿');
 });
-// Run the new counterexamples alone against v6, automatically in v7 and later.
-if(process.argv.includes('--next-input'))cases.length=0;
-require('./next-input.cjs')(check);
-require('./next-transitions.cjs')(check);
-if(process.argv.includes('--web-recovery'))cases.length=0;
-require('./web-recovery.cjs')(check);
-if(process.argv.includes('--durability'))cases.length=0;
-require('./durability.cjs')(check);
+const only=process.argv.slice(2).find(arg=>arg.startsWith('--'))?.slice(2);
+if(only)cases.length=0;
+require('./focused.cjs')(check,only);
 async function run(){
   const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,executablePath:process.env.CHROMIUM_PATH,
     args:['--disable-extensions-except='+ext,'--load-extension='+ext],locale:'zh-CN',viewport:{width:1360,height:840}});
