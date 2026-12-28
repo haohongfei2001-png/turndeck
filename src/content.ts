@@ -786,6 +786,13 @@
   const {textAnchor,lineTop,bookmarkPlace}=TurndeckReading;
   const positions = new Map<string,Place>();
   let appliedScroll=-1;
+  // The shell adjusts its offset on open and may repeatedly move the
+  // scroll host to either end when a question arrives. Preserve the old reply only through that
+  // layout change. A real gesture takes priority in the very same frame.
+  let settling:{id:string;intent:number;height?:number;until:number}|undefined;
+  function keepLine(height?:number){
+    settling={id:selected,intent:readingIntent,height,until:performance.now()+350};
+  }
   // A shrinking image can clamp the old scroll offset to the new bottom.
   // The scroll event and ResizeObserver may arrive in either order.
   function clampedByLayout(el:El){
@@ -940,6 +947,16 @@
     trackEnd();
     const saved=positions.get(selected);
     if(scroller.scrollTop===appliedScroll&&(saved?.left??0)===scroller.scrollLeft)return;
+    const layout=settling;
+    if(layout&&appliedScroll>=0){
+      if(layout.id===selected&&layout.intent===readingIntent&&performance.now()<layout.until&&
+         (layout.height===undefined
+           ? scroller.scrollTop<1||scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-1
+           : saved&&layout.height!==scroller.scrollHeight)){
+        restorePosition();return;
+      }
+      settling=undefined;
+    }
     if(clampedByLayout(scroller)&&positions.get(selected)?.anchor?.node.isConnected){
       restorePosition();return;
     }
@@ -2923,6 +2940,10 @@
   }
   function composerText(e:El){
     const copy=withoutSuggestion(e);
+    // ProseMirror can leave a non-editable suggestion and a layout-only
+    // terminal break in the empty paragraph for one transaction. Ignore
+    // only that sentinel on the detached copy. A user BR still counts.
+    if(copy)for(const br of all('p[data-empty-paragraph=true] > br.ProseMirror-trailingBreak:last-child',copy))br.remove();
     const value=copy?promptText(copy):e instanceof HTMLTextAreaElement?e.value:e.innerText;
     return value.replace(/\r\n?/g,'\n');
   }
@@ -3513,10 +3534,10 @@
         if(changed){validDestination();return}
         if(interrupted||!boundComposer(e)||!quoteMatches(e,d)||streaming()||configPending()||configState()!==configuration||!materialOK()||unavailable(e)
           ||(text?!sameInput(e,text):populated(e))||d.input.value!==text||!navigator.onLine)break;
-        if(richText){
-          if(all('[data-empty-paragraph=true]',e).some(p=>p.textContent?.length)){stagedText=false;continue}
-          if(!stagedText){stagedText=true;continue}
+        if(text&&e.matches(shellEditor)&&all('[data-empty-paragraph=true]',e).some(p=>p.textContent?.length)){
+          stagedText=false;continue;
         }
+        if(richText&&!stagedText){stagedText=true;continue}
         if(!send||isStop(send)||!visible(send)||send.matches(':disabled,[aria-disabled=true],[data-visually-disabled=true],[aria-busy=true],[data-loading=true]'))continue;
         if(!validDestination(true))return;
         if(!TurndeckPage.soleEditor(e)){
@@ -3530,6 +3551,7 @@
         d.awaitingDelivery=value;
         save(); // A reload after this point must not silently re-enable the same send.
         receipt={draft:d,text,from,before:snapshot.map(stamp),native:e,names:checkedFiles?.names};
+        keepLine();
         clicked=true;send.click(); // exactly once, only following a manual draft submission
         if(!current())return;
         if(flight&&streaming()){
@@ -4468,7 +4490,10 @@
     }
     scroller.addEventListener('scroll',rememberPosition,{passive:true});
     scroller.addEventListener('scrollend',finishReading,{passive:true});
-    if(scroller.scrollTop>0){appliedScroll=-1;rememberPosition()}
+    if(scroller.scrollTop>0){
+      appliedScroll=-1;rememberPosition();
+      if(selectedBefore)keepLine(scroller.scrollHeight);
+    }
     revealSelected();
     updateControls();
     syncNative();
@@ -4520,7 +4545,7 @@
     wakeSubmission?.();
     scroller?.removeEventListener('scroll',rememberPosition);
     scroller?.removeEventListener('scrollend',finishReading);
-    appliedScroll=-1;
+    appliedScroll=-1;settling=undefined;
     followOriginal=focus;
     for(const card of deferredCards)resumeCard(card);
     active=false;streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
@@ -4770,6 +4795,7 @@
         if(last.response!=='ready'||reading(last))unread(last,false);
         else if(appended||arrived||last.shared&&unseen.has(last.id))unread(last,true);
         syncWaiting();watchReply();show();checkGrowth();
+        if(appended&&!reading(last))keepLine();
         if(reset)restorePosition();
       }else if(stateChanged){
         syncWaiting();

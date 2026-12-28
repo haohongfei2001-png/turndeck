@@ -1,6 +1,24 @@
 'use strict';
 const assert=require('node:assert/strict');
 module.exports=check=>{
+  for(const extra of [false,true])check('I156-suggestion-'+(extra?'real-break':'sentinel'),async({p,d,open,sent})=>{
+    await open();await p.evaluate(extra=>{
+      const form=editor.closest('form');form.dataset.threadFindComposer='';editor.dataset.composerMarkdown='';
+      editor.innerHTML='<p data-empty-paragraph="true"><span inert aria-hidden="true" data-cumberbatch contenteditable="false">建议</span><img class="ProseMirror-separator"><br class="ProseMirror-trailingBreak"></p>';
+      editor.addEventListener('input',()=>{
+        // Transient shell DOM on the first editing transaction. The send
+        // control may become enabled while its internal model is still empty.
+        editor.firstElementChild?.remove();
+        editor.innerHTML='<p data-empty-paragraph="true">单独发送'+(extra?'<br>':'')+'<span inert aria-hidden="true" data-cumberbatch contenteditable="false">建议</span><img class="ProseMirror-separator"><br class="ProseMirror-trailingBreak"></p>';
+        send.disabled=false;fixture.model='';
+        setTimeout(()=>{editor.innerHTML=extra?'<p>单独发送<br><br></p>':'<p>单独发送</p>';fixture.model=editor.innerText},75);
+      },{once:true});
+      form.onsubmit=e=>{e.preventDefault();fixture.sent.push(fixture.model);editor.replaceChildren();fixture.pending=true};
+    },extra);
+    await p.waitForTimeout(320);await d.fill('单独发送');await d.press('Enter');await p.waitForTimeout(650);
+    assert.deepEqual(await sent(),extra?[]:['单独发送']);
+    if(extra)assert.equal(await d.first().inputValue(),'单独发送');
+  });
   for(const mode of ['hash','query','initial','ambiguous'])check('I142-guest-'+mode,async({p,d,r,open,sent})=>{
     // The guest site supplies an id on the message itself, without the
     // signed-in attributes. It is useful for navigation only.

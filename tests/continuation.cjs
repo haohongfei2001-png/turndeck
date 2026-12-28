@@ -181,6 +181,23 @@ module.exports=check=>{
     assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'交给唯一原生框');
     assert.equal(await p.evaluate(()=>fixture.spare.value),'勿动');
   });
+  for(const during of ['submit','arrival','reset'])check('I153-keep-line-'+during,async({p,r,d,open,sent,wait})=>{
+    await open();await r.locator('.turn').first().click();
+    await p.locator('#scroll').evaluate(n=>n.scrollTop=185);await p.waitForTimeout(300);
+    await p.evaluate(during=>{
+      const host=document.getElementById('scroll');
+      const jump=()=>{host.scrollTop=during==='reset'?0:host.scrollHeight};
+      if(during!=='arrival')document.querySelector('form').addEventListener('submit',()=>{setTimeout(jump,80);setTimeout(jump,115)});
+      else {append('user','另一页新问');append('assistant','另一页新答');setTimeout(jump,80)}
+    },during);
+    if(during!=='arrival'){await d.fill('手动发问');await d.press('Enter');await wait(()=>fixture.sent.length===1)}
+    await p.waitForTimeout(400);
+    assert.deepEqual(await sent(),during!=='arrival'?['手动发问']:[]);
+    const y=await p.locator('#scroll').evaluate(n=>n.scrollTop);
+    assert.ok(Math.abs(y-185)<2,'New turn moved the previous answer to '+y);
+    await p.mouse.move(900,340);await p.mouse.wheel(0,145);await p.waitForTimeout(260);
+    assert.ok(await p.locator('#scroll').evaluate(n=>n.scrollTop)>240);
+  });
   for(const background of [false,true])check('I153-replace-lines-'+(background?'away':'reading'),async({p,r,d,open,sent})=>{
     await open();
     const rows=r.locator('.turn');await rows.first().click();

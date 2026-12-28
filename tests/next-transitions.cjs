@@ -65,6 +65,32 @@ module.exports=check=>{
     }
   });
 
+  for(const manual of [false,true])check('I141-open-reflow-'+(manual?'manual':'passive'),async({p,open,r})=>{
+    await open();await r.locator('.turn').first().click();
+    await p.locator('#scroll').evaluate(n=>n.scrollTop=180);await p.waitForTimeout(550);
+    await r.locator('.more').click();await r.locator('.return-action').click();
+    await r.locator('.entry').waitFor();
+    await p.evaluate(()=>{
+      const n=document.querySelector('#scroll'),html=document.documentElement;
+      const observer=new MutationObserver(()=>{
+        if(!html.hasAttribute('data-td-active'))return;
+        observer.disconnect();
+        requestAnimationFrame(()=>{
+          fixture.first=n.scrollTop;
+          n.style.paddingBottom='125px';n.scrollTop=fixture.first+56;
+          fixture.changed=true;
+        });
+      });
+      observer.observe(html,{attributes:true,attributeFilter:['data-td-active']});
+    });
+    await r.locator('.entry').click();await p.waitForFunction(()=>fixture.changed);
+    const first=await p.evaluate(()=>fixture.first);assert.ok(Math.abs(first-180)<3);
+    if(manual){await p.mouse.move(920,340);await p.mouse.wheel(0,110)}
+    await p.waitForTimeout(450);
+    const after=await p.locator('#scroll').evaluate(n=>n.scrollTop);
+    if(manual)assert.ok(after>first+65,'Genuine input takes over');
+    else assert.ok(Math.abs(after-first)<2,'Passive layout moved the saved line by '+(after-first));
+  });
   check('I141-stale-reader',async({p,open})=>{
     await open();const url=p.url(),other=await p.context().newPage();
     const place=async(pg,idx,y)=>{
