@@ -656,6 +656,8 @@ require('./next-input.cjs')(check);
 require('./next-transitions.cjs')(check);
 if(process.argv.includes('--web-recovery'))cases.length=0;
 require('./web-recovery.cjs')(check);
+if(process.argv.includes('--durability'))cases.length=0;
+require('./durability.cjs')(check);
 async function run(){
   const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,executablePath:process.env.CHROMIUM_PATH,
     args:['--disable-extensions-except='+ext,'--load-extension='+ext],locale:'zh-CN',viewport:{width:1360,height:840}});

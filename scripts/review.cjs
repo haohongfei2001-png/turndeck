@@ -12,6 +12,7 @@ function records(issues=read('ISSUE_CENTER.md'),tasks=read('TASK_CENTER.md')){
   require('../tests/next-input.cjs')(name=>cases.push(name));
   require('../tests/next-transitions.cjs')(name=>cases.push(name));
   require('../tests/web-recovery.cjs')(name=>cases.push(name));
+  require('../tests/durability.cjs')(name=>cases.push(name));
   assert.equal(new Set(cases).size,cases.length,'Duplicate test name');
   const critical=issues.split('## 安全与提交\n')[1].split('\n## ')[0];
   const dispatcher=read('tests/browser.cjs');

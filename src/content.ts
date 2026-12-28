@@ -723,7 +723,9 @@
   let composingFind=false;
   query.addEventListener("compositionstart",()=>{composingFind=true});
   query.addEventListener("compositionend",()=>{composingFind=false;updateSearch(true)});
+  query.addEventListener('blur',()=>{if(composingFind){composingFind=false;updateSearch(true)}});
   query.onkeydown=e=>{
+    if(composingFind&&(e.key==='Enter'||e.key==='Escape')){e.stopPropagation();return}
     if(e.isComposing||e.keyCode===229||e.key!=='Enter')return;
     e.preventDefault();e.stopPropagation();stepPassage(e.shiftKey?-1:1);
   };
@@ -1966,11 +1968,15 @@
       revealCaret(field);
     });
     field.addEventListener('compositionstart',()=>{composing=true;before=snapshot();kind=''});
-    field.addEventListener('compositionend',()=>{composing=false;record(before??prior,'composition')});
+    const endComposition=()=>{
+      if(!composing)return;
+      composing=false;record(before??prior,'composition');
+    };
+    field.addEventListener('compositionend',endComposition);
     field.addEventListener('input',event=>{
       if(!composing&&!replaying)record(before??prior,(event as InputEvent).inputType||'');
     });
-    field.addEventListener('blur',reset);
+    field.addEventListener('blur',()=>{endComposition();reset()});
     historyFor.set(field,redo=>{
       if(field.readOnly||composing||!visible(field))return;
       if(prior.value!==field.value){back.length=forward.length=0;prior=snapshot();reset();return}
@@ -1991,6 +1997,7 @@
       finally{replaying=false}
       revealCaret(field);
     });
+    return ()=>composing;
   }
   function draftHistory(event:Event,redo:boolean){
     const field=shadow.activeElement;
@@ -2020,7 +2027,7 @@
     const send=button(['发送到当前对话','Send to the current conversation'],'M12 20V4 M5 11l7-7 7 7',event=>{if(event.isTrusted)void submit(draft)});
     send.dataset.tdSend=''; send.classList.add('send');
     const draft:Draft={row,input,send,storageId:crypto.randomUUID(),pageOnly:temporary,order:draftOrder++,expires:Date.now()+7*86400000};
-    bindHistory(draft);
+    const composing=bindHistory(draft);
     // Cover keyboard commands and editing paths that bypass keydown.
     const guard=(event:Event)=>{
       if(event instanceof KeyboardEvent&&['Tab','Escape'].includes(event.key))return;
@@ -2077,6 +2084,13 @@
         group.scrollTop+=row.getBoundingClientRect().bottom-group.getBoundingClientRect().bottom;
     });
     input.addEventListener('keydown',e=>{
+      // Some IMEs drop the flag on the final key before compositionend.
+      // Keep native candidate handling intact. Never infer a timeout.
+      if(composing()&&(e.key==='Enter'||e.key==='Escape')){
+        e.stopPropagation();
+        if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229)e.preventDefault();
+        return;
+      }
       // Put new typing in its own editor before the native key's default action.
       if(e.isTrusted&&draft===pending&&continueFrom===draft&&drafts.length===1&&
          !e.metaKey&&!e.ctrlKey&&!e.altKey&&(e.key.length===1||e.key==='Process'||e.keyCode===229)){
@@ -4592,14 +4606,29 @@
   // A surface can disappear for a frame while typing. Only the very same
   // field may regain focus, and only before any intervening user action.
   let suspendedInput:HTMLTextAreaElement|undefined;
-  const cancelResumeFocus=()=>{suspendedInput=undefined};
+  // Detaching a body clears shadow.activeElement before the observer runs.
+  // Retain only the field that had focus across that exact detachment.
+  let lastField:HTMLTextAreaElement|undefined;
+  shadow.addEventListener('focusin',event=>{
+    lastField=event.target instanceof HTMLTextAreaElement?event.target:undefined;
+  });
+  shadow.addEventListener('focusout',event=>{
+    queueMicrotask(()=>{
+      if(host.isConnected&&lastField===event.target&&shadow.activeElement!==lastField)lastField=undefined;
+    });
+  });
+  const cancelResumeFocus=()=>{
+    suspendedInput=undefined;
+    if(!host.isConnected||document.activeElement!==host)lastField=undefined;
+  };
   for(const event of ['pointerdown','focusin','keydown'])
     document.addEventListener(event,cancelResumeFocus,{...listen,capture:true});
-  function suspendReader(){
+  function suspendReader(detached?:HTMLTextAreaElement){
     if(active){
       mayResume=!pending&&!voice&&!nativeOpen;
       checkTranscript=mayResume;
-      suspendedInput=mayResume?drafts.find(d=>d.input===shadow.activeElement)?.input:undefined;
+      const focused=shadow.activeElement??detached;
+      suspendedInput=mayResume?drafts.find(d=>d.input===focused)?.input:undefined;
     }
     closeReader(false);
   }
@@ -4695,8 +4724,8 @@
     if(path.startsWith('/uc/')||currentElement('form[data-logged-out]:not([data-logged-out="false"])'))return 'guest';
     const marker=currentElement('[data-testid="accounts-profile-button"],[data-testid="profile-button"],#accounts-profile-button');
     const users=[html.dataset.themeUserId,marker?.dataset.userId,marker?.querySelector<El>('[data-user-id]')?.dataset.userId,
-      $('meta[name="user-id"]')?.getAttribute('content'),html.dataset.userId,document.body.dataset.userId].filter(Boolean);
-    const workspaces=[html.dataset.themeAccountId,marker?.dataset.workspaceId,html.dataset.workspaceId,document.body.dataset.workspaceId].filter(Boolean);
+      $('meta[name="user-id"]')?.getAttribute('content'),html.dataset.userId,document.body?.dataset.userId].filter(Boolean);
+    const workspaces=[html.dataset.themeAccountId,marker?.dataset.workspaceId,html.dataset.workspaceId,document.body?.dataset.workspaceId].filter(Boolean);
     if(new Set(users).size>1||new Set(workspaces).size>1)return 'conflict';
     const uid=users[0],workspace=workspaces[0]||'';
     if(!uid&&active&&account==='guest'&&key===path&&main===conversation()&&!editor())return 'guest';
@@ -5281,12 +5310,16 @@
       refresh();
     }
   });
-  observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
-    attributeFilter:[...audienceKeys,'contenteditable','readonly','aria-readonly','inert','role','form','aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
-      'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
-      'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','hidden','aria-hidden','style','class','data-conversation-id','data-conversation']});
-  if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
-  observer.observe(html,{childList:true,attributes:true,attributeOldValue:true,attributeFilter:[...audienceKeys,'class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});
+  let watchedBody=document.body;
+  function observePage(){
+    observer.observe(watchedBody,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
+      attributeFilter:[...audienceKeys,'contenteditable','readonly','aria-readonly','inert','role','form','aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
+        'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
+        'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','hidden','aria-hidden','style','class','data-conversation-id','data-conversation']});
+    if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
+    observer.observe(html,{childList:true,attributes:true,attributeOldValue:true,attributeFilter:[...audienceKeys,'class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});
+  }
+  observePage();
   // SPA history changes can arrive before (or without) a DOM mutation.
   let linkFrame=0;
   function onNavigation(){
@@ -5304,15 +5337,23 @@
     if(key!==route()){
       // Detach the old controls synchronously, before a new input event. The
       // page can keep showing its previous transcript while loading history.
-      closeReader(false);
+      // A redirect may return to this exact route within one paint.
+      // A lasting navigation cancels the suspended focus in refresh().
+      suspendReader();
       entry.hidden=true;
     }
     schedule();
   }
   (window as Window & {navigation?:EventTarget}).navigation?.addEventListener('currententrychange',onNavigation,listen);
   window.addEventListener('hashchange',onNavigation,listen);
-  window.addEventListener('pageshow',validReader,listen);
-  document.addEventListener('visibilitychange',validReader,listen);
+  // A restored textarea value produces neither a mutation nor an input event.
+  // Coalesce window activation and page restoration into one reconciliation.
+  function onReturn(){
+    if(validReader()&&!document.hidden)schedule();
+  }
+  window.addEventListener('pageshow',onReturn,listen);
+  window.addEventListener('focus',onReturn,listen);
+  document.addEventListener('visibilitychange',onReturn,listen);
   document.addEventListener('pointerdown',validReader,{...listen,capture:true});
   document.addEventListener('keydown',validReader,{...listen,capture:true});
   window.addEventListener('resize',resizeReader,listen);
@@ -5347,7 +5388,6 @@
     if(event.target instanceof HTMLElement && event.target.matches('#ds-sidebar, :has(> #ds-sidebar)'))resizeReader();
   },listen);
   window.addEventListener('popstate',onNavigation,listen);
-  window.addEventListener('pageshow',schedule,listen);
   const resumeIfIdle=()=>{if(!active&&mayResume&&preferSplit)schedule()};
   document.addEventListener('focusout',resumeIfIdle,listen);
   document.addEventListener('selectionchange',resumeIfIdle,listen);
@@ -5372,7 +5412,21 @@
     event.preventDefault();
   },listen);
   function validReader(){
-    if(!host.isConnected || (extensionId && !runtime?.id))dispose();
+    if(disposed)return false;
+    if(extensionId&&!runtime?.id){dispose();return false}
+    if(watchedBody!==document.body){
+      // An exchanged body takes our host and our mutation target with it.
+      // Keep listening on <html> across a gap. Never resurrect a removed
+      // extension, or expose the old writer before a fresh identity check.
+      if(host.parentNode!==watchedBody&&!host.isConnected){dispose();return false}
+      if(!document.body)return false;
+      if(document.getElementById(host.id)&&!host.isConnected){dispose();return false}
+      suspendReader(!host.isConnected?lastField:undefined);entry.hidden=true;lastField=undefined;
+      observer.disconnect();watchedBody=document.body;
+      if(!host.isConnected)watchedBody.append(host);
+      observePage();schedule();
+    }
+    if(!host.isConnected)dispose();
     return !disposed;
   }
   function dispose(){

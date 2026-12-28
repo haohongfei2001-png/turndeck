@@ -1,4 +1,4 @@
-# Turndeck 8 开发入口
+# Turndeck 9 开发入口
 
 任何项目指令都先读[开发中心](DEVELOPMENT_CENTER.md)，执行[一次修改的范围](DEVELOPMENT_CENTER.md#一次修改的范围)。AI 负责全项目的判断、修订和验证，包括宪法与各中心。沿用所有者明确裁决。遇到冲突记录并报告，继续其余工作。
 
