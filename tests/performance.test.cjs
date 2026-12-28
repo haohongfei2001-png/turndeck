@@ -39,3 +39,13 @@ test('a stopped frame clock reports its phase and allows the next run', async ()
   },20,()=>stage),/No result within 20 ms at frame clock/);
   assert.equal(await bounded(()=>42,1000,()=> 'next'),42);
 });
+
+test('a quick frame callback cannot mask late or missing presentation',()=>{
+  const run=times=>({switchReady:stats([12,13]),presentation:{switch:{
+    expected:2,reported:times.length,observed:times.length?stats(times):null
+  }}});
+  assert.deepEqual(inspect(run([40,48]),16.7),[]);
+  assert.deepEqual(inspect(run([40,56]),16.7),['switch presentation']);
+  assert.deepEqual(inspect(run([]),16.7),['switch presentation incomplete']);
+  assert.deepEqual(inspect(run([32,280]),null),['switch presentation spike']);
+});

@@ -3699,7 +3699,13 @@
           offerReview(d,from,text,false);
         abortUpload=undefined;pending=null;continueFrom=undefined;
         if(files?.length)fileStatus(d,clicked?['待核对','Check delivery']:['未发送','Not sent']);
-        updateControls();if(active)syncComposer();
+        updateControls();
+        if(active){
+          // Cancellation may beat the next frame. Never show an occupied
+          // composer alongside the previous model or tool selection.
+          if(!clicked)syncConfig();
+          syncComposer();
+        }
       }
       if(release){
         if(clicked&&!disposed&&route()===from&&user===account&&(streaming()||active&&waitingForAnswer)){

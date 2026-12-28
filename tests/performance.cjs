@@ -41,6 +41,11 @@ function inspect(output,period) {
     if(worst>=250 && worst>limit)flags.push(name+' spike');
     else if(period && (value.p95??value)>limit)flags.push(name);
   }
+  for(const [name,{expected,reported,observed}] of Object.entries(output.presentation??{})){
+    if(expected!==reported)flags.push(name+' presentation incomplete');
+    if(observed?.max>=250)flags.push(name+' presentation spike');
+    else if(period&&observed?.p95>50)flags.push(name+' presentation');
+  }
   if(output.dragFrames){
     if(output.dragFrames.max>=250)flags.push('frame gap');
     if(period && (output.dragHandler.p95>period/2 || output.dragFrames.max>=50 ||

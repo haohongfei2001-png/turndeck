@@ -98,6 +98,13 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   assert.deepEqual(await options.allTextContents(),['A+','自动+','工具+']);
   assert.deepEqual(await page.evaluate(()=>changes),['reasoningSelector','toolMode','modelSelector']);
   await page.evaluate(()=>{
+    const ui=document.querySelector('#turndeck-root').shadowRoot;
+    const observer=new MutationObserver(()=>{
+      if(!ui.querySelector('.composer-note'))return;
+      fixture.modelOnCancel=ui.querySelector('.settings').textContent;
+      observer.disconnect();
+    });
+    observer.observe(ui,{subtree:true,childList:true});
     document.querySelector('#prompt-textarea').addEventListener('input',()=>{
       document.querySelector('[data-model-selector]').textContent='B';
     },{once:true});
@@ -106,6 +113,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await root.locator('.composer-note').waitFor();
   assert.deepEqual(await page.evaluate(()=>fixture.sent),[],'Never submit after a concurrent model change');
   assert.equal(await entry.isVisible(),false);assert.deepEqual(await values(),saved);
+  assert.equal(await page.evaluate(()=>fixture.modelOnCancel),'B','Cancellation showed stale controls');
   assert.equal(await options.first().innerText(),'B');
   console.log('PASS · shared native controls target their own popup and block a changed configuration during submission');
 };

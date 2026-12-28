@@ -85,8 +85,8 @@
 
 在真实登录页对照展开和收起原生输入框前后的阅读区底边，再打开停靠预览、全屏和还原。以实际边界与点击命中判断遮挡。发送时分别记录交互反馈、表单就绪和网页收到内容的时间。按钮晚启、上传中的进度控件消失、后台页暂停不能触发重复提交。保留原有预算，负载异常的结果单列。
 
-1. **离线定位。** `npm test` 检查功能，含[读取迟到与防重发](tests/recovery.cjs)。`npm run perf` 先验[测量逻辑](tests/performance.test.cjs)，再在独立配置下运行[合成对照](tests/performance.cjs)。可用 `CHROMIUM_PATH` 指定支持扩展的 Chromium。拦截网站请求。脚本成功退出不代表体验达标。
-2. **读懂输出。** `openRead/openWrite` 分别反映首次可读和可写。`switchReady` 测相邻切题，`firstDistant/returnReady` 直接点远题再选首题。`streamKeyReady/visibleKeyReady` 测末答边生成边输入时读旧答或末答的两种情形。`grabReady/releaseReady` 查按下和松手，`dragHandler` 看同步处理，`dragFrames/gapsOver1_5Frames` 看回调间隔和长间隔次数。`spikes` 查 ≥ 250 ms 的样本。单次数据不推算 P95，帧回调不能代替实际上屏。
+1. **离线定位。** `npm test` 检查功能，含[读取迟到与防重发](tests/recovery.cjs)。`npm run perf` 先验[测量逻辑](tests/performance.test.cjs)，再在独立配置下运行[合成对照](tests/performance.cjs)。可用 `CHROMIUM_PATH` 指定支持扩展的 Chromium。拦截网站请求。脚本成功退出不代表体验达标。Mac 远程验收优先用 `npm run perf:mac`，先确认无扩展与实装两组的空闲帧间隔和屏幕刷新率一致。
+2. **读懂输出。** `openRead/openWrite` 分别反映首次可读和可写。`switchReady` 测相邻切题，`firstDistant/returnReady` 直接点远题再选首题。`streamKeyReady/visibleKeyReady` 测末答边生成边输入时读旧答或末答的两种情形。`grabReady/releaseReady` 查按下和松手，`dragHandler` 看同步处理，`dragFrames/gapsOver1_5Frames` 看回调间隔和长间隔次数。`spikes` 查 ≥ 250 ms 的样本。单次数据不推算 P95，帧回调不能代替实际上屏。`presentation` 另列浏览器 Event Timing 的事件到下一次呈现耗时。按键、切题分别列预期数、报告数和已报告分布。读数有舍入，部分短事件不报告，缺样不能补零。切题的点击到呈现和按下时首次反馈分开看，不能拿布局时间抵消超预算。
 3. **保留测量限制。** `cadence` 受限时保留尖峰线索和正确性结果，暂停常规时延比较。只有分栏变慢则先排查扩展。`incomplete` 区分页面无响应、断言失败和测试故障。超时后清理并继续其他组，不把测试时限当成产品等待规则。
 4. **实机复验。** 前台真实 ChatGPT 分开记录访客、登录态、长对话和实际帧。高刷体验必须在对应设备确认。按波动补样本，不为凑数真实发送。用轨迹拆分排队、布局、绘制与呈现。统计连续动作中的丢帧时剔除静止段，留意录制开销和系统争用。
 5. **结果回原处。** 缺陷进[问题中心](ISSUE_CENTER.md)，证据和缺口进[对应任务](TASK_CENTER.md#td-007)。写明构建、场景、影响和未覆盖部分。误判修正测法，漏判补最小反例，不增流程。公开仓库不放真实聊天、个人草稿和带账号的记录或截图。
