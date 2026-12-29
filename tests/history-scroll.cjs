@@ -827,17 +827,34 @@ module.exports=check=>{
       el.addEventListener('scroll',()=>{
         if(el.scrollTop>0||fixture.requests++)return;
         fixture.top=list.firstElementChild.getBoundingClientRect().top;
-        setTimeout(()=>list.prepend(fixture.head),80);
+        // Sample and perturb on the browser clock. Test driver round
+        // trips can outlast the gesture's layout protection.
+        setTimeout(()=>{
+          list.prepend(fixture.head);
+          const sample=()=>{
+            if(document.querySelectorAll('[data-td-answer]').length!==3)return requestAnimationFrame(sample);
+            requestAnimationFrame(()=>{
+              fixture.rebased=list.children[1].getBoundingClientRect().top;
+              el.scrollTop-=47;
+              requestAnimationFrame(()=>requestAnimationFrame(()=>{
+                fixture.corrected=list.children[1].getBoundingClientRect().top;
+              }));
+            });
+          };
+          requestAnimationFrame(sample);
+        },80);
       });
     });
     // The reader is already at zero. The wheel still expresses an explicit
     // request for earlier content, even without a native position change.
     await up(p,scroll);
-    await p.waitForFunction(()=>document.querySelectorAll('[data-td-answer]').length===3);
-    await frame(p);
-    assert.equal(await p.evaluate(()=>fixture.requests),1);
-    assert.ok(await p.evaluate(()=>Math.abs(list.children[1].getBoundingClientRect().top-fixture.top)<2),
-      'Prepending a continuous answer moved the line under the reader');
+    await p.waitForFunction(()=>fixture.corrected!==undefined);
+    const sample=await p.evaluate(()=>[fixture.requests,fixture.top,fixture.rebased,fixture.corrected,
+      list.children[1].getBoundingClientRect().top]);
+    assert.equal(sample[0],1);
+    assert.ok(Math.abs(sample[2]-sample[1])<2,'Prepending a continuous answer moved the line under the reader');
+    assert.ok(sample.slice(3).every(y=>Math.abs(y-sample[1])<2),
+      'A late adjustment moved the continuous reading line to the entry inset');
     await up(p,scroll);await frame(p);
     assert.ok(await p.locator('[data-td-answer]').first().evaluate(el=>el.getBoundingClientRect().top>=-1));
     assert.equal(await d.inputValue(),'连续阅读中');assert.deepEqual(await sent(),[]);

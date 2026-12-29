@@ -720,9 +720,9 @@
   // The shell adjusts its offset on open and may repeatedly move the
   // scroll host to either end when a question arrives. Preserve the old reply only through that
   // layout change. A real gesture takes priority in the very same frame.
-  let settling:{id:string;intent:number;bookmark?:Bookmark;height?:number;restored?:boolean;painting?:boolean;until:number}|undefined;
-  function keepLine(height?:number,bookmark?:Bookmark){
-    const guard={id:selected,intent:readingIntent,height,bookmark,until:performance.now()+350,painting:true,
+  let settling:{id:string;intent:number;bookmark?:Bookmark;lineOffset?:number;height?:number;restored?:boolean;painting?:boolean;until:number}|undefined;
+  function keepLine(height?:number,bookmark?:Bookmark,lineOffset?:number){
+    const guard={id:selected,intent:readingIntent,height,bookmark,lineOffset,until:performance.now()+350,painting:true,
       restored:height===undefined&&turns[rows.get(selected)?.index??-1]?.virtualized};
     settling=guard;
     requestAnimationFrame(()=>requestAnimationFrame(()=>{guard.painting=false}));
@@ -958,9 +958,10 @@
     // While a saved virtual turn is mounting, the first layout can contain
     // just the shell, or a clamped 0px range. Rebuild from the original
     // bookmark once the answer is measurable, yielding to the first gesture.
-    const waiting=settling?.bookmark;
-    if(waiting&&settling?.id===selected&&settling.intent===readingIntent&&
-       (settling.painting||performance.now()<settling.until)&&rememberReading){
+    const guard=settling?.id===selected&&settling.intent===readingIntent&&
+      (settling.painting||performance.now()<settling.until)?settling:undefined;
+    const waiting=guard?.bookmark;
+    if(waiting&&rememberReading){
       const turn=turns[rows.get(selected)?.index??-1];
       if(turn?.id===selected&&matches(turn,waiting)&&!turn.ambiguous&&turn.assistant?.offsetHeight)
         rememberFor(turn,bookmarkPlace(turn,waiting));
@@ -996,7 +997,10 @@
     let y=place?.y??0;
     if(continuous()&&!anchor){
       const first=turns[rows.get(selected)?.index??-1]?.answers[0];
-      if(first)y=Math.max(0,scroller.scrollTop+first.getBoundingClientRect().top-scroller.getBoundingClientRect().top-10);
+      // At the top there may be no text caret to save. A late native
+      // rebase must preserve the measured line, not the entry inset.
+      if(first)y=Math.max(0,scroller.scrollTop+first.getBoundingClientRect().top-
+        scroller.getBoundingClientRect().top-(guard?.lineOffset??10));
     }
     if(anchor&&anchor.node.parentElement?.closest('[data-td-answer]')){
       const line=lineTop(anchor);
@@ -2343,7 +2347,7 @@
     const place=positions.get(selected)??{y:appliedScroll,left:box.scrollLeft};
     place.y=appliedScroll;
     rememberFor(current,place);
-    keepLine();
+    keepLine(undefined,undefined,continuous()?top-box.getBoundingClientRect().top:undefined);
   }
   function upward(region:El,delta:number,pixel=false,wheelAt?:number){
     if(!active||!scroller||!delta)return;
