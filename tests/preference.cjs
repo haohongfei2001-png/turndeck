@@ -21,7 +21,22 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await p.evaluate(path=>{history.pushState({},'',path);fixture.loadThread()},url);
   await entry.waitFor();
   assert.equal(await native.innerText(),'在这里继续编辑');
-  await native.fill('');await native.evaluate(e=>e.blur());await draft.waitFor();
+  // Clearing native text is an edit on this visit. Blurring the empty
+  // composer must not give late auto-open another chance to take over.
+  await native.evaluate(e=>e.addEventListener('beforeinput',ev=>{
+    if(ev.isTrusted)window.editedHere=true;
+  },{once:true}));
+  await native.fill('');
+  await native.evaluate(async e=>{
+    e.blur();
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  assert.equal(await p.evaluate(()=>window.editedHere),true);
+  assert.equal(await native.innerText().then(text=>text.trim()),'');
+  assert.equal(await entry.isVisible(),true);
+  assert.equal(await draft.isVisible(),false);
+  // The cancellation is per visit. The saved view and original draft survive.
+  await p.reload();await draft.waitFor();
   assert.equal(await draft.inputValue(),'只属于前一问');
   await more.click();await root.locator('.return-action').click();
   await p.reload();await entry.waitFor();assert.equal(await draft.isVisible(),false);

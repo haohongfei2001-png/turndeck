@@ -165,12 +165,16 @@ function scoreEdge({mode,period,want,g,initial,steps},{events,frames,changes,nat
 }
 
 // Check the real hit surface at wheel dispatch, before any scroll event or rAF.
-async function coverage(p,nav){
-  const {x,y}=await nav.evaluate(async n=>{
+async function coverage(p,nav,pinned){
+  const {x,y}=await nav.evaluate(async(n,pinned)=>{
     const list=n.querySelector('[data-saved-start]'),root=n.getRootNode(),rail=n.getBoundingClientRect();
+    // Only the original focused button may live outside the contiguous
+    // window. Repeat without a pin and require every mounted ID in order.
+    const held=pinned?root.activeElement:null;
+    if(pinned&&held?.dataset.savedPrompt!=='p2')throw Error('Missing original keyboard focus');
     n.scrollTop=13000;
     await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
-    const rows=[...list.querySelectorAll('.saved-question')],rect=rows[0].getBoundingClientRect();
+    const rows=[...list.querySelectorAll('.saved-question')].filter(b=>b!==held),rect=rows[0].getBoundingClientRect();
     const step=(rows[1].getBoundingClientRect().top-rect.top)/
       (Number(rows[1].dataset.savedPrompt.slice(1))-Number(rows[0].dataset.savedPrompt.slice(1)));
     const x=rect.right-30,y=rail.top+rail.height/2,checks=[],stop=new AbortController();
@@ -187,11 +191,14 @@ async function coverage(p,nav){
         if(hit!=='p'+(i+1))missing.push(i+1);
         count++;
       }
-      const ids=[...list.querySelectorAll('.saved-question')].map(b=>+b.dataset.savedPrompt.slice(1));
-      checks.push({top:n.scrollTop,count,missing,ordered:ids.every((id,i)=>!i||id===ids[i-1]+1)});
+      const mounted=[...list.querySelectorAll('.saved-question')];
+      const ids=mounted.filter(b=>b!==held).map(b=>+b.dataset.savedPrompt.slice(1));
+      const focusOK=!pinned||held===root.activeElement&&held===mounted[0]&&held.dataset.savedPrompt==='p2'&&
+        held.getBoundingClientRect().bottom<rail.top&&ids[0]>2;
+      checks.push({top:n.scrollTop,count,missing,pinned,focusOK,ordered:ids.every((id,i)=>!i||id===ids[i-1]+1)});
     },{passive:true,signal:stop.signal});
     return {x,y};
-  });
+  },pinned);
   await p.mouse.move(x,y);
   const steps=[-2000,-330,2200,330,-840,840];
   for(const [i,dy] of steps.entries()){
@@ -207,6 +214,7 @@ async function coverage(p,nav){
     top+=steps[i];
     assert.equal(row.top,top);
     assert.ok(row.count>0&&row.ordered&&!row.missing.length);
+    assert.ok(row.focusOK,'Lost, replaced or reordered the focused question');
   }
 }
 
@@ -225,7 +233,10 @@ async function main(){
     for(let i=0;i<repeat;i++)for(const period of periods)rows.push(await run(p,client,'first',period));
     const g=await controls(nav);
     for(const mode of ['reverse','gap','drag','conflict','cancel','later','key'])rows.push(await run(p,client,mode,92,g));
-    await coverage(p,nav);
+    await coverage(p,nav,true);
+    await p.locator('#turndeck-root .draft textarea').focus();
+    await coverage(p,nav,false);
+    assert.equal(await p.locator('#turndeck-root .draft textarea').inputValue(),draft);
     const count=key=>rows.filter(r=>r[key]).length;
     console.log({runs:rows.length,physicalMisses:count('miss'),safeGaps:rows.filter(r=>r.safe&&r.hit==='gap').length,
       severe:count('severe'),unfinished:count('unfinished'),wrong:rows.filter(r=>r.wrong.length).length,
