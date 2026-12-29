@@ -602,7 +602,7 @@
   // SPA navigation can update the URL, transcript and composer in different
   // frames. Keep the last coherent binding until the page catches up. Elapsed
   // time, a rerender or an unrelated mutation are not evidence of a new chat.
-  type Binding=TurndeckPage.Binding;
+  type Binding=TurndeckPage.Binding & {message?:string};
   let binding:Binding|undefined;
   function surface(root:El,e:El,path:string,commit=false){
     if(!path||path!==route()||!root.isConnected||!e.isConnected)return false;
@@ -618,10 +618,23 @@
       first=all(selector,root).find(n=>!n.parentElement?.closest(selector)&&!n.closest(inactive)&&!TurndeckPage.notice(n))??null;
     if(!first)return false;
     const msg=$('[data-message-author-role="user"]',first)||first;
-    const prompt=msg.dataset.messageId||first.dataset.messageId||first.dataset.turnId||first.dataset.transcriptKey||first.id;
+    const message=msg.dataset.messageId||first.dataset.messageId||
+      $('[data-accepted-prompt-id]',first)?.dataset.acceptedPromptId;
+    // A late prepend can change the first message after the URL has
+    // changed. A recycled transcript may even replace every wrapper.
+    // Do not assign the old conversation's form to the new route.
+    if(binding&&binding.path!==path){
+      const old=binding.first.deref();
+      if(old&&old!==first&&root.contains(old))return false;
+      if(!declared&&binding.message&&binding.message!==message){
+        const id=CSS.escape(binding.message);
+        if($('[data-message-id="'+id+'"],[data-accepted-prompt-id="'+id+'"]',root))return false;
+      }
+    }
+    const prompt=message||first.dataset.turnId||first.dataset.transcriptKey||first.id;
     const text=textOf(msg);
     if(!TurndeckPage.coherent(binding,path,ownerKey,declared??null,first,prompt,text))return false;
-    if(commit)binding={path,prompt,text,owner:ownerKey,first:new WeakRef(first)};
+    if(commit)binding={path,prompt,text,owner:ownerKey,first:new WeakRef(first),message};
     return true;
   }
   function boundComposer(e:El){

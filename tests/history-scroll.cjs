@@ -203,6 +203,46 @@ module.exports=check=>{
     assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-(mode==='switch'?0:380))<2);
     assert.equal(await d.inputValue(),'保留我的草稿');assert.deepEqual(await sent(),[]);
   });
+  for(const recycled of [false,true])check('I157-history-route-'+(recycled?'clone':'prepend'),async({p,r,d,open,sent,wait})=>{
+    await p.addInitScript(recycled=>document.addEventListener('DOMContentLoaded',()=>{
+      const host=document.querySelector('#scroll'),nodes=Array.from(list.children);
+      const groups=[0,2,4].map(i=>{
+        const group=document.createElement('div');group.dataset.virtualizedTurn='';
+        group.append(nodes[i],nodes[i+1]);return group;
+      });
+      list.append(...groups.slice(1));
+      host.addEventListener('scroll',()=>{
+        if(host.scrollTop!==0||!fixture.armed)return;
+        fixture.armed=false;
+        // The URL wins the race. The old form and the late history
+        // batch must never become evidence that the new page is ready.
+        // These are independent new chats. Sharing a destination would
+        // correctly retain the first case's in-flight submission lock.
+        history.pushState({},'','/c/new-history-route-'+(recycled?'clone':'prepend'));
+        setTimeout(()=>{
+          if(recycled)list.replaceChildren(...groups.map(g=>g.cloneNode(true)));
+          else list.prepend(groups[0]);
+          fixture.delayed=true;
+        },90);
+      });
+    },{once:true}),recycled);
+    await open();await d.fill('前一对话的草稿');
+    await p.evaluate(()=>fixture.armed=true);
+    await up(p,r.locator('nav'));await wait(()=>fixture.delayed);await frame(p);
+    await p.waitForTimeout(240);
+    assert.equal(await d.isVisible(),false);
+    assert.equal(await r.locator('.entry').isVisible(),false);
+    assert.deepEqual(await sent(),[]);
+    await p.evaluate(()=>{
+      list.replaceChildren();append('user','新对话首问');append('assistant','新对话首答');
+      list.querySelector('[data-message-id]').dataset.messageId='new-prompt';
+      document.querySelector('form').dataset.conversationId=location.pathname.split('/').at(-1);
+    });
+    await require('./enter.cjs')(r.locator('.entry'));await d.waitFor();
+    assert.equal(await d.inputValue(),'');assert.deepEqual(await sent(),[]);
+    await d.fill('仅新对话');await d.press('Enter');await wait(()=>fixture.sent.length===1);
+    assert.deepEqual(await sent(),['仅新对话']);
+  });
   for(const hazard of ['form','conflict'])check('I157-history-scroll-reject-'+hazard,async({p,r,d,open,sent})=>{
     await open();await d.fill('不能误发');
     await p.evaluate(hazard=>{
