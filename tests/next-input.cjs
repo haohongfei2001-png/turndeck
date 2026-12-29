@@ -134,6 +134,18 @@ module.exports=check=>{
     await p.keyboard.press(undo+'+z');assert.equal(await d.inputValue(),'旧文');assert.equal(await files.count(),0);
     await p.keyboard.press(undo+'+Shift+z');assert.equal(await d.inputValue(),'说明');assert.equal(await files.count(),1);
   });
+  check('I129-command-selection',async({p,d,open,sent})=>{
+    await open();await d.fill('开头甲乙丙结尾');
+    await d.evaluate(n=>{n.focus();n.setSelectionRange(2,5,'backward')});
+    await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await d.evaluate(()=>document.execCommand('insertText',false,'替换\n第二行'));
+    assert.equal(await d.inputValue(),'开头替换\n第二行结尾');
+    await p.keyboard.press(undo+'+z');
+    assert.deepEqual(await d.evaluate(n=>[n.value,n.selectionStart,n.selectionEnd,n.selectionDirection]),['开头甲乙丙结尾',2,5,'backward']);
+    await p.keyboard.press(undo+'+Shift+z');
+    assert.deepEqual(await d.evaluate(n=>[n.value,n.selectionStart,n.selectionEnd]),['开头替换\n第二行结尾',8,8]);
+    assert.deepEqual(await sent(),[]);
+  });
   check('I131-command-caret',async({p,d,r,open,sent})=>{
     await open();
     await p.setViewportSize({width:615,height:1050});
@@ -163,6 +175,7 @@ module.exports=check=>{
     };
     await verify();await p.keyboard.press(undo+'+z');
     assert.equal(await d.inputValue(),old);
+    assert.deepEqual(await d.evaluate(n=>[n.selectionStart,n.selectionEnd]),[3,3]);
     await p.keyboard.press(undo+'+Shift+z');await verify();
     await p.keyboard.insertText('X');
     assert.equal(await d.inputValue(),old.slice(0,3)+text+'X'+old.slice(3));

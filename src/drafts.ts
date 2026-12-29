@@ -38,7 +38,29 @@ namespace TurndeckDrafts {
     const snapshot=():DraftEdit=>({value:field.value,start:field.selectionStart,end:field.selectionEnd,direction:field.selectionDirection});
     let prior:DraftEdit=fromEmpty?{value:'',start:0,end:0,direction:'none'}:snapshot();
     let before:DraftEdit|undefined,composing=false,replaying=false,kind='',time=0;
-    const reset=()=>{kind='';before=undefined};
+    let selection:DraftEdit|undefined;
+    // Keep selection changes separate from the last typing position used
+    // for undo grouping. A command need not issue beforeinput at all.
+    const remember=()=>{
+      if(!composing&&!replaying&&field.value===prior.value&&field.matches(':focus'))selection=snapshot();
+    };
+    field.addEventListener('selectionchange',remember);
+    field.addEventListener('select',remember);
+    const commandStart=()=>{
+      const old=prior.value,now=field.value,at=field.selectionEnd;
+      const end=old.length-now.length+at;
+      if(field.selectionStart!==at||end<0||old.slice(end)!==now.slice(at))return prior;
+      // The caret can be moved and text inserted in the same task before
+      // selectionchange fires. Use only an edit that leaves the suffix intact.
+      if(selection?.value===old&&selection.end===end&&selection.start<=at&&
+        old.slice(0,selection.start)===now.slice(0,selection.start))return selection;
+      let start=0;
+      const limit=Math.min(end,at);
+      while(start<limit&&old[start]===now[start])start++;
+      if(start>0&&start<old.length&&/[\uDC00-\uDFFF]/.test(old[start]))start--;
+      return {...prior,start,end,direction:'none' as const};
+    };
+    const reset=()=>{kind='';before=selection=undefined};
     const record=(from:DraftEdit,type:string)=>{
       const next=snapshot(),now=performance.now();
       if(from.value!==prior.value){back.length=forward.length=0;kind=''}
@@ -58,7 +80,7 @@ namespace TurndeckDrafts {
         }
         forward.length=0;kind=type;time=now;
       }
-      before=undefined;prior=next;
+      before=selection=undefined;prior=next;
     };
     field.addEventListener('beforeinput',event=>{
       if(composing||event.isComposing)return;
@@ -91,7 +113,7 @@ namespace TurndeckDrafts {
         repeatedInput.add(event);
         return;
       }
-      record(before??prior,command?'command':edit.inputType||'');
+      record(command?commandStart():before??prior,command?'command':edit.inputType||'');
       if(command&&field.matches(':focus')&&visible(field))revealCaret(field);
     });
     field.addEventListener('blur',()=>{endComposition();reset()});
