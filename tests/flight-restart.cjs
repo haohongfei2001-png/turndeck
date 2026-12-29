@@ -151,21 +151,24 @@ async function recover(ctx,worker,name){
   const owner=pages[values.indexOf(original(name))],peer=pages[values.indexOf(other(name))];
   await owner.untouched(original(name));await peer.untouched(other(name));
   if(name==='absent'||name==='paused'){
+    await owner.root.locator('.review-original').waitFor();
+    await owner.untouched(original(name));
     await owner.reviewOnly(original(name));
     assert.match(await owner.review.innerText(),/核对原对话|Check original chat/);
-    await peer.reviewOnly(other(name));
-    assert.match(await peer.review.innerText(),/解除占用|Unlock/);
+    const unlock=peer.root.locator('.flight-review').filter({hasText:/解除占用|Unlock/});
+    await unlock.waitFor();await peer.untouched(other(name));
     // Even a third, initially empty group must see the same unresolved send.
     const blank=await visit(ctx,name);
     await blank.untouched('');
-    await blank.draft.fill('丙稿');await blank.reviewOnly('丙稿');
+    await blank.draft.fill('丙稿');await blank.draft.press('Enter');await blank.page.waitForTimeout(300);
+    await blank.root.locator('.flight-review').filter({hasText:/解除占用|Unlock/}).waitFor();
     await blank.untouched('丙稿');await blank.page.close();
     const separate=await visit(ctx,'different');
     await separate.untouched('');
     await separate.draft.fill('另一条对话');await separate.submit('另一条对话');
     await separate.page.close();
     await peer.untouched(other(name));
-    await peer.review.click();
+    await unlock.click();
     await peer.root.locator('.status').filter({hasText:/已解除占用|Unlocked/}).waitFor({state:'attached'});
     await peer.untouched(other(name));
   }else if(name==='waiting'){

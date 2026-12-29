@@ -33,10 +33,10 @@ label(settings,t('设置','Settings'));
 label($('#groupBack'),t('返回对话动态','Back to conversations'));
 label($('#menuBack'),t('返回','Back'));
 label($('#cancel'),t('取消清除','Cancel'));
-label($('#restore'),t('恢复默认阅读设置','Restore default reading settings'));
+label($('#restore'),t('恢复默认排版','Reset layout'));
 label($('#smaller'),t('减小字号','Decrease text size'));
 label($('#larger'),t('增大字号','Increase text size'));
-$('#controls').setAttribute('aria-label',t('仅调整当前对话的阅读方式','Reading settings for this chat only'));
+$('#controls').setAttribute('aria-label',t('全局排版，其他对话下次打开生效','Layout for all chats on next open'));
 
 const screens={
   checking:[t('正在连接…','Connecting…')],
@@ -120,7 +120,7 @@ function renderControls(){
   $('#smaller').disabled=size<=80;
   $('#larger').disabled=size>=150;
   $('#percent').textContent=size+'%';
-  label($('#percent'),t('恢复默认字号 ','Reset text size to ')+prefs.scale+'%',size+'%, '+t('恢复默认字号 ','Reset to ')+prefs.scale+'%');
+  label($('#percent'),t('恢复字号至 100%','Reset text size to 100%'),size+'%, '+t('恢复至 100%','Reset to 100%'));
   $('#noStore').checked=!!snapshot.noStore;
 }
 function layout(){
@@ -128,21 +128,12 @@ function layout(){
   const web=snapshot.state==='disconnected'&&(tasks.length||back);
   const quiet=paused();
   const save=local()&&snapshot.canSave;
-  const batch=freshTasks();
-  const canMark=batch.length>1&&(detail||new Set(batch.map(x=>x.channel)).size>1);
-  const canMore=!privateWindow&&(save||canMark||(!quiet&&(local()||tasks.length)));
+  const canMore=!privateWindow&&(save||(!quiet&&(local()||tasks.length)));
   if(pane==='menu'&&!canMore)pane='main';
   const confirm=pane==='confirm';
   $('#home').hidden=detail||confirm;
   $('#detail').hidden=!detail;
   list.hidden=confirm||!list.childElementCount;
-  $('#feedback').hidden=confirm||!undoIds.length;
-  const readAll=$('#readAll');
-  readAll.hidden=!canMark;
-  const head=detail?$('#detail'):$('#menu header');
-  if(readAll.parentNode!==head)head.append(readAll);
-  label(readAll,detail?t('此对话的新回答标为已读','Mark new answers in this chat as read'):
-    t('所有对话的新回答标为已读','Mark new answers across all chats as read'));
   $('main').hidden=detail||pane!=='main';
   $('#menu').hidden=detail||pane!=='menu';
   $('#confirm').hidden=detail||pane!=='confirm';
@@ -157,7 +148,7 @@ function layout(){
   more.hidden=!canMore;
   const privateMode=local()&&snapshot.noStore;
   more.classList.toggle('text',next.hidden);
-  const moreLabel=next.hidden&&!save&&!canMark?t('暂停提醒','Pause alerts'):t('更多选项','More options');
+  const moreLabel=next.hidden&&!save?t('暂停提醒','Pause alerts'):t('更多选项','More options');
   label(more,privateMode?t('更多选项 · 此对话已暂停保存','More options · Saving paused in this chat'):moreLabel);
   if(next.hidden)more.replaceChildren(moreLabel,icon('next'));
   else more.replaceChildren(icon(privateMode?'private':'more'));
@@ -219,7 +210,7 @@ async function change(patch){
           notice(t('已清除所选本机记录','Selected local copies cleared'));
           (snapshot.canSave?$('#eraseChat'):$('#menuBack')).focus();
         }else if('noStore' in patch)notice(patch.noStore?t('已暂停保存此对话','Saving paused for this chat'):t('已恢复默认保存设置','Default saving settings restored'));
-        else scope(patch.reset?t('已恢复默认','Reset'):t('仅此对话','This chat'));
+        else scope(patch.reset?t('已恢复默认','Reset'):privateWindow?t('仅此页','This page'):t('全局排版','All chats'));
         return;
       }
     }
@@ -245,7 +236,7 @@ settings.onclick=async()=>{
 $('#controls').onchange=e=>change({[e.target.name]:e.target.value});
 $('#smaller').onclick=()=>change({scale:Math.max(80,value('scale')-10)});
 $('#larger').onclick=()=>change({scale:Math.min(150,value('scale')+10)});
-$('#percent').onclick=()=>change({scale:prefs.scale});
+$('#percent').onclick=()=>change({scale:100});
 $('#restore').onclick=()=>change({reset:true});
 $('#noStore').onchange=e=>change({noStore:e.target.checked});
 more.onclick=()=>{pane='menu';layout();$('#menuBack').focus()};
@@ -278,13 +269,12 @@ $('#clear').onclick=()=>{
 // Keep conversations in place as replies finish. The detail view uses question order.
 const states={
   ask:t('待确认','Needs input'),failed:t('已中断','Interrupted'),lost:t('未连接','Offline'),
-  running:t('回答中','Answering'),done:t('新回答','New answer'),later:t('稍后再读','Saved for later')
+  running:t('回答中','Answering'),done:t('新回答','New answer')
 };
 const rank=task=>Object.keys(states).indexOf(kind(task));
-const kind=task=>task.state==='done'&&task.deferred?'later':task.state;
+const kind=task=>task.state;
 const ordinal=task=>t('第 '+task.ordinal+' 问','Q'+task.ordinal);
 const title=task=>task.title||t('无标题对话','Untitled chat');
-const freshTasks=()=>tasks.filter(task=>task.state==='done'&&!task.deferred&&(group===null||task.channel===group));
 function elapsed(started){
   if(!started)return '';
   const n=Math.floor((Date.now()-started)/60000);
@@ -297,7 +287,6 @@ function summary(rows){
   const unreadText=unread?t(unread+' 条未读',unread+' unread'):'';
   const full=[...counts].map(([state,n])=>{
     if(state==='done')return unreadText;
-    if(state==='later')return t(n+' 条稍后读',n+' saved');
     return n===1?states[state]:t(n+' 条'+states[state],n+' '+states[state].toLowerCase());
   });
   const first=kind(rows[0]);
@@ -313,7 +302,7 @@ function row(rows,duplicate=false){
   const waiting=type==='running'?elapsed(task.started):'';
   const info=[ordinal(task),states[type],waiting].filter(Boolean).join(' · ');
   const caption=detail?task.question||ordinal(task):title(task);
-  const labelText=type==='running'?waiting:['done','later'].includes(type)?'':states[type];
+  const labelText=type==='running'?waiting:type==='done'?'':states[type];
   const status=element('span','status',labelText);
   const text=element('span','caption',caption);
   text.dir='auto';
@@ -340,11 +329,6 @@ function row(rows,duplicate=false){
     action.setAttribute('aria-pressed',String(!!on));
     action.dataset.ring=task.uid;
     action.append(icon('bell'));
-  }else if(task.state==='done'){
-    const name=t('标为已读','Mark as read');
-    label(action,name,name+' · '+context);
-    action.dataset.seen=task.uid;
-    action.append(icon('seen'));
   }else if(type==='lost'){
     label(action,retry,retry+' · '+context);
     action.dataset.recheck=task.uid;
@@ -409,20 +393,6 @@ document.addEventListener('keydown',event=>{
   event.preventDefault();
 });
 
-let undoIds=[],undoTimer;
-function undoFeedback(ids){
-  clearTimeout(undoTimer);
-  const focused=document.activeElement===$('#undoRead');
-  undoIds=ids;
-  $('#feedback').hidden=!ids.length;
-  if(!ids.length){
-    if(focused)($('#activity button')||(group===null?settings:$('#groupBack'))).focus();
-    return;
-  }
-  $('#feedback span').textContent=t(ids.length+' 条回答已标为已读',ids.length+' marked as read');
-  $('#undoRead').focus({preventScroll:true});
-  undoTimer=setTimeout(()=>undoFeedback([]),5500);
-}
 const notificationPermission={permissions:['notifications']};
 async function desktopEnabled(){
   try{
@@ -465,7 +435,7 @@ async function refresh(){
   }catch{
     if(generation===current){
       tasks=[];back='';group=null;
-      undoFeedback([]);renderTasks();
+      renderTasks();
       notice(t('暂时无法读取对话动态','Conversation updates unavailable'),true);
     }
   }
@@ -487,14 +457,11 @@ async function act(action,params={}){
     }
     const result=await activity(action,params);
     if(result?.ok&&(action==='open'||action==='return'))return window.close();
-    if(action==='seen'&&pane==='menu')pane='main';
     if(action==='recheck'&&(!result?.ok||result.tasks?.some(x=>x.uid===params.uid&&x.state==='lost'))){
       notice(t('仍无法连接，请检查对话标签页','Still offline. Check the chat tab.'));
       return;
     }
     update(result);
-    if(action==='seen')undoFeedback(params.ids);
-    if(action==='undo')undoFeedback([]);
   }catch{
     notice(action==='open'||action==='return'?t('无法定位原对话，请检查标签页','Chat unavailable. Check its tab.'):
       t('未能确认操作结果，请重新检查','Could not confirm the change. Check again.'),true);
@@ -517,12 +484,10 @@ list.onclick=e=>{
   }else if(data.ring){
     const ring=button.getAttribute('aria-pressed')!=='true';
     void act('ring',{uid:data.ring,ring});
-  }else if(data.seen)void act('seen',{ids:[data.seen]});
+  }
   else if(data.recheck)void act('recheck',{uid:data.recheck});
   else if(data.uid)void act(button.closest('.lost')?'recheck':'open',{uid:data.uid});
 };
-$('#readAll').onclick=()=>act('seen',{ids:freshTasks().map(x=>x.uid)});
-$('#undoRead').onclick=()=>act('undo',{ids:undoIds});
 $('#return').onclick=()=>act('return');
 $('#resumeAlerts').onclick=()=>act('pause',{pauseUntil:0});
 for(const b of all('[data-time]'))b.onclick=()=>{

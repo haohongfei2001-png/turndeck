@@ -19,10 +19,10 @@
   type Draft = {originalOnly?:boolean;storageId:string;pageOnly?:boolean;awaitingDelivery?:string;expires:number; quote?:Quote|null; source?:QuoteSource; files?:File[]|null; filesMissing?:number; order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
   type Policy={epoch:string;prior?:string;enabled:boolean;erased?:string;localOnly?:boolean;clear?:boolean};
   type Appearance={mode:'single'|'continuous';width:'standard'|'wide';scale:number};
-  type ConversationPrefs=Partial<Appearance>&{noStore?:boolean;revision?:string};
+  type ConversationPrefs={noStore?:boolean;revision?:string};
   type ReaderOptions=Appearance&{draftLimit:number;rememberReading:boolean;enter:'send'|'newline';position:'last'|'latest'};
   type ReaderMessage={op:string;reason?:string;from?:string;token?:string;scope?:string;category?:string;conversation?:ConversationPrefs;
-    patch?:ConversationPrefs&{reset?:boolean;clear?:string;includeHistory?:boolean};nonce?:string;action?:string;prompt?:string;reply?:string;state?:string;
+    patch?:ConversationPrefs&Partial<Appearance>&{reset?:boolean;clear?:string;includeHistory?:boolean};nonce?:string;action?:string;prompt?:string;reply?:string;state?:string;
     available?:boolean;title?:string;uid?:string;seen?:boolean;deferred?:boolean;key?:string};
   type PolicyListener=(message:Policy&Partial<ReaderOptions>&ReaderMessage,
     sender:{id?:string;tab?:unknown;url?:string},respond:(reply:unknown)=>void)=>void;
@@ -113,7 +113,8 @@
   };
   newest.hidden=true;
   let draftLimit=3,rememberReading=true;
-  let defaults:Appearance={mode:'single',width:'standard',scale:100},appearance={...defaults};
+  const initialLayout:Appearance={mode:'single',width:'standard',scale:100};
+  let defaults={...initialLayout},appearance={...defaults},receivedLayout=false;
   let localPrefs:ConversationPrefs={},enterSends=!runtime,startLatest=false,globalSave=true;
   const continuous=()=>appearance.mode==='continuous';
   function resetReading(){
@@ -130,13 +131,15 @@
     const storageChanged=!!prefs.noStore!==!!localPrefs.noStore;
     localPrefs=prefs;
     if(storageChanged){
+      confirmedBodies.rows.clear();
       archive.pause(turns);archive.reset(false,true);
       if(active)archive.refresh(turns,busy);
     }
     persistDrafts=globalSave&&!prefs.noStore;
     if(prefs.noStore)resetReading();
     for(const d of drafts)describeRetention(d.input,d.pageOnly);
-    const next={mode:prefs.mode??defaults.mode,width:prefs.width??defaults.width,scale:prefs.scale??defaults.scale};
+  }
+  function applyLayout(next:Appearance){
     if(next.mode===appearance.mode&&next.width===appearance.width&&next.scale===appearance.scale)return;
     if(active&&scroller){
       rememberPosition();
@@ -152,13 +155,14 @@
     if(active){paintReading();show();restorePosition();keepLine();archive.layout()}
   }
   let editing:Draft|undefined;
-  const currentDraft=()=>editing&&drafts.includes(editing)&&editing!==pending?editing:
-    drafts.slice().reverse().find(d=>d!==pending)??drafts.at(-1);
+  const editorRows=()=>drafts.filter(d=>!d.originalOnly&&!d.row.hidden);
+  const currentDraft=()=>editing&&drafts.includes(editing)&&editing!==pending&&!editing.originalOnly?editing:
+    drafts.slice().reverse().find(d=>d!==pending&&!d.originalOnly);
   const actions=create('div','draft-actions');
   const addText=create('span', '', t('新草稿','New draft'));
   const add = button(['再写一个问题','Add a draft'],penPath,()=>{
     if(!active||key!==route()||identity(key)!==account)return;
-    if(drafts.filter(d=>!d.row.hidden).length<draftLimit)makeDraft('',true);
+    if(editorRows().length<draftLimit)makeDraft('',true);
   });
   add.dataset.tdAdd = '';
   add.append(addText);
@@ -187,54 +191,26 @@
   const empty=create('div','empty',t('已加载内容中未找到','Not found in loaded messages'));
   empty.setAttribute('role','status');
   type Span=[number,number];
-  // Preserve a readable beginning and use only the last line for a
-  // differentiator. Clipping never changes the question or its search offsets.
+  // The last line depends only on this question and its measured width.
+  // A delayed neighbour must never move a clipping or search boundary.
   const measure=document.createElement('canvas').getContext('2d');
   function preview(item:Card,width:number):Span|undefined{
     const q=item.question;
     if(!q||width<66||!measure)return;
-    let edge=-1;
-    for(const j of [item.index-1,item.index+1]){
-      const other=item.neighbor?item.neighbor(j):turns[j]?.question;
-      if(!other||other===q)continue;
-      let n=0;
-      while(n<q.length&&n<other.length&&other[n]===q[n])n++;
-      if(n>=10&&n<q.length)edge=Math.max(edge,n);
-    }
-    const point=edge<0?q.length:edge;
-    const text=q.slice(Math.max(0,point-90),point+50);
-    const base=Math.max(0,point-90);
-    const parts=Array.from(graphemes.segment(text));
-    let i=parts.findIndex(p=>p.index+base>=point);
-    if(i<0)i=parts.length-1;
-    const difference=edge>=0&&point<q.length;
-    let first=i,last=i;
-    const room=width-5;
-    const fits=(a:number,b:number)=>{
-      const left=base+parts[a].index,right=base+(parts[b+1]?.index??text.length);
-      return measure.measureText('…'+q.slice(left,right).replace(/\s+/gu,' ')+(right<q.length?'…':'')).width<=room;
-    };
-    // The final words are preferred, unless an earlier difference is decisive.
-    while(difference&&last+1<parts.length&&last-i<6&&fits(first,last+1))last++;
-    // Find the longest suffix that fits without measuring every prefix.
-    let lo=0;
-    while(lo<first){
-      const mid=(lo+first)>>>1;
-      if(fits(mid,last))first=mid;
+    const base=Math.max(0,q.length-128);
+    const text=q.slice(base),parts=Array.from(graphemes.segment(text));
+    let lo=base?1:0,hi=parts.length-1;
+    if(lo>hi)return;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(measure.measureText('…'+text.slice(parts[mid].index).replace(/\s+/gu,' ')).width<=width-5)hi=mid;
       else lo=mid+1;
     }
-    while(last+1<parts.length&&fits(first,last+1))last++;
-    let left=base+parts[first].index;
-    const right=base+(parts[last+1]?.index??text.length);
-    if(!left||left<4&&right===q.length)return;
-    // Avoid starting the last line halfway through a word when there is
-    // room for a natural boundary. Never drop the distinguishing character.
-    const word=wordBreaks.segment(text).containing(left-base);
-    if(word&&word.index<left-base){
-      const next=base+word.index+word.segment.length;
-      if(next<=point&&right-next>=4)left=next;
-    }
-    return [left,right];
+    let left=parts[lo].index;
+    if(base+left<4)return;
+    const word=wordBreaks.segment(text).containing(left);
+    if(word&&word.index<left&&text.length-word.index-word.segment.length>=4)left=word.index+word.segment.length;
+    return [base+left,q.length];
   }
   const wordBreaks=new Intl.Segmenter('zh',{granularity:'word'});
   const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});
@@ -256,11 +232,7 @@
     if(slice){
       const lead=create('i','lead'),tail=create('i','ending');
       part(lead,0,slice[0]);part(tail,slice[0],slice[1]);
-      tail.classList.toggle('middle',slice[1]<question.length);
       content.append(lead,tail);
-      if(slice[1]<question.length){
-        const rest=create('i','',question.slice(slice[1]));rest.hidden=true;content.append(rest);
-      }
       row.setAttribute('aria-label',question);
     }else{
       row.removeAttribute('aria-label');part(content,0,question.length);
@@ -424,7 +396,7 @@
   more.classList.add('more');
   more.querySelector('svg')!.style.strokeWidth='3';
   function menu(visible:boolean){
-    if(visible&&choices.hidden){showLater();void offerGroups()}
+    if(visible&&choices.hidden){void offerGroups()}
     choices.hidden=!visible;more.setAttribute('aria-expanded',String(visible));
   }
   utility.addEventListener('keydown',event=>{
@@ -627,13 +599,14 @@
   // time, a rerender or an unrelated mutation are not evidence of a new chat.
   type Binding=TurndeckPage.Binding & {message?:string};
   let binding:Binding|undefined;
-  function surface(root:El,e:El,path:string,commit=false){
-    if(!path||path!==route()||!root.isConnected||!e.isConnected)return false;
+  function surface(root:El,e:El|null,path:string,commit=false){
+    if(!path||path!==route()||!root.isConnected||e&&!e.isConnected)return false;
     const page=root.closest(pageMarker);
-    if(page!==e.closest(pageMarker)||(page&&page.getAttribute('data-app-shell-active-page')!=='true'))return false;
+    if(e&&page!==e.closest(pageMarker)||(page&&page.getAttribute('data-app-shell-active-page')!=='true'))return false;
     const target=path.split('/').at(-1)!;
-    const owner=form(e);
+    const owner=e?form(e):root;
     const declared=owner.closest('[data-conversation-id]')?.getAttribute('data-conversation-id');
+    if(!e&&!declared&&binding?.path!==path&&!account.startsWith('['))return false;
     if(declared&&declared!==target)return false;
     const ownerKey=declared||owner.dataset.conversation||'';
     let first=$(selector,root);
@@ -654,6 +627,7 @@
         if($('[data-message-id="'+id+'"],[data-accepted-prompt-id="'+id+'"]',root))return false;
       }
     }
+    if(!e&&!declared&&!message&&!first.dataset.transcriptKey)return false;
     const prompt=message||first.dataset.turnId||first.dataset.transcriptKey||first.id;
     const text=textOf(msg);
     if(!TurndeckPage.coherent(binding,path,ownerKey,declared??null,first,prompt,text))return false;
@@ -780,6 +754,7 @@
     draftSlot=data.slot;previewToken=data.token||'';recoveryEpoch=data.epoch;globalSave=data.enabled;adapt(data.conversation||{});
     if(data.places&&rememberReading)bookmarks=data.places;
     if(active&&refreshArchive)archive.refresh(turns,busy);
+    if(active)void inspectPrevious();
   }
   let groupRequest=0;
   async function offerGroups(){
@@ -1266,8 +1241,10 @@
     if(!rememberReading)resetReading();
     enterSends=value.enter==='send';startLatest=value.position==='latest';
     defaults={mode:value.mode??'single',width:value.width??'standard',scale:value.scale??100};
-    adapt(localPrefs);
-    refreshAdd(drafts.filter(d=>!d.row.hidden));
+    // A second open reader keeps its live layout until the next entry.
+    if(!active||!receivedLayout)applyLayout(defaults);
+    receivedLayout=true;
+    refreshAdd(editorRows());
   }
   async function readOptions(){
     const request=++preferenceRequest;
@@ -1298,11 +1275,14 @@
       preferenceRequest++;applyOptions(msg);return;
     }
     if(msg?.op==='conversation'&&msg.scope===scope&&msg.conversation){adapt(msg.conversation);return}
+    if(msg?.op==='flight-changed'&&scope&&msg.scope===scope){void inspectPrevious();return}
     if(msg?.op==='groups-changed'&&scope&&msg.scope===scope){
+      void inspectPrevious();
       if(active&&!choices.hidden)void offerGroups();
       return;
     }
     if(msg?.op!=='retention')return;
+    confirmedBodies.rows.clear();
     if((msg.clear||msg.erased===scope&&msg.erased)&&msg.category!=='drafts')resetReading();
     if(msg.erased&&msg.category==='reading')return;
     if(msg.erased){
@@ -1364,8 +1344,8 @@
       ticket={state,revision:scopeEpoch,token:crypto.randomUUID()};
       const canSave=!!scope&&!privateTab&&!!(draftSlot||previewToken)&&!identifying;
       respond({state,token:ticket.token,...appearance,canSave,canSaveHistory:canSave&&key.startsWith('/c/'),canWide:(scroller?.clientWidth??0)>800,
-        custom:localPrefs.mode!==undefined||localPrefs.width!==undefined||localPrefs.scale!==undefined,
-        draftCount:drafts.filter(d=>!d.row.hidden&&(d.input.value.trim()||d.quote||hasFiles(d))).length,
+        custom:appearance.mode!=='single'||appearance.width!=='standard'||appearance.scale!==100,
+        draftCount:editorRows().filter(d=>d.input.value||d.quote!==undefined||hasFiles(d)||needsReview(d)).length,
         noStore:!!localPrefs.noStore});return;
     }
     const intent=ticket;
@@ -1378,10 +1358,17 @@
     if(msg.patch){
       const {clear,includeHistory,...patch}=msg.patch;
       const same=()=>!disposed&&intent.revision===scopeEpoch&&key===route()&&identity(key)===account;
-      if(!scope||privateTab||!(draftSlot||previewToken)){
-        if(clear||'noStore' in patch||!same()){respond({changed:false});return}
-        adapt(patch.reset?{}:{...localPrefs,...patch});respond({changed:true});return;
+      if(!clear&&!('noStore' in patch)){
+        if(!same()||state!=='split'){respond({changed:false});return}
+        const delta=patch.reset?initialLayout:patch;
+        if(privateTab){applyLayout({...appearance,...delta});respond({changed:true});return}
+        runtime!.sendMessage({op:'reader-layout',patch:delta}).then(value=>{
+          if(!same()||!value||!active){respond({changed:false});return}
+          applyLayout({...appearance,...delta});respond({changed:true});
+        },()=>respond({changed:false}));
+        return true;
       }
+      if(!scope||privateTab||!(draftSlot||previewToken)){respond({changed:false});return}
       const context={...recoveryId(),previewToken};
       const operation=clear?{op:'clear-local-copy',...context,category:clear,includeHistory:includeHistory===true,confirmed:true}:
         {op:'conversation',...context,patch};
@@ -1400,6 +1387,10 @@
   live.signal.addEventListener('abort',()=>runtime?.onMessage?.removeListener(toolbar));
   runtime?.onMessage?.addListener(retentionChanged);
   live.signal.addEventListener('abort',()=>runtime?.onMessage?.removeListener(retentionChanged));
+  // The page holds only the last acknowledged references for its current
+  // lease. A changed or removed row loses its reference before the next IPC.
+  type SavedBody={text:string;expires:number;source:QuoteSource|null};
+  let confirmedBodies={slot:'',epoch:'',rows:new Map<string,SavedBody>()};
   function save(required?:Draft) {
     if (!key||key!==route()||identity(key)!==account) return;
     // Do not send writes with a guessed storage policy or an old lease.
@@ -1432,9 +1423,34 @@
       return false;
     };
     try {
-      return runtime.sendMessage({op:unreadable.has(key)?'stage':'save',...recoveryId(),items,quotes,files,sources,ids,expires:expires.slice(0,items.length),pending:pendingItems,receipts}).then(ok=>{
-        if(!ok)return fail();
+      const context=recoveryId(),stage=unreadable.has(key);
+      const partial=!stage&&!!context.slot&&!!scope&&!privateTab&&persistDrafts;
+      if(!partial||confirmedBodies.slot!==context.slot||confirmedBodies.epoch!==context.epoch)
+        confirmedBodies={slot:context.slot,epoch:context.epoch,rows:new Map()};
+      const bodies=confirmedBodies.rows;
+      for(const id of bodies.keys())if(!ids.includes(id))bodies.delete(id);
+      const payload=items.map((text,i)=>{
+        const saved=bodies.get(ids[i]);
+        if(saved&&saved.expires===expires[i]&&text===saved.text&&sources[i]===saved.source)return null;
+        bodies.delete(ids[i]);return text;
+      });
+      const operation={op:stage?'stage':'save',...context,quotes,files,ids,expires,pending:pendingItems,receipts};
+      const changes={...operation,items:payload,sources:sources.map((source,i)=>payload[i]===null?null:source)};
+      return runtime.sendMessage(changes).then(async ok=>{
+        // An older worker or an evicted baseline may require a full snapshot.
+        // Never replay a superseded edit, or cross a lease or policy change.
+        if((ok==='need-snapshot'||ok===undefined)&&payload.includes(null)&&current()&&
+           confirmedBodies.rows===bodies&&persistDrafts&&!clearedLease&&context.slot===draftSlot&&
+           context.epoch===recoveryEpoch&&context.scope===scope&&context.revision===localPrefs.revision&&
+           key===route()&&identity(key)===account)
+          ok=await runtime!.sendMessage({...operation,items,sources}).catch(()=>false);
+        if(!ok||ok==='need-snapshot')return fail();
         const missing=(ok as {missing?:number[]}).missing;
+        if(partial&&current()&&bodies===confirmedBodies.rows)
+          ids.forEach((id,i)=>{
+            if(missing?.includes(i))bodies.delete(id);
+            else bodies.set(id,{text:items[i],source:sources[i],expires:expires[i]});
+          });
         report(missing??[]);
         return required?!missing?.some(i=>ids[i]===required.storageId):!missing?.length;
       },fail);
@@ -1566,6 +1582,7 @@
     for(const i of quotes)if(drafts[start+i])restoreQuote(drafts[start+i],sources[i]);
     for(const [i,until] of expires.entries())if(drafts[start+i])drafts[start+i].expires=until;
     if(!merge&&!stored)resumePrivateEditors();
+    if(!drafts.some(d=>!d.originalOnly))makeDraft();
     if(keep||recovering&&known.has(key))save();
     updateControls();
     if(active)syncComposer();
@@ -1753,7 +1770,13 @@
   }
   function draftHistory(event:Event,redo:boolean){
     const field=shadow.activeElement;
-    if(!active||!(field instanceof HTMLTextAreaElement)||!historyFor.has(field)||!event.cancelable)return;
+    if(!active||!(field instanceof HTMLTextAreaElement)||!event.cancelable)return;
+    // The unclaimed follow-up has no history. Chromium can otherwise
+    // redirect Undo to the last edited control, including the frozen sender.
+    if(field===continuation?.input){
+      event.preventDefault();event.stopImmediatePropagation();return;
+    }
+    if(!historyFor.has(field))return;
     event.preventDefault();event.stopImmediatePropagation();
     if(editing&&editing!==pending&&field===editing.input&&draftInView(editing))historyFor.get(field)!(redo);
   }
@@ -1775,7 +1798,7 @@
     const row=prepared?.row??create('div','draft');
     const input=prepared?.input??create('textarea');
     input.dir='auto';
-    const temporary=clearedLease||account.startsWith('temporary:')||!restored&&savingOff();
+    const temporary=clearedLease||account.startsWith('temporary:')||!restored&&savingOff()&&!!(input.value||value);
     describeRetention(input,temporary);
     input.rows=1;
     input.placeholder=t('继续提问…','Ask a follow-up…');
@@ -1832,7 +1855,11 @@
     // Moving a focused textarea through append() cancels the system IME.
     if(!prepared){row.append(input);group.append(row)}
     row.append(tools);
-    if(prepared?.inPlace){
+    if(prepared?.released){
+      draft.order=prepared.from.order;
+      const next=drafts.findIndex(d=>d.order>draft.order);
+      drafts.splice(next<0?drafts.length:next,0,draft);
+    }else if(prepared){
       // Keep the original in recovery until the receipt settles. Leave a
       // distinct position for the successor even across deletion and undo.
       const from=prepared.from;
@@ -1883,7 +1910,7 @@
       }
     });
     updateControls();size(input);if(!restored)syncMics();
-    if(focus){focusDraft(draft);save()}
+    if(focus){focusDraft(draft);if(input.value)save()}
     return draft;
   }
   // The site accepted the question but displayed a different representation.
@@ -1920,7 +1947,7 @@
     draft.row.remove();
     drafts=drafts.filter(d=>d!==draft);
     dismissReview();
-    if(!drafts.length)makeDraft();
+    if(!drafts.some(d=>!d.originalOnly))makeDraft();
     updateControls();save();
   }
   const awaiting=create('div','awaiting');
@@ -2469,7 +2496,7 @@
   // Give the next keystroke its final editor *before* the IME begins.
   // The unclaimed field takes no layout or storage slot. On first input
   // it becomes the ordinary draft in place, with no blur or text replay.
-  type Continuation=Pick<Draft,'input'|'row'>&{from:Draft;inPlace:boolean};
+  type Continuation=Pick<Draft,'input'|'row'>&{from:Draft;released?:boolean};
   let replacement:{from:Draft;draft:Draft}|undefined;
   let continuation:Continuation|undefined;
   function endContinuation(){
@@ -2480,17 +2507,23 @@
     field.row.remove();
     return owned;
   }
+  function deliveredDraft(from:Draft){
+    const owns=continuation?.from===from&&shadow.activeElement===continuation.input;
+    const alone=!drafts.some(d=>d!==from&&!d.originalOnly);
+    // Keep the same IME target after a fast acknowledgement. Only the first
+    // real input claims the vacated slot. Never focus another empty draft.
+    if(owns&&!alone)continuation!.released=true;
+    else endContinuation();
+    pending=null;from.awaitingDelivery=undefined;drop(from);
+    if(owns&&alone)focusDraft(editorRows()[0]);
+  }
   function prepareContinuation(from:Draft){
-    const inPlace=drafts.length>=draftLimit;
-    const blank=!inPlace&&drafts.find(x=>x!==from&&!x.input.readOnly&&!x.input.value&&x.quote===undefined&&
-      !hasFiles(x)&&!needsReview(x)&&draftInView(x));
-    if(blank){focusDraft(blank);return}
     const row=create('div','continuation'),input=create('textarea');
     input.rows=1;input.dir='auto';input.tabIndex=-1;
     input.setAttribute('aria-label',t('继续提问','Ask a follow-up'));
     row.append(input);
-    if(inPlace)from.row.after(row);else group.append(row);
-    continuation={from,row,input,inPlace};
+    from.row.after(row);
+    continuation={from,row,input};
     input.focus({preventScroll:true});
   }
   group.addEventListener('focusout',event=>{
@@ -2515,14 +2548,17 @@
     if(event.type==='beforeinput'&&event instanceof InputEvent&&!event.inputType.startsWith('insert')){
       event.preventDefault();return;
     }
-    if(field.from!==pending||shadow.activeElement!==field.input||!draftInView(field.from)||
-        route()!==key||identity(key)!==account){
+    if(!active||!visible(group)||shadow.activeElement!==field.input||
+        (!field.released&&(field.from!==pending||!field.from.row.hidden&&!draftInView(field.from)))||
+        route()!==key||identity(key)!==account||writerAudience!==audience()){
       event.preventDefault();event.stopImmediatePropagation();endContinuation();return;
     }
+    focusDraft(promoteContinuation(field));
+  }
+  function promoteContinuation(field:Continuation){
     continuation=undefined;
     field.row.className='draft';field.input.removeAttribute('tabindex');
-    editing=makeDraft('',false,false,field);
-    focusDraft(editing);
+    return editing=makeDraft('',false,false,field);
   }
   for(const type of ['keydown','beforeinput','compositionstart','paste','input'])
     group.addEventListener(type,claimContinuation,true);
@@ -2542,15 +2578,30 @@
   // A keystroke changes just this editor and possibly the shared Add button.
   // Global transitions (voice, native UI, pending, echo) still update every row.
   function refreshEditor(d:Draft,rows?:Draft[],remove=$<HTMLButtonElement>('.remove',d.row)!){
-    const available=rows??drafts.filter(x=>!x.row.hidden);
-    const blank=available.length===1&&!d.input.value&&d.quote===undefined&&!hasFiles(d);
+    const available=rows??editorRows();
+    const blank=!d.originalOnly&&available.length===1&&!d.input.value&&d.quote===undefined&&!hasFiles(d);
+    // Restored or unconfirmed originals have a direct, non-submitting path
+    // to the native transcript even when a file still needs reattaching.
+    const review=$<HTMLButtonElement>('.review-original',d.row);
+    if(!d.originalOnly&&pending!==d&&needsReview(d)){
+      if(!review){
+        const inspect=create('button','review-original',t('核对原对话','Check original chat'));
+        inspect.type='button';
+        inspect.onclick=event=>{
+          if(event.isTrusted&&active&&!pending&&!voice&&!switching&&drafts.includes(d)&&d.row.contains(inspect)&&
+            draftInView(d)&&key===route()&&account===identity(key)&&writerAudience&&writerAudience===audience()&&needsReview(d))
+            closeReader(false);
+        };
+        d.send.after(inspect);
+      }
+    }else if(review)review.remove();
     if(remove.hidden!==blank)remove.hidden=blank;
     disabled(d.send,!!lostTail||busy||!!pending||waitingForAnswer||nativeOpen||!!voice||d.input.readOnly||!composer||
       composerBlocked&&uploadOwner!==d||(!d.input.value.trim()&&!hasFiles(d))||!!d.filesMissing||!!$('.quote-choice',d.row));
     if(!rows)refreshAdd(available);
   }
   function updateControls() {
-    if(continuation&&pending!==continuation.from)endContinuation();
+    if(continuation&&!continuation.released&&pending!==continuation.from)endContinuation();
     const locked=busy||!!pending||waitingForAnswer;
     const message=cancelText?t('等待发送按钮','Waiting for Send'):abortUpload?t('上传中','Uploading'):busy ? t('正在回答','Generating')
       : waitingForAnswer||receipt?.echo&&receipt.draft===pending ? waitingLabel() : t('正在确认发送…','Confirming send…');
@@ -2559,12 +2610,17 @@
     // brings both back, even if recovery now exceeds the creation limit.
     if(replacement&&(pending!==replacement.from||!drafts.includes(replacement.draft)))replacement=undefined;
     const echoed=replacement?.from??(receipt?.echo&&pending===receipt.draft?pending:null);
-    if(echoed&&drafts.length===1&&receipt?.echo?.question===receipt?.text){
-      makeDraft();return;
+    const available=drafts.filter(d=>d!==echoed&&!d.originalOnly);
+    // A question can appear long before its answer. Keep one visible
+    // editor even then, without moving a focused IME or borrowing a sibling.
+    if(echoed&&!available.length){
+      if(continuation?.from===echoed&&shadow.activeElement===continuation.input)
+        promoteContinuation(continuation);
+      else {endContinuation();makeDraft()}
+      return;
     }
-    const available=drafts.filter(d=>d!==echoed);
     let visibleIndex=0;
-    const transfer=echoed&&continuation?.from===echoed&&endContinuation()&&draftInView(echoed);
+
     drafts.forEach(d=>{
       const {row,input}=d,wasHidden=row.hidden,hidden=d===echoed;
       const frozen=voice?.d===d||pending===d;
@@ -2573,7 +2629,7 @@
         disabled(b,readOnly);
       if(wasHidden!==hidden)row.hidden=hidden;
       if(row.hasAttribute('data-submitting')!==(d===pending))row.toggleAttribute('data-submitting',d===pending);
-      if(!hidden)visibleIndex++;
+      if(!hidden&&!d.originalOnly)visibleIndex++;
       const name=d.originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+Math.max(1,visibleIndex);
       if(!row.hasAttribute('role'))row.setAttribute('role','group');
       if(row.getAttribute('aria-label')!==name)row.setAttribute('aria-label',name);
@@ -2587,7 +2643,7 @@
     if(port&&(pending||!port.slot.isConnected))unpinMic();
     if(actions.parentElement!==dock)dock.append(actions);
     refreshAdd(available);
-    if(transfer)settleFocus();
+
     if(locked && !note.isConnected) dock.append(note);
     syncStop(locked);
     if(!locked||waitingForAnswer&&!busy&&!awaiting.hidden)note.remove();
@@ -3338,7 +3394,6 @@
     return (text?turn.question===text:!!draft.files?.length)&&filesReceived(turn,draft);
   }
   function reconcile(next:Turn[]){
-    if(deliveryReview?.version!==undefined&&(streaming()||deliveryReview.version!==tailVersion(next)))dismissReview();
     if(!receipt)return;
     const {draft,text,from,before,native,echo}=receipt;
     const last=next.at(-1);
@@ -3362,7 +3417,7 @@
       if(!draft.files?.length&&text&&text===last.question&&last.promptId&&
          !before.some(t=>t.promptId===last.promptId)&&needsReview(draft)&&!occupied(native)){
         receipt=null;if(pending===draft)pending=null;
-        keepOriginal(draft);updateControls();save();
+        keepOriginal(draft);if(!drafts.some(d=>!d.originalOnly))makeDraft();updateControls();save();
       }
       return;
     }
@@ -3374,7 +3429,7 @@
           (last.response==='failed'||last.response==='ready'&&last.replyId&&!before.some(t=>t.replyId===last.replyId))){
         receipt=null;
         if(pending===draft)pending=null;
-        keepOriginal(draft);updateControls();save();
+        keepOriginal(draft);if(!drafts.some(d=>!d.originalOnly))makeDraft();updateControls();save();
       }
       return;
     }
@@ -3414,7 +3469,7 @@
   document.addEventListener('submit',nativeAction,{...listen,capture:true});
   // This control only opens the native record. An ambiguous click can
   // never authorize a second request, even after a reload.
-  let deliveryReview:{owner:Draft;button:HTMLButtonElement;configuration:string;label:Copy;version?:string}|undefined;
+  let deliveryReview:{owner:Draft;button:HTMLButtonElement;configuration:string;label:Copy;}|undefined;
   function dismissReview(){
     if(!deliveryReview)return;
     deliveryReview.button.onclick=null;
@@ -3487,7 +3542,14 @@
   }
   const scopeNotice=button(['请在原对话核对发送范围','Check recipients in the original chat'],penPath,()=>closeReader(false));
   scopeNotice.classList.add('scope-notice');
+  let readingOnly=false;
   function syncAudience(){
+    // A transcript alone can authorise reading, never a private draft restore.
+    if(!composer&&!drafts.length){
+      readingOnly=true;write.remove();pencil.hidden=true;
+      return;
+    }
+    readingOnly=false;
     const now=audience();
     if(waitingProject){
       if(now===waitingProject&&identity(key)===account&&key===route()&&main===conversation()){
@@ -3502,7 +3564,7 @@
     }else{
       // Once a scope changes, never reattach the old private editors on
       // the strength of an attribute disappearing during a rerender.
-      writerAudience='';dismissReview();clearQuoteChoice();
+      writerAudience='';forgetPrevious();dismissReview();clearQuoteChoice();
       write.remove();compactWriting=false;pencil.hidden=true;
       for(const choice of all('.recover-group',choices))choice.remove();
       if(!scopeNotice.isConnected){
@@ -3513,13 +3575,13 @@
     }
   }
   const tailVersion=(snapshot=main&&main===conversation()?collect(main):[])=>TurndeckTranscript.tailVersion(snapshot);
-  function offerReview(d:Draft,from:string,text:string,reveal=true,release?:()=>void){
-    const label:Copy=release?['已核对，解除占用','Verified idle · Unlock']:['核对原对话','Check original chat'];
+  function offerReview(d:Draft,from:string,text:string,reveal=true){
+    const label:Copy=['核对原对话','Check original chat'];
     const button=create('button','check-delivery',t(...label));
     button.type='button';
     const quote=d.quote, files=d.files, user=account, attempt=sendAttempt, previous=receipt;
     const loading=unreadable.has(from), revision=readEpoch;
-    const token={owner:d,button,configuration:configState(),label,version:release?tailVersion():undefined};
+    const token={owner:d,button,configuration:configState(),label};
     deliveryReview=token;
     button.onclick=event=>{
       if(!event.isTrusted||deliveryReview!==token)return;
@@ -3527,10 +3589,9 @@
         d.row.contains(shadow.activeElement)&&key===from&&route()===from&&account===user&&identity(from)===user&&
         d.input.value===text&&d.quote===quote&&d.files===files&&!d.filesMissing&&configState()===token.configuration&&
         revision===readEpoch&&loading===unreadable.has(from)&&attempt===sendAttempt&&receipt===previous&&
-        (release||loading||needsReview(d));
+        (loading||needsReview(d));
       dismissReview();
       if(!valid)return;
-      if(release){release();return}
       closeReader(false);
     };
     // Reuse the send slot. Removing an extra row on pointerdown could move
@@ -3580,6 +3641,88 @@
     // Repeated presses and elapsed time in a stale tab never grant a release.
     return state.since&&performance.timeOrigin>state.since?'review':'blocked';
   }
+  // One verdict for passive checks and a deliberate submit. A digest can
+  // finish after an SPA navigation or an edit, so re-read the actual turn.
+  async function inspectEvidence(state:Reservation,current:()=>boolean){
+    if(!current()||!main||streaming())return;
+    const observed=collect(main);
+    const target=(items:Turn[])=>(state.prompt&&items.find(t=>t.promptId===state.prompt))||items.at(-1);
+    const candidate=target(observed);
+    const compare=!!state.proof&&!!candidate;
+    const matches=compare&&await textProof(state.token,candidate.question)===state.proof;
+    if(!current()||!main||streaming())return;
+    const verified=compare?collect(main):observed;
+    if(compare&&candidate.question!==target(verified)?.question)return;
+    return flightEvidence(state,verified,matches);
+  }
+  const previousAction=create('button','flight-review');
+  previousAction.type='button';
+  let previousCheck=0,previousUnresolved=false;
+  function forgetPrevious(){
+    previousCheck++;previousUnresolved=false;
+    previousAction.onclick=null;previousAction.remove();
+  }
+  // Never enqueue a submit, take focus, or change a draft here. The action
+  // belongs to a scoped reservation, not to whatever the user types next.
+  // Two notifications can arrive while the first check owns the Web Lock.
+  // Superseding it mid-check would abandon the receipt and fail to acquire
+  // its lock on the second pass. Only rescan evidence, never queue a submit.
+  let inspectingPrevious=false,inspectAgain=false;
+  async function inspectPrevious(){
+    if(inspectingPrevious){inspectAgain=true;return}
+    inspectingPrevious=true;
+    try{
+      do{
+        inspectAgain=false;
+        await checkPrevious();
+      }while(inspectAgain&&!disposed);
+    }finally{inspectingPrevious=false}
+  }
+  async function checkPrevious(){
+    if(!active||disposed||!runtime||!scope||privateTab||pending||held||!writerAudience)return;
+    const check=++previousCheck,epoch=scopeEpoch,user=account,destination=writerAudience;
+    const request={scope,key,token:crypto.randomUUID(),prompt:''};
+    const current=()=>check===previousCheck&&!disposed&&active&&!pending&&!held&&epoch===scopeEpoch&&
+      request.scope===scope&&request.key===key&&key===route()&&account===user&&identity(key)===user&&
+      writerAudience===destination&&destination===audience()&&!!main&&main===conversation()&&navigator.onLine;
+    if(!current())return;
+    try{
+      const state=await runtime.sendMessage({...request,op:'flight-read'}) as Reservation|false|null;
+      if(!current())return;
+      if(state===false){forgetPrevious();return}
+      previousUnresolved=true;
+      if(!state){previousAction.remove();return}
+      const flight={...request,token:state.token,prompt:state.prompt};
+      const evidence=await inspectEvidence(state,current);
+      if(!current())return;
+      if(!evidence){previousAction.remove();return}
+      const release=async(kind:'review'|'complete')=>{
+        const unlock=await claimSend(request.scope);
+        if(!unlock)return false;
+        try{
+          if(await inspectEvidence(state,current)!==kind||!current())return false;
+          return await finishFlight(flight);
+        }finally{unlock()}
+      };
+      if(evidence==='complete'){
+        previousAction.remove();
+        if(await release('complete')&&current())forgetPrevious();
+        return;
+      }
+      const version=tailVersion();
+      const manual=evidence==='review';
+      previousAction.textContent=manual?t('已核对上一问，解除占用','Verified idle · Unlock'):t('核对上一问','Check previous request');
+      previousAction.onclick=async event=>{
+        if(!event.isTrusted||!current()||streaming()||version!==tailVersion())return;
+        if(!manual){closeReader(false);return}
+        const released=await release('review').catch(()=>false);
+        if(!active||epoch!==scopeEpoch||user!==identity(request.key)||request.key!==route())return;
+        if(released&&current())forgetPrevious();
+        notify(released?['已解除占用。未发送任何内容。','Unlocked. Nothing sent.']:otherBusy);
+      };
+      if(!previousAction.isConnected)dock.prepend(previousAction);
+    }catch{if(current())previousAction.remove()}
+  }
   function rememberFlight(flight:Flight,tail?:Turn){
     if(flight.prompt||!tail?.promptId||tail.ambiguous)return;
     flight.prompt=tail.promptId;
@@ -3611,7 +3754,7 @@
     if(!disposed&&held.from===route()&&held.user===identity(held.from)&&main===conversation()&&
        held.flight?.prompt&&completedFlight(held.flight.prompt,turns))
       finishFlight(held.flight);
-    held.release();held=undefined;
+    held.release();held=undefined;void inspectPrevious();
   }
   function claimSend(name:string){
     return new Promise<(()=>void)|undefined>((resolve,reject)=>{
@@ -3770,25 +3913,12 @@
         if(barrier!==false){
           if(!barrier||!main||streaming()) {notify(otherBusy);return}
           const prior={...flight,token:barrier.token,prompt:barrier.prompt};
-          const observed=collect(main),tail=observed.at(-1);
-          const candidate=(barrier.prompt&&observed.find(t=>t.promptId===barrier.prompt))||tail;
-          const compare=!!barrier.proof&&!!candidate;
-          const matches=compare&&await textProof(barrier.token,candidate.question)===barrier.proof;
-          if(!current()||!validDestination(true)||streaming())return;
-          const verified=compare?collect(main):observed;
-          if(compare&&candidate.question!==((barrier.prompt&&verified.find(t=>t.promptId===barrier.prompt))||verified.at(-1))?.question)return;
-          const evidence=flightEvidence(barrier,verified,matches);
+          const evidence=await inspectEvidence(barrier,()=>current()&&validDestination(true));
+          if(!current()||!evidence)return;
           if(evidence!=='complete'){
-            if(evidence==='review'){
-              notify(['请核对上一问。仅在确认没有任务进行时解除占用。','Check the previous request. Unlock only if nothing is running.']);
-              offerReview(d,from,text,true,async()=>{
-                if(pending||!main||main!==conversation()||!navigator.onLine||destination!==audience()||
-                   streaming()||version!==tailVersion()||flightEvidence(barrier,collect(main),matches)!=='review')return;
-                const released=await finishFlight(prior);
-                if(active&&key===from&&identity(from)===user&&attempt===sendAttempt)
-                  notify(released?['已解除占用。未发送任何内容。','Unlocked. Nothing sent.']:otherBusy);
-              });
-            }else notify(['请刷新原对话，核实上一问已结束后再发送。','Refresh the original chat to verify the previous reply before sending.']);
+            previousUnresolved=true;
+            notify(evidence==='review'?['请核对上一问。仅在确认没有任务进行时解除占用。','Check the previous request. Unlock only if nothing is running.']:
+              ['请刷新原对话，核实上一问已结束后再发送。','Refresh the original chat to verify the previous reply before sending.']);
             return;
           }
           if(!await finishFlight(prior)){if(current())notify(otherBusy);return}
@@ -3972,9 +4102,7 @@
           if(receipt?.draft===d&&receipt.echo&&interrupted&&delivered?.promptId&&
             receipt.echo.promptId===delivered.promptId&&!receipt.before.some(t=>t.promptId===delivered.promptId)&&
             echoMatches(delivered,d,text)&&!occupied(e)){
-            const owned=endContinuation()||d.row.contains(shadow.activeElement)||document.activeElement===e;
-            receipt=null;pending=null;d.awaitingDelivery=undefined;drop(d);
-            if(owned)settleFocus();
+            deliveredDraft(d);
             notify(['问题已送达，请在原对话核对执行结果。','Question received. Check the operation in the original chat.']);
             return;
           }
@@ -3987,9 +4115,7 @@
             &&echoMatches(delivered,d,text)&&d.input.value===text
             &&delivered.response==='ready') {
             d.awaitingDelivery=undefined;
-            const owned=endContinuation()||d.row.contains(shadow.activeElement)||document.activeElement===e;
-            pending=null;drop(d);
-            if(owned)settleFocus();
+            deliveredDraft(d);
             return;
           }
         }
@@ -4054,6 +4180,7 @@
           if(!disposed&&route()===from&&user===identity(from)&&flight?.prompt&&main&&main===conversation()&&
              completedFlight(flight.prompt,turns))finishFlight(flight);
           release();
+          if(clicked||previousUnresolved)void inspectPrevious();
         }
       }
     }
@@ -4326,10 +4453,6 @@
       else if(nav.children[i+archive.prefix]!==card)nav.insertBefore(card,nav.children[i+archive.prefix]||null);
       if(parts.question!==question) {
         resumeCard(card);parts.question=question;heading.textContent=question;parts.measured=0;remeasure=true;
-        for(const j of [i-1,i+1]){
-          const neighbor=rows.get(turns[j]?.id);
-          if(neighbor?.preview)neighbor.measured=0;
-        }
       }
       if(batch&&turns.length>near*3&&i>=near&&Math.abs(i-origin)>near){
         card.classList.add('deferred');deferredCards.add(card);
@@ -5170,7 +5293,7 @@
     if(active||disposed)return;
     const e=editor();
     main=conversation();
-    if(!main||!e||dictating(e)||!account||identity(key)!==account||!surface(main,e,key,true)){entry.hidden=true;return}
+    if(!main||e&&dictating(e)||!account||identity(key)!==account||!surface(main,e,key,true)){entry.hidden=true;return}
     // Only the synchronous automatic path has just read this same native root.
     // A manual open or a replaced transcript always needs a fresh scan.
     const next=automatic?.root===main?automatic.snapshot:collect(main);
@@ -5184,6 +5307,7 @@
       next.find(t=>t.promptId===prior.promptId&&t.replyId===prior.replyId&&t.question===prior.question):undefined;
     const priorPlace=movedTurn&&positions.get(selected);
     reconcile(next);
+    applyLayout(defaults);
     replaceTurns(next);
     if(movedTurn){
       selected=movedTurn.id;
@@ -5237,8 +5361,8 @@
     paintReading();
     tag(main,useDoc?'document':'classic');
     tag(scroller,'scroll');
-    composer=nativeContainer(e);
-    tag(composer,'form');
+    composer=e?nativeContainer(e):null;
+    if(composer)tag(composer,'form');
     entry.hidden=true;sendNotice.textContent='';
     busy=streaming();syncWaiting();watchReply();
     if(writerAudience==='pending')beginAudience();
@@ -5248,7 +5372,7 @@
       pendingTarget={bookmark:last};
       archive.refresh(turns,busy);
     }
-    syncAudience();
+    syncAudience();void inspectPrevious();
     for(const d of drafts)size(d.input);
     selected='';
     const deferred=pendingTarget;
@@ -5322,7 +5446,7 @@
     if(!active)return;
     composerSize.disconnect();nativeOpen=false;
     endPrint();sharedLabel=undefined;clearQuoteChoice();
-    dismissReview();pauseFollow();flushReading();
+    forgetPrevious();dismissReview();pauseFollow();flushReading();
     if(pending&&receipt&&main)reconcile(collect(main));
     // The receipt can be gone after a conflicting echo. Wake the original
     // sender anyway so its finally block can check actual generation now.
@@ -5531,7 +5655,7 @@
           known.clear();draftIds.clear();originalRows.clear();deadlines.clear();pageOnly.clear();quotedRows.clear();sourceRows.clear();fileRows.clear();unreadable.clear();pendingRows.clear();
         }
         if(!switched&&placeTimer)storePlace();
-        bookmarks=[];draftSlot='';previewToken='';lateContext=undefined;detachedGroups.clear();account=user;scope=undefined;scopeEpoch++;
+        confirmedBodies.rows.clear();bookmarks=[];draftSlot='';previewToken='';lateContext=undefined;detachedGroups.clear();account=user;scope=undefined;scopeEpoch++;
         if(conversation())beginAudience();else {writerAudience='pending';waitingProject=undefined}
         identifying=user.startsWith('[');
         if(identifying)void identify(user,path,scopeEpoch).catch(()=>{});
@@ -5585,14 +5709,13 @@
       }
       const rebuilding=active&&!e&&!!m&&main===m&&!!account&&account===user&&binding?.path===key&&
         scroller?.isConnected&&turns.some(turn=>turn.id===selected&&m.contains(turn.user));
-      if(!key||!user||!m||(!e?!rebuilding:!surface(m,e,key,true))||innerWidth<310||innerHeight<340) {
+      if(!key||!user||!m||(!rebuilding&&!surface(m,e,key,true))||innerWidth<310||innerHeight<340) {
         if(!m||innerWidth<310||innerHeight<340||!scroller?.isConnected)suspendReader();
         else closeReader(false);
         entry.hidden=true;return;
       }
       if(active&&(m!==main||!scroller?.isConnected))suspendReader();
       if(!active) {
-        if(!e)return;
         if(!viewReady||identifying){entry.hidden=true;return}
         entry.hidden=!layout(m)||!$(receivedFile+',[data-user-message-bubble],[data-message-author-role="user"],[data-message-role="user"],[data-turn="user"]',m);
         if(entry.hidden)return;
@@ -5610,7 +5733,7 @@
           const focused=document.activeElement;
           const writing=focused instanceof HTMLElement && (focused.isContentEditable ||
             focused.matches('textarea,input,[role="textbox"]'));
-          if(!writing&&window.getSelection()?.isCollapsed!==false&&!occupied(e)&&!nativeQuote(e)&&!$('dialog[open],[aria-modal="true"]')){
+          if(!writing&&window.getSelection()?.isCollapsed!==false&&(!e||!occupied(e)&&!nativeQuote(e))&&!$('dialog[open],[aria-modal="true"]')){
             mayResume=false;
             const field=suspendedInput;cancelResumeFocus();
             open({root:m,snapshot});
@@ -5622,7 +5745,7 @@
         }
         return;
       }
-      if(waitingProject||write.isConnected&&writerAudience!==audience())syncAudience();
+      if(!readingOnly&&(waitingProject||write.isConnected&&writerAudience!==audience()))syncAudience();
       const container=e?nativeContainer(e):null;
       if(container!==composer){
         dismissReview();
@@ -5631,6 +5754,7 @@
         composer=container;
         if(composer){
           tag(composer,'form');
+          if(readingOnly)syncAudience();
           if(nativeOpen){tag(composer,'native');composerSize.observe(composer)}
         }
         if(nativeOpen&&!geometry()){suspendReader();return}
@@ -5719,6 +5843,7 @@
       const generation=streaming(next.at(-1));
       const stateChanged=busy!==generation;
       if(stateChanged&&!generation)waitingId='';
+      if(previousUnresolved&&!generation&&(changes||stateChanged))void inspectPrevious();
       if((stateChanged&&generation)||next.at(-1)?.id!==stoppedId)stoppedId='';
       if(!generation)pauseFollow();
       busy=generation;
@@ -6114,6 +6239,7 @@
   function onReturn(){
     if(validReader()&&!document.hidden){
       if(active&&below(turns))probedViewport=undefined;
+      void inspectPrevious();
       schedule();
     }
   }
@@ -6128,7 +6254,7 @@
   function signal(action:string,data:object={}){
     try{
       return runtime?.sendMessage({op:'activity',action,nonce:activityNonce,scope,owner:activityOwner,...data})
-        .catch(()=>null) as Promise<{ok:boolean;deferred?:boolean}|null>|undefined;
+        .catch(()=>null) as Promise<{ok:boolean}|null>|undefined;
     }catch{return}
   }
   function inScope(){
@@ -6138,7 +6264,7 @@
     if(activityNonce)void signal('detach');
     activityNonce=activityOwner='';observedTail=undefined;watching.clear();checkpoints.clear();
     clearTimeout(activityClock);clearTimeout(seenClock);activityClock=seenClock=0;
-    later.hidden=previousPlace.hidden=true;noticeBox.hidden=true;
+    previousPlace.hidden=true;noticeBox.hidden=true;
   }
   function stateFor(view:Turn,tail:boolean){
     if(view.answers.some(a=>a.matches(needs)&&!a.closest(inactive)||all(needs,a).some(n=>!n.closest(inactive))))return 'ask';
@@ -6210,7 +6336,7 @@
       return;
     }
     const m=conversation(),e=editor();
-    if(!m||!e||!surface(m,e,key,false))return;
+    if(!m||!surface(m,e,key,false))return;
     observeReplies(collect(m),force);
   }
   function scheduleActivity(){
@@ -6221,7 +6347,7 @@
     if(voice||switching||navigationActive()||$('dialog[open],[aria-modal="true"]'))return;
     const token=crypto.randomUUID(),epoch=scopeEpoch,split=active;
     const view=turns.find(x=>x.id===selected);
-    const prompt=view?.promptId,reply=view?.replyId;
+    const prompt=view?.promptId,reply=view?.replyId,question=view?.question;
     const field=shadow.activeElement||document.activeElement;
     const text=field instanceof HTMLTextAreaElement?field:null;
     const draft=text&&drafts.find(d=>d.input===text);
@@ -6229,7 +6355,7 @@
       top:text.scrollTop,left:text.scrollLeft,value:text.value};
     const range=!text&&getSelection()?.rangeCount?getSelection()!.getRangeAt(0).cloneRange():undefined;
     const rail=nav.scrollTop,editScroll=group.scrollTop,panel=panelOpen,writing=compactWriting;
-    const native=editor(),original=native&&conversation()?.querySelector<El>(selector);
+    const native=editor(),original=conversation()?.querySelector<El>(selector);
     const scroll=original&&findScroll(original),y=scroll?.scrollTop,x=scroll?.scrollLeft,wy=window.scrollY;
     if(active)rememberPosition();
     const anchor=positions.get(selected);
@@ -6237,7 +6363,10 @@
     checkpoints.set(token,apply=>{
       if(epoch!==scopeEpoch||!inScope()||switching||voice||navigationActive()||$('dialog[open],[aria-modal="true"]'))return false;
       const target=split&&turns.find(item=>item.promptId===prompt&&item.replyId===reply&&!item.ambiguous);
-      if(split&&(!active||!target||!target.user.isConnected||main!==conversation()))return false;
+      if(split&&(!active||!target||target.question!==question||!target.user.isConnected||main!==conversation()))return false;
+      if(text&&selection&&draft&&(!drafts.includes(draft)||draft.input!==text||!text.isConnected||
+         text.value!==selection.value||text.selectionStart!==selection.start||text.selectionEnd!==selection.end||
+         text.selectionDirection!==selection.direction))return false;
       if(!split&&(native!==editor()||!original?.isConnected))return false;
       if(!apply)return true;
       checkpoints.delete(token);
@@ -6269,7 +6398,7 @@
       }
       queueSeen();return true;
     });
-    if(checkpoints.size>8)checkpoints.delete(checkpoints.keys().next().value!);
+    if(checkpoints.size>2)checkpoints.delete(checkpoints.keys().next().value!);
     return token;
   }
   const noticeBox=create('div','activity-notice');
@@ -6280,30 +6409,7 @@
     'M9 5l-6 6 6 6M3 11h11a6 6 0 0 1 6 6v2',()=>{
       void signal('return')?.then(r=>{if(!r?.ok){previousPlace.hidden=true;notify(['上次的位置已不可用','Previous position unavailable'])}});
     });
-  const later=action('later',['稍后再读','Read later'],'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',()=>{
-    const item=turns.find(x=>x.id===selected);
-    if(!item||!inScope()||!item.promptId||!item.replyId||item.ambiguous||stateFor(item,item===turns.at(-1))!=='done')return;
-    const data={prompt:item.promptId,reply:item.replyId,state:'done',ordinal:turns.indexOf(item)+1};
-    void signal('later',data)?.then(r=>{
-      if(!r?.ok||!inScope()||!turns.includes(item))return;
-      if(r.deferred)watching.delete(data.prompt!);
-      notify(r.deferred?['已标记为稍后再读','Saved for later']:['已取消稍后再读','Removed from read later']);
-    });
-  });
-  previousPlace.hidden=later.hidden=true;choices.insertBefore(previousPlace,close);choices.insertBefore(later,close);
-  function showLater(){
-    const item=turns.find(x=>x.id===selected);
-    later.hidden=!inScope()||!item?.promptId||!item.replyId||!!item.ambiguous||stateFor(item,item===turns.at(-1))!=='done';
-    if(later.hidden||!item)return;
-    const display=(marked:boolean)=>{
-      const name=marked?t('取消稍后再读','Remove from read later'):t('稍后再读','Read later');
-      later.lastChild!.nodeValue=name;label(later,name);later.setAttribute('aria-pressed',String(marked));
-    };
-    display(false);
-    void signal('probe',{prompt:item.promptId,reply:item.replyId})?.then(result=>{
-      if(result?.ok&&selected===item.id)display(!!result.deferred);
-    });
-  }
+  previousPlace.hidden=true;choices.insertBefore(previousPlace,close);
   const activityListener:PolicyListener=(msg,sender,respond)=>{
     if(sender.id!==extensionId||sender.tab||msg?.op!=='activity-target'||!inScope()||
         msg.scope!==scope||msg.nonce!==activityNonce)return;
@@ -6313,15 +6419,6 @@
       ok(!!checkpoints.get(msg.token||'')?.(msg.action==='restore'));return;
     }
     if(msg.action==='back-state'){previousPlace.hidden=!msg.available;ok();return}
-    if(msg.action==='mark'){
-      const view=turns.find(q=>!q.ambiguous&&q.promptId===msg.prompt&&q.replyId===msg.reply);
-      if(view&&active){unread(view,!msg.seen&&!msg.deferred&&!reading(view));updateUnread(true)}
-      if(msg.prompt){
-        if(msg.seen||msg.deferred)watching.delete(msg.prompt);
-        else {watching.set(msg.prompt,{prompt:msg.prompt,reply:msg.reply||'',state:'done',ordinal:0});queueSeen()}
-      }
-      ok();return;
-    }
     if(msg.action==='rescan'){scanActivity(true);ok();return}
     if(msg.action==='notice'){
       if(document.hidden||!document.hasFocus()){ok(false);return}
@@ -6334,19 +6431,19 @@
       ok();return;
     }
     const m=conversation(),e=editor();
-    if(!m||!e||!surface(m,e,key,false)){ok(false);return}
+    if(!m||!surface(m,e,key,false)){ok(false);return}
     const snapshot=collect(m);
     const item=snapshot.find(q=>q.promptId===msg.prompt&&(q.replyId||'')===msg.reply&&!q.ambiguous);
     if(!item){ok(false);return}
     const state=stateFor(item,item===snapshot.at(-1));
-    const blocked=navigationActive()||!!$('dialog[open],[aria-modal="true"]')||!!voice||switching||!!dictating(e);
+    const blocked=navigationActive()||!!$('dialog[open],[aria-modal="true"]')||!!voice||switching||!!e&&!!dictating(e);
     if(msg.action==='inspect'){
       const title=document.title.replace(/^(ChatGPT|OpenAI)\s*[-·|–—]\s*/i,'').trim();
       // Only the local popup may use the first question as a fallback
       // label. A system banner never inherits that text.
-      const notificationTitle=/^(ChatGPT|OpenAI|New chat|新对话|新聊天)$/i.test(title)?'':title.slice(0,110);
+      const chatTitle=/^(ChatGPT|OpenAI|New chat|新对话|新聊天)$/i.test(title)?'':title.slice(0,110);
       respond({ok:true,blocked,state,ordinal:snapshot.indexOf(item)+1,visible:actuallyReading(item),
-        notificationTitle,title:notificationTitle||snapshot[0].question.slice(0,110),question:item.question.slice(0,220)});
+        title:chatTitle||snapshot[0].question.slice(0,110),question:item.question.slice(0,220)});
       return;
     }
     if(msg.action!=='open'||blocked||msg.state!==state){ok(false);return}
@@ -6363,7 +6460,7 @@
       }
     }else{
       const target=item.assistant||item.answers[0]||item.user;
-      if(document.activeElement===e)e.blur();
+      if(e&&document.activeElement===e)e.blur();
       target.scrollIntoView({block:'start',behavior:'instant'});
     }
     previousPlace.hidden=false;
@@ -6391,6 +6488,7 @@
 
   void readOptions();
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void readOptions()},listen);
+  window.addEventListener('online',onReturn,listen);
   window.addEventListener('pageshow',onReturn,listen);
   window.addEventListener('focus',onReturn,listen);
   document.addEventListener('visibilitychange',onReturn,listen);
@@ -6432,6 +6530,15 @@
     if(event.target instanceof HTMLElement && event.target.matches('#ds-sidebar, :has(> #ds-sidebar)'))resizeReader();
   },listen);
   window.addEventListener('popstate',onNavigation,listen);
+  // Native reading or editing wins over delayed preference and identity reads.
+  function nativeIntent(event:Event){
+    if(!event.isTrusted||active||!mayResume||event.composedPath().includes(host)||!route())return;
+    if(event.type==='keydown'&&event instanceof KeyboardEvent&&
+      !['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))return;
+    mayResume=false;
+  }
+  for(const kind of ['wheel','touchmove','beforeinput','keydown','selectstart'])
+    document.addEventListener(kind,nativeIntent,{...listen,capture:true,passive:true});
   const resumeIfIdle=()=>{if(!active&&mayResume&&preferSplit)schedule()};
   document.addEventListener('focusout',resumeIfIdle,listen);
   document.addEventListener('selectionchange',()=>{if(!writingOnPage())resumeIfIdle()},listen);

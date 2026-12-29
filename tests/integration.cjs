@@ -530,6 +530,16 @@ check('long-openings',async({p,r,d,open})=>{
     for(const end of ['引用','听写','附件']){append('user','从第一行开始，'+'保持开头不变，'.repeat(24)+'隐蔽词，'+'继续检查。'.repeat(12)+'请处理'+end);append('assistant','好')}
   });
   const last=r.locator('.card').last();await last.locator('.ending').waitFor();
+  // A neighbour that starts diverging in the middle may not replace the end.
+  const before=await last.locator('.ending').innerText();
+  await p.evaluate(()=>{
+    const previous=[...document.querySelectorAll('section[data-turn=user]')].at(-2);
+    const bubble=previous.querySelector('[data-message-author-role=user] > div');
+    bubble.textContent=bubble.textContent.replace('隐蔽词','另一词隐蔽词');
+  });
+  await r.locator('.turn').filter({hasText:'另一词'}).waitFor({state:'attached'});
+  await later(p);
+  assert.equal(await last.locator('.ending').innerText(),before);
   for(const width of [1340,1030,600,1340]){
     await p.setViewportSize({width,height:840});await later(p);
     if(width===600&&!await last.isVisible())await r.locator('.pick').click();

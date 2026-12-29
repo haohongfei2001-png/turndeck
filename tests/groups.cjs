@@ -108,9 +108,17 @@ async function check(ctx,worker){
   await c.page.reload();await c.field.waitFor();assert.equal(await c.field.inputValue(),'');
   assert.deepEqual(await stored(),[]);
   await c.page.close();const d=await create();assert.equal(await d.field.inputValue(),'');
+  await d.root.locator('[data-td-add]').click();
+  const used=d.root.locator('.draft textarea').last();
+  await used.fill('private before enabling');await used.fill('');
   await toggle(true);
+  await d.page.waitForFunction(()=>document.querySelector('#turndeck-root').shadowRoot.querySelector('.draft textarea').title.includes('7'));
+  await used.fill('never backfill');
+  await d.root.locator('.draft textarea').first().fill('recover only the real draft');
+  await d.page.waitForTimeout(300);
+  assert.deepEqual((await stored()).map(([text])=>text),['recover only the real draft']);
   await d.page.reload();await d.field.waitFor();
-  await d.root.locator('textarea').last().fill('recover only the real draft');
+  assert.deepEqual(await d.root.locator('.draft textarea').evaluateAll(fields=>fields.map(x=>x.value)),['recover only the real draft']);
   await d.root.locator('[data-td-add]').click();
   await d.page.waitForTimeout(300);
   const sibling=await create();
@@ -129,7 +137,7 @@ async function check(ctx,worker){
   const claims=await worker.evaluate(async()=>Object.keys(await chrome.storage.session.get(null)).filter(k=>k.includes('.lease.')));
   assert.deepEqual(claims,[]);
   const editor=await create();
-  assert.ok((await editor.root.locator('textarea').evaluateAll(es=>es.map(e=>e.value))).includes('recover only the real draft'));
+  assert.deepEqual(await editor.root.locator('.draft textarea').evaluateAll(es=>es.map(e=>e.value)),['recover only the real draft']);
   await browse.close();
   console.log('PASS · native browsing leaves the group available, no empty placeholders in the count');
   console.log('PASS · independent clear blocks stale writes, off-period drafts never survive reload');

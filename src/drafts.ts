@@ -15,7 +15,7 @@ namespace TurndeckDrafts {
     const items:string[]=[],expires:number[]=[],quotes:number[]=[],files:number[]=[];
     const pendingItems:number[]=[],receipts:number[]=[],ids:string[]=[],sources:(S|null)[]=[];
     for(const d of rows){
-      if(d.pageOnly)continue;
+      if(d.pageOnly||!d.input.value&&d.quote===undefined&&!d.files?.length&&!d.filesMissing&&!d.originalOnly&&!review(d))continue;
       const i=items.length;
       items.push(d.input.value);expires.push(d.expires);
       ids.push(d.storageId);sources.push(d.source??null);
@@ -24,7 +24,6 @@ namespace TurndeckDrafts {
       if(review(d))pendingItems.push(i);
       if(d.originalOnly)receipts.push(i);
     }
-    if(!items.some(Boolean)&&!quotes.length&&!files.length)items.length=ids.length=sources.length=0;
     return {items,expires,quotes,files,pendingItems,receipts,ids,sources};
   }
   export function lock(d:Item){

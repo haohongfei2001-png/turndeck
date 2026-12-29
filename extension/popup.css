@@ -47,7 +47,7 @@ header {min-height:34px}
 header strong {margin-right:auto}
 header:not(#home) button:first-child {margin-left:-7px}
 .brand {gap:9px; font-size:17px; letter-spacing:-.04em; font-weight:650}
-#settings svg,#readAll svg {width:19px; height:19px}
+#settings svg {width:19px; height:19px}
 #topic,.caption,bdi {white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
 
 #activity {
@@ -70,15 +70,12 @@ header:not(#home) button:first-child {margin-left:-7px}
 .task svg:first-child {stroke-width:1.8}
 .ask .task :is(svg:first-child,.status) {color:var(--amber)}
 .failed .task :is(svg:first-child,.status) {color:var(--red)}
-.done .task svg:first-child,.action[data-seen]:hover {color:var(--green)}
-.lost .task svg:first-child,.later .task svg:first-child {color:var(--sub)}
+.done .task svg:first-child {color:var(--green)}
+.lost .task svg:first-child {color:var(--sub)}
 .running .task svg:first-child {stroke-width:2.4; animation:wait 1.55s linear infinite}
 .action[aria-pressed=true] {color:var(--ink)}
 .action[aria-pressed=true] svg {fill:currentColor}
 [data-quiet] .action[data-ring] {color:var(--muted)}
-@media (hover:hover) and (pointer:fine) {
-  .event:not(:hover,:focus-within) .action[data-seen] {opacity:0}
-}
 .empty {padding:16px 4px}
 .advice {
   font-size:12.5px; color:var(--sub); min-height:38px; justify-content:space-between;

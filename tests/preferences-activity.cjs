@@ -173,12 +173,12 @@ async function reminders(){
   await finish(1);
   assert.equal(f.output.desktop.length,1,'grant is recognized without restarting the worker');
   assert.equal(f.output.desktop.at(-1).message,'Turndeck');
-  await f.update({titles:true});
+  assert.equal(await f.update({titles:true}),null);
   await finish(2);
-  assert.equal(f.output.desktop.at(-1).message,b.notificationTitle);
+  assert.equal(f.output.desktop.at(-1).message,'Turndeck');
   assert.equal((await b.noStore()).noStore,true);
   await finish(3);
-  assert.equal(f.output.desktop.at(-1).message,'Turndeck','noStore suppresses the title even when globally enabled');
+  assert.equal(f.output.desktop.at(-1).message,'Turndeck','noStore does not change redaction');
   const before=f.output.desktop.length;
   await f.update({pauseUntil:-1});
   await finish(4);
@@ -202,7 +202,7 @@ async function reminders(){
 async function unnamedConversation(){
   const f=fixture(),a=f.page(1),b=f.page(2);
   await a.report();f.grant();
-  await f.update({autoNotify:true,titles:true});
+  await f.update({autoNotify:true});
   // A page titled "ChatGPT" has no confirmed chat title. Its first question
   // can still label the row in the popup, but must never reach the desktop.
   b.title='PRIVATE FIRST QUESTION';
@@ -221,7 +221,7 @@ async function delayedInspection(change){
   const f=fixture(),a=f.page(1),b=f.page(2),other=f.page(3,'b');
   a.windowActive=other.windowActive=true;
   await a.report();await other.report();f.grant();
-  await f.update({autoNotify:true,titles:true});
+  await f.update({autoNotify:true});
   await b.report('running');
   const send=f.chrome.tabs.sendMessage;
   let inspected,release;
@@ -246,7 +246,7 @@ async function delayedInspection(change){
   return f.output;
 }
 async function delayedPrivacy(){
-  const hidden=await delayedInspection(async f=>assert.equal((await f.update({titles:false})).titles,false));
+  const hidden=await delayedInspection(async f=>assert.equal(await f.update({titles:true}),null));
   assert.equal(hidden.desktop[0]?.message,'Turndeck');
   const privateChat=await delayedInspection(async(f,b)=>assert.equal((await b.noStore()).noStore,true));
   assert.equal(privateChat.desktop[0]?.message,'Turndeck');
@@ -279,23 +279,17 @@ async function delayedWindowSwitch(){
   const incognito=await delayedInspection((f,b,other)=>{other.incognito=true;f.activate(other.id)});
   assert.deepEqual([incognito.desktop,incognito.inline],[[],[]]);
 }
-async function seenAndUndo(){
+async function readWhenViewed(){
   const f=fixture(),a=f.page(1),b=f.page(2);
   await a.report('running');await b.report('running');
   await a.report('done');await b.report('done');
   const ids=(await f.panel()).tasks.map(x=>x.uid);
-  assert.equal((await b.act('later')).deferred,true);
+  assert.equal((await f.panel('seen',{ids})).ok,false);
+  assert.equal((await f.panel('undo',{ids})).ok,false);
+  assert.equal((await f.panel()).tasks.length,2);
   await b.act('read');
-  const done=await f.panel('seen',{ids});
-  assert.equal(done.tasks.length,1);
-  assert.equal(done.tasks[0].deferred,true,'bulk read preserves deferred answers');
-  assert.equal((await f.panel('undo',{ids})).tasks.length,2);
-  await f.panel('seen',{ids:[ids[1]]});
-  assert.equal((await f.panel('undo',{ids:[ids[1]]})).tasks.find(x=>x.uid===ids[1]).deferred,true);
-  await f.panel('seen',{ids:[ids[0]]});
-  f.advance(8100);
-  assert.equal((await f.panel('undo',{ids})).ok,false,'expired undo cannot resurrect a completed dismissal');
-  await b.act('later');
+  assert.equal((await f.panel()).tasks.length,1);
+  await a.act('read');
   assert.equal((await f.panel()).tasks.length,0);
   assert.equal(f.output.badge,'');
   await a.report('running','another','second');await a.report('done','another','second');
@@ -309,7 +303,7 @@ async function seenAndUndo(){
 async function burstAndPriority(){
   const f=fixture(),a=f.page(1),b=f.page(2),c=f.page(3);
   await a.report();f.grant();
-  await f.update({autoNotify:true,titles:true});
+  await f.update({autoNotify:true});
   await b.report('running');await b.report('done');
   await c.report('running');await c.report('done');
   assert.equal(f.output.desktop.at(-1).message,'Turndeck','no single title on a combined alert');
@@ -375,10 +369,10 @@ async function navigation(){
   assert.equal(f.front(),3);
   assert.ok((await f.panel()).back);
   assert.equal((await f.panel('return')).ok,true);
-  assert.equal(f.front(),2);
-  assert.equal((await f.panel('return')).ok,true);
   assert.equal(f.front(),1);
-  assert.deepEqual(f.output.restored,[2,1]);
+  assert.equal((await f.panel('return')).ok,false);
+  assert.deepEqual(f.output.held,[1]);
+  assert.deepEqual(f.output.restored,[1]);
   await f.panel('open',{uid:two.uid});
   a.expired=true;
   assert.equal((await f.panel('return')).ok,false);
@@ -400,7 +394,7 @@ async function ownerBoundary(){
   const f=fixture(),a=f.page(1),b=f.page(2,'b');
   b.windowActive=true;
   await a.report();f.grant();
-  await f.update({autoNotify:true,titles:true});
+  await f.update({autoNotify:true});
   await b.report('running');await b.report('done');
   assert.equal((await f.panel()).tasks.length,0);
   assert.equal(f.output.desktop.length,0,'background accounts cannot disclose titles to the active account');
@@ -409,7 +403,7 @@ async function ownerBoundary(){
 async function verifyActivity(){
   const failures=[];
   for(const fn of [aggregation,reminders,unnamedConversation,delayedPrivacy,delayedPause,delayedRevocation,delayedWindowSwitch,
-    seenAndUndo,burstAndPriority,duplicatePage,completionIdentity,navigation,notificationTarget,ownerBoundary]){
+    readWhenViewed,burstAndPriority,duplicatePage,completionIdentity,navigation,notificationTarget,ownerBoundary]){
     try{await fn();console.log('PASS · '+fn.name)}
     catch(error){failures.push(error);console.error('FAIL · '+fn.name,error.message)}
   }

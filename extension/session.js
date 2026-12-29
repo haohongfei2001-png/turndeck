@@ -61,7 +61,8 @@ const keysOf=async area=>area.getKeys?area.getKeys():Object.keys(await area.get(
 function prune(record,now=Date.now()){
   if(!record||!(record.until>now))return;
   const expires=record.expires??record.items.map(()=>record.until);
-  const keep=record.items.map((_,i)=>i).filter(i=>expires[i]>now);
+  const keep=record.items.map((_,i)=>i).filter(i=>expires[i]>now&&
+    (record.items[i]||flags.some(k=>record[k]?.includes(i))));
   return project(record,keep,prune(record.staged,now));
 }
 // Rebuild every aligned field together. In particular a delivered original
@@ -69,7 +70,7 @@ function prune(record,now=Date.now()){
 function project(record,keep,staged,until=staged?.until||0){
   const expires=record.expires??record.items.map(()=>record.until);
   const ids=idsOf(record);
-  for(const i of keep)if(record.items[i]||record.quotes?.includes(i)||record.files?.includes(i))until=Math.max(until,expires[i]);
+  for(const i of keep)if(record.items[i]||flags.some(k=>record[k]?.includes(i)))until=Math.max(until,expires[i]);
   if(!until)return;
   const result={...(record.from?{from:record.from}:{}),items:keep.map(i=>record.items[i]),expires:keep.map(i=>expires[i]),
     ids:keep.map(i=>ids[i]),sources:keep.map(i=>record.quotes?.includes(i)?record.sources?.[i]??null:null),
@@ -129,7 +130,7 @@ async function joinGroup(slot,head,data,claimed){
   }
   // Only cache the last transaction's external rows. No read is needed
   // per keystroke. A worker restart or a lease change rechecks ownership.
-  recent={slot,attached};
+  recent={slot,attached,record:head};
   return head;
 }
 async function readGroup(slot){
@@ -183,7 +184,7 @@ async function writeGroup(slot,record){
     }
     if(retired.length)await local.remove(retired).catch(()=>{});
   }
-  recent={slot,attached};
+  recent={slot,attached,record};
 }
 // If even a shrinking write fails, quarantine only the obsolete identities.
 // No message text is copied. A surviving marker is retried before any read,
@@ -418,18 +419,18 @@ const appearance={
 };
 const readerDefaults={
   draftLimit:3,rememberReading:true,startMode:'last',position:'last',mode:'single',
-  width:'standard',scale:100,enter:'send',autoNotify:false,attention:true,titles:false,pauseUntil:0
+  width:'standard',scale:100,enter:'send',autoNotify:false,attention:true,pauseUntil:0
 };
 const optionFields={
   ...appearance,draftLimit:validLimit,rememberReading:boolean,
   startMode:value=>['last','native','split'].includes(value),
   position:value=>value==='last'||value==='latest',
   enter:value=>value==='send'||value==='newline',
-  autoNotify:boolean,attention:boolean,titles:boolean,
+  autoNotify:boolean,attention:boolean,
   pauseUntil:value=>Number.isSafeInteger(value)&&value>=-1&&value<=8640000000000000
 };
 const globalFields={...optionFields,enabled:boolean,split:boolean};
-const conversationFields={...appearance,noStore:boolean,reset:value=>value===true};
+const conversationFields={noStore:boolean};
 function validPatch(patch,fields){
   return !!patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length>0&&
     Object.entries(patch).every(([key,value])=>Object.hasOwn(fields,key)&&fields[key](value));
@@ -462,7 +463,6 @@ async function conversationOptions(scope){
       (typeof row.revision!=='string'||row.revision.length!==36))throw Error('Invalid conversation preferences');
     next.noStore=row.noStore;
     if(row.revision)next.revision=row.revision;
-    for(const [name,validate] of Object.entries(appearance))if(validate(row[name]))next[name]=row[name];
   }
   if(conversations.size>=256)conversations.delete(conversations.keys().next().value);
   conversations.set(scope,next);
@@ -486,8 +486,7 @@ async function changeConversation(tab,message){
   const old=await conversationOptions(scope);
   if(message.revision!==old.revision)return null;
   const next={...old};
-  if(patch.reset)for(const name of Object.keys(appearance))delete next[name];
-  for(const name of [...Object.keys(appearance),'noStore'])if(name in patch)next[name]=patch[name];
+  next.noStore=patch.noStore;
   // A write queued before pausing or resuming must never acquire the new
   // permission merely because the original tab still owns its draft lease.
   if(next.noStore!==old.noStore)next.revision=crypto.randomUUID();
@@ -522,7 +521,7 @@ async function metadata(tab,message){
   if(op==='groups'){
     return (await available(scope)).map(({slot,record})=>{
       const group=original(record);
-      const count=group.items.filter((text,i)=>text||flags.some(k=>group[k]?.includes(i))).length;
+      const count=group.items.filter((text,i)=>!group.receipts?.includes(i)&&(text||flags.some(k=>group[k]?.includes(i)))).length;
       return {slot,edited:record.until-ttl,count};
     });
   }
@@ -708,6 +707,21 @@ async function durable(tab, scope, op, value, sender, resume, message) {
     return original(record, resume ? sender.documentId : null);
   }
   if(blocked.has(slot))await cleaned(slot,(await local.get(slot))[slot]);
+  // Null is a reference within this lease, never an empty editor. Resolve
+  // after policy and ownership checks, before pruning or touching storage.
+  if(value.items.includes(null)){
+    if(!prefs.enabled||conversation.noStore)return false;
+    const prior=recent?.slot===slot?recent.record:await readGroup(slot);
+    if(!prior||prior.staged||!prior.ids)return 'need-snapshot';
+    for(let i=0;i<value.items.length;i++){
+      if(value.items[i]!==null)continue;
+      const index=prior.ids.indexOf(value.ids[i]);
+      if(index<0||prior.expires?.[index]!==value.expires[i]||
+         !!prior.quotes?.includes(index)!==value.quotes.includes(i))return 'need-snapshot';
+      value.items[i]=prior.items[index];
+      value.sources[i]=prior.sources?.[index]??null;
+    }
+  }
   const now=Date.now();
   value.expires=value.items.map((_,i)=>Math.min(value.expires?.[i]??now+ttl,now+ttl));
   value.until=Math.max(0,...value.expires);
@@ -849,6 +863,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !Number.isInteger(sender.tab?.id) ||
       sender.frameId !== 0 || sender.origin !== 'https://chatgpt.com') return;
   const privateTab=sender.tab.incognito===true;
+  if(message?.op==='reader-layout'&&local&&!privateTab&&validPatch(message.patch,appearance)){
+    run(serial,()=>manage({op:'preferences',patch:message.patch})).then(respond,()=>respond(null));
+    return true;
+  }
   if(message?.op==='reader-options'&&local){
     run(serial,async()=>{
       // Subscribe without observing or broadcasting draft writes.
@@ -970,6 +988,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
           await storage.remove(marker);
         }
       }
+      // Invalidate peer views only after the reservation is committed.
+      // A suspended receiver must never delay the pre-click acknowledgement.
+      void keysOf(storage).then(keys=>ownersOf(scope,keys))
+        .then(keys=>notifyTabs(keys,{op:'flight-changed',scope})).catch(()=>{});
       return true;
     }).then(respond,()=>respond(null));
     return true;
@@ -986,7 +1008,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }
     if(op!=='read' && op!=='stage' && op!=='save')return;
     const {items,pending=[],quotes=[],files=[],receipts=[],sources,ids}=message;
-    if(op!=='read' && (!valid(items,pending)||!valid(items,quotes)||!valid(items,files)||!valid(items,receipts)||!validIds(items,ids)||!validSources(items,quotes,sources)))return;
+    const references=op==='save'&&Array.isArray(items)&&items.includes(null);
+    if(references&&(!message.slot||!ids||!message.expires||!sources))return;
+    const check=references?items.map(text=>text===null?'':text):items;
+    if(op!=='read' && (!valid(check,pending)||!valid(check,quotes)||!valid(check,files)||!valid(check,receipts)||
+        !validIds(check,ids)||!validSources(check,quotes,sources)))return;
     const expires=message.expires;
     if(expires!==undefined&&(!Array.isArray(expires)||expires.length!==items?.length||!expires.every(Number.isFinite)))return;
     run(serial,()=>durable(id,scope,op,{items,pending,quotes,files,receipts,ids,sources,expires},sender,message.resume,message))

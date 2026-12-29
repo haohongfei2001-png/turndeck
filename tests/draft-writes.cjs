@@ -13,7 +13,7 @@ const initial='乙',edits='0123456789'.repeat(4).slice(0,-1)+'末',final=initial
 // sibling that might be physically separate or move to another key.
 async function observe({stable,initial,final}){
   const local=chrome.storage.local,write=local.set,encoder=new TextEncoder();
-  const stats={setCalls:0,submittedBytes:0,setsContainingA:0,changeEvents:0,
+  const stats={messages:0,payloadBytes:0,bodiesContainingA:0,setCalls:0,submittedBytes:0,setsContainingA:0,changeEvents:0,
     changedKeys:0,changesContainingA:0};
   const draft=key=>key.startsWith('draft.');
   const read=async()=>{
@@ -46,11 +46,19 @@ async function observe({stable,initial,final}){
       if(row?.items?.includes(final))done();
     }
   }
+  function observeMessage(message){
+    if(message?.op!=='save')return;
+    stats.messages++;
+    stats.payloadBytes+=encoder.encode(JSON.stringify(message)).byteLength;
+    if(message.items.includes(stable))stats.bodiesContainingA++;
+  }
+  chrome.runtime.onMessage.addListener(observeMessage);
   local.set=measure;
   if(local.set!==measure)throw Error('Cannot observe storage.set calls');
   local.onChanged.addListener(changed);
   globalThis.draftProbe=async()=>{
     await finished;
+    chrome.runtime.onMessage.removeListener(observeMessage);
     local.onChanged.removeListener(changed);local.set=write;
     const after=await read(),copy=after.items.filter(x=>x.text===stable);
     return {...stats,quotaDeltaBytes:after.bytes-before.bytes,
@@ -177,6 +185,8 @@ async function check(env,length){
       new Promise((_,reject)=>setTimeout(()=>reject(Error('Last edit lost on close')),10000))]));
     assert.ok(stats.setCalls&&stats.submittedBytes&&stats.changeEvents&&stats.changedKeys);
     assert.ok(stats.stored&&stats.stableUnchanged);
+    assert.ok(stats.messages>=edits.length&&stats.payloadBytes);
+    assert.equal(stats.bodiesContainingA,0,'Unedited sibling text crossed the extension boundary');
     if(length===20000){
       assert.equal(stats.setsContainingA,0,'Unedited long draft was resubmitted');
       assert.equal(stats.changesContainingA,0);

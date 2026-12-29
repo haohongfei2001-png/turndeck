@@ -315,16 +315,16 @@ namespace TurndeckTheme {
     .has-unread:not(.has-action):after { content:""; width:7px; height:7px; position:absolute; top:4px; right:4px;
       background:var(--dot); border-radius:50%; box-shadow:0 0 0 2px var(--bg) }
     .scope-notice { padding:10px; color:var(--accent); font-size:13px; line-height:1.45 }
-    .dock .undo { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+    .dock :is(.undo,.flight-review) { max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
     .original-note { flex:1 0 100%; display:flex; align-items:baseline; justify-content:space-between;
       font-size:13px; line-height:1.5; color:var(--muted); gap:4px }
     .original-note button { color:var(--accent); white-space:nowrap; padding:4px 0 }
     .draft:has(.original-note) :is(.attach,.send) { display:none }
-    .tools:has(.check-delivery) .send { display:none }
-    .tools .check-delivery { margin-inline-start:auto; font-size:13px; height:var(--action);
+    .tools:has(.check-delivery,.review-original) .send,.tools:has(.check-delivery) .review-original { display:none }
+    .tools :is(.check-delivery,.review-original) { margin-inline-start:auto; font-size:13px; height:var(--action);
       border-radius:20px; padding-inline:10px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
       background:var(--shade) }
-    .undo,.check-delivery { font-weight:550; padding:5px 6px; color:var(--accent) }
+    .undo,.check-delivery,.review-original,.flight-review { font-weight:550; padding:5px 6px; color:var(--accent) }
     .newest { color:var(--accent); text-align:center; align-self:center; border-radius:16px;
       font-size:13px; padding:6px 12px; flex:none; background:var(--sel); min-height:30px }
     .newest:hover { background:var(--hover) }
@@ -366,7 +366,7 @@ namespace TurndeckTheme {
     .short i { display:block; font-style:normal; overflow:hidden }
     .short .lead { height:48px }
     .short .ending { height:24px; margin-inline-end:62px; white-space:nowrap; text-overflow:ellipsis }
-    .ending:before,.ending.middle:after { content:"…" }
+    .ending:before { content:"…" }
     .pick { position:relative; flex:1; display:flex; align-items:center; background:var(--shade); color:var(--ink) }
     .pick svg { color:var(--accent) }
     .pencil { width:40px; background:var(--sel); color:var(--accent) }

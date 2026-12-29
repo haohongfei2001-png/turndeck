@@ -36,12 +36,12 @@ section:nth-of-type(2) h2{margin-bottom:.5625rem}
 .row{min-height:2.8125rem;font-size:.90625rem;padding:.3125rem 0;gap:.5rem}
 .row small{margin-left:auto;font-variant-numeric:tabular-nums}
 svg{width:1rem;height:1rem;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-button,input,textarea{margin:0;font-family:inherit;color:inherit;scroll-margin-block:1rem}
+button,input{margin:0;font-family:inherit;color:inherit;scroll-margin-block:1rem}
 button{padding:0 .3125rem;min-height:2.125rem;border:0;border-radius:.5rem;background:transparent;line-height:1.45;overflow-wrap:anywhere}
 button:enabled,input:enabled,label:has(:enabled){cursor:pointer}
 button:disabled{color:var(--muted)}
 .heading button{color:var(--muted);margin-inline-end:-.3125rem}
-.seg,.steps{width:12.375rem;max-width:100%;flex:none;border-radius:.6875rem;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.seg{width:12.375rem;max-width:100%;flex:none;border-radius:.6875rem;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
 .seg{--pad:3px;--index:0;--count:2;position:relative;background:var(--track);padding:var(--pad)}
 .seg:has(label:nth-child(2) input:checked){--index:1}
 .seg:has(label:nth-child(3) input:checked){--index:2}
@@ -61,16 +61,9 @@ button:disabled{color:var(--muted)}
 #layout::before{border-radius:.75rem}
 #layout svg{width:2.5rem;height:1.6875rem}
 #draftLimit{--count:4}
-#adjust,#guide{display:flex;align-items:center;gap:.4rem}
-#adjust{width:100%;text-align:left}
-#digest{margin-left:auto;font-size:.8125rem;color:var(--muted);text-align:end;font-variant-numeric:tabular-nums}
-#adjust svg,#guide svg{color:var(--muted);height:.9375rem;width:.9375rem}
+#guide{display:flex;align-items:center;gap:.4rem}
+#guide svg{color:var(--muted);height:.9375rem;width:.9375rem}
 [aria-expanded=true] svg{transform:rotate(180deg)}
-#defaults{padding:.1875rem 0}
-#defaults p{margin-bottom:.625rem}
-.steps{grid-template-columns:1fr 1.6fr 1fr;box-shadow:inset 0 0 0 1px var(--edge)}
-.steps button{font-size:1rem}
-.steps #percent{font-size:.8125rem;position:relative;font-variant-numeric:tabular-nums}
 #percent::before,#percent::after{content:"";position:absolute;inset:.625rem auto .625rem 0;width:1px;background:var(--edge)}
 #percent::after{left:auto;right:0}
 [role=switch]{appearance:none;flex:none;width:2.25rem;height:1.5rem;padding:2px;border:0;border-block:1px solid transparent;background:light-dark(#dcdcdf,#595961) padding-box;border-radius:1rem}
@@ -91,7 +84,6 @@ footer .heading{min-height:3.875rem}
 #historySettings:enabled:is(:hover,:focus-visible) :is(small,svg){color:var(--ink)}
 #info,#info p{font-size:.875rem}
 #info h3:first-child{margin-top:0}
-#feedback{margin-top:.625rem;border:1px solid var(--edge);padding-inline:.75rem}
 .notice:has([data-saved]){position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
 .notice:has(output:not(:empty,[data-saved])){
   display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;position:sticky;bottom:.75rem;
@@ -113,7 +105,6 @@ dialog input{width:1.125rem;height:1.125rem;accent-color:var(--ink)}
 #historyUsage{font-variant-numeric:tabular-nums;font-size:.8125rem}
 #historyEffect{color:var(--secondary)}
 #historyEffect[data-warning]{color:var(--danger)}
-textarea{width:100%;padding:.625rem;border-radius:.75rem;font-size:.9375rem;resize:vertical;background:var(--paper);border:1px solid var(--edge)}
 .actions{margin-top:1rem;justify-content:flex-end;flex-wrap:wrap}
 .actions button{min-height:2.375rem;border-radius:1.25rem;padding:.375rem 1rem;font-size:.875rem}
 #confirm{color:var(--paper);background:var(--ink)}
@@ -124,7 +115,7 @@ dialog:has(#erase:not([hidden]),#copies:not([hidden]) [data-warning]) #confirm:e
 @media(hover:hover){
   .heading button:enabled:hover,#guide:hover,.seg label:has(:enabled):hover{color:var(--ink)}
   #clear:enabled:hover{color:var(--danger)}
-  :is(.steps,.actions) button:enabled:hover,#feedback:hover{background:var(--track)}
+  .actions button:enabled:hover{background:var(--track)}
   label:hover [role=switch]:enabled{box-shadow:0 0 0 3px var(--track)}
 }
 @media screen and (prefers-reduced-motion:no-preference){
@@ -140,12 +131,12 @@ dialog:has(#erase:not([hidden]),#copies:not([hidden]) [data-warning]) #confirm:e
   .notice:has(output:not(:empty,[data-saved])){bottom:.375rem}
 }
 @media(max-width:22rem){
-  .row:has(.seg,.steps){align-items:stretch;flex-direction:column;gap:.375rem;padding:.5rem 0}
-  .seg,.steps{width:100%}
+  .row:has(.seg){align-items:stretch;flex-direction:column;gap:.375rem;padding:.5rem 0}
+  .seg{width:100%}
 }
 @media(min-width:19rem) and (max-width:22rem){
-  :lang(zh) .row:has(.seg,.steps){align-items:center;flex-direction:row;padding:.3125rem 0}
-  :lang(zh) .row :is(.seg,.steps){width:63%}
+  :lang(zh) .row:has(.seg){align-items:center;flex-direction:row;padding:.3125rem 0}
+  :lang(zh) .row :is(.seg){width:63%}
   #startPoint{font-size:.84375rem}
 }
 @media(max-width:18rem){
@@ -158,9 +149,6 @@ dialog:has(#erase:not([hidden]),#copies:not([hidden]) [data-warning]) #confirm:e
   #copies .seg::before{display:none}
   #copies .seg label:has(:checked){background:var(--active)}
   #layout label{font-size:.75rem}
-  #adjust{display:grid;grid-template-columns:1fr auto;gap:0;text-align:start}
-  #adjust svg{grid-area:1/2/3}
-  #digest{margin:0;text-align:start;font-size:.75rem}
   header{flex-wrap:wrap}
 }
 @media(prefers-contrast:more){:root{--muted:var(--ink);--rule:var(--ink);--edge:var(--ink)}}

@@ -28,7 +28,6 @@ function fixture(){
       const target=tasks.find(x=>x.uid===msg.uid);
       if(msg.action==='ring')target.ring=msg.ring;
       if(msg.action==='recheck')target.state='running';
-      if(['seen','undo'].includes(msg.action))for(const x of tasks)if(msg.ids.includes(x.uid))x.seen=msg.action==='seen';
       return {ok:true,tasks:tasks.filter(x=>!x.seen),back:'Back to previous position'};
     }
   };
@@ -76,9 +75,8 @@ async function check(browser,locale,colorScheme,reducedMotion,width){
     assert.equal(await page.evaluate(()=>calls.filter(x=>x==='permission').length),0);
     await click('#permissionFix');
     assert.equal(await page.evaluate(()=>calls.filter(x=>x==='permission').length),1);
-    await click('#readAll');
-    assert.deepEqual(await ui('[data-seen]').evaluateAll(xs=>xs.map(x=>x.dataset.seen)),['id3']);
-    await click('#undoRead');assert.equal(await ui('[data-seen]').count(),3);
+    assert.equal(await ui('#readAll,#undoRead,[data-seen]').count(),0);
+    assert.equal(await ui('.done [data-uid]').count(),3);
     await ui('[data-ring]').focus();await page.evaluate(()=>window.finish());
     await ui('[data-uid=id0]:focus').waitFor();
     assert.equal(await ui('[data-ring]').count(),0);
@@ -102,7 +100,7 @@ async function run(){
   try{
     await check(browser,'zh-CN','light','no-preference',368);
     await check(browser,'en-US','dark','reduce',320);
-    console.log('PASS · popup chat overrides, clear scope, grouped answers, alerts, undo and live keyboard focus');
+    console.log('PASS · popup layout, clear scope, grouped answers, alerts and live keyboard focus');
   }finally{await browser.close()}
 }
 if(require.main===module)run().catch(error=>{console.error(error);process.exitCode=1});

@@ -4,43 +4,38 @@ const zh=/^zh/i.test(navigator.language),text=(cn,en)=>zh?cn:en;
 const dialog=by('dialog'),statusText=by('status'),retry=by('retry');
 const radios=[...document.querySelectorAll('main input[type=radio]')];
 const toggles=[...document.querySelectorAll('main input[role=switch]')];
-const steps=[...document.querySelectorAll('[data-step]')];
 if(!zh){
   document.documentElement.lang='en';
   document.title='Turndeck · Settings';
   for(const el of document.querySelectorAll('[data-en]'))el.textContent=el.dataset.en;
-  steps.forEach((el,i)=>el.setAttribute('aria-label',['Decrease size','Reset to 100%','Increase size'][i]));
   const copy={
     layoutHelp:'Open an existing chat and choose “Read by question” or use the extension icon. Select a question to read its answer. Drag the divider to resize. Choose “Restore conversation” under More to leave. Startup settings leave open pages alone. Start new chats in ChatGPT as usual.',
     inputHelp:'Start with one draft. Empty drafts count toward the limit. Send one draft at a time. When Enter adds a new line, use the send arrow to ask.',
     notificationHelp:'Alerts appear when you are away from an answer. Use the bell for individual answers. Pausing keeps statuses visible. Missed alerts are not replayed. Turndeck asks for browser permission only when you enable desktop notifications.',
     local:'Turndeck runs only on chatgpt.com and uses browser storage. Guest, temporary and private chats do not use regular long-term recovery. ChatGPT handles sending. After deleting the open chat, use “Clear this chat’s copy” if offered to remove only its local data.',
     retention:'Drafts in regular chats may include text and quotes. They are kept for 7 days after the last edit. Only attachment counts are saved. Add files again after reopening.',
-    policy:'When off, new and edited drafts stay on this page only. Editing a saved draft removes its old copy. Other drafts expire as scheduled. Turning this back on saves only new drafts.',
+    policy:'When off, new and edited drafts stay on this page only. Editing a saved draft removes its old copy. Other drafts expire as scheduled. When this is back on, unused empty editors also qualify on first use.',
     readingHelp:'Positions in regular chats are kept for 30 days. Turning this off stops saving and restoring positions. Existing records expire as scheduled.',
     scope:'Deleting a chat in ChatGPT may leave local copies. This clears the selected data for all accounts in this browser profile. Chats, open drafts and preferences are unaffected.',
     warning:'This cannot be undone. Open pages stop saving the cleared data. Copy important drafts before reloading.',
-    restore:'Reset the opening view, layout and draft limit. Enter will send. Alerts, local storage choices, individual chat settings and existing drafts stay as they are.',
-    feedbackHelp:'Only the text you enter will be copied. No chat, draft or account details are attached. Leave out private information.',
+    restore:'Resume the last view and reading position. Enter will send and the draft limit will be 3. Layout, alerts, local storage and drafts stay as they are.',
     recover:'Save important drafts, quotes and files separately. Check that Turndeck is enabled and allowed on chatgpt.com before refreshing. Update in the same folder and reload the extension. Disable or remove it in the browser’s extension manager. Local copies cannot be restored after removal.'
   };
   for(const [id,value] of Object.entries(copy))by(id).textContent=value;
 }
 const version=chrome.runtime.getManifest?.().version_name;
 if(version)by('version').textContent='Turndeck · '+text('版本 ','Version ')+version;
-by('percent').title=by('percent').getAttribute('aria-label');
 by('autoNotify').closest('label').title=by('notificationHelp').textContent;
-const defaults={startMode:'last',position:'last',mode:'single',width:'standard',scale:100,enter:'send',draftLimit:3};
+const defaults={startMode:'last',position:'last',enter:'send',draftLimit:3};
 let prefs,desktop=false,dirty=false,busy=false,pauseTimer,statusTimer,permissionRevision=0;
 let copies,readingCopies=false,savingCopies=false,copyRevision=0;
 const pending=[];
 function valid(data){
   return typeof data?.epoch==='string'&&typeof data.split==='boolean'&&
     toggles.every(el=>typeof data[el.name]==='boolean')&&
-    Number.isInteger(data.scale)&&data.scale>=80&&data.scale<=150&&
     Number.isSafeInteger(data.pauseUntil)&&data.pauseUntil>=-1&&data.pauseUntil<=8640000000000000&&
     Number.isInteger(data.draftLimit)&&
-    Object.keys(defaults).every(name=>name==='scale'||radios.some(el=>el.name===name&&el.value===String(data[name])));
+    Object.keys(defaults).every(name=>radios.some(el=>el.name===name&&el.value===String(data[name])));
 }
 function announce(message,kind){
   clearTimeout(statusTimer);
@@ -58,8 +53,7 @@ function updateAlerts(){
   const pause=paused(),left=prefs?.pauseUntil-Date.now();
   by('pauseState').hidden=!pause;
   by('permissionState').hidden=!prefs||pause||desktop;
-  by('testAlert').disabled=!prefs||pause;
-  by('testAlert').textContent=desktop?text('测试通知','Test notification'):text('测试页内提醒','Test in-page alert');
+  by('testAlert').hidden=by('testAlert').disabled=!prefs||pause||!desktop;
   if(!pause)return;
   const minutes=Math.ceil(left/60000);
   by('pauseMessage').textContent=left>0?
@@ -83,16 +77,7 @@ function render(){
   }
   for(const id of ['clear','reset','resume','allow'])by(id).disabled=!view||pending.length>0;
   renderCopies();
-  by('adjust').disabled=!view;
-  if(!view){
-    by('defaults').hidden=true;
-    by('adjust').setAttribute('aria-expanded','false');
-    by('limitHelp').hidden=true;
-  }
-  for(const el of steps)el.disabled=!view||changingEpoch||(+el.dataset.step<0&&view.scale<=80)||(+el.dataset.step>0&&view.scale>=150);
-  by('percent').textContent=view?view.scale+'%':'';
-  const selected=name=>radios.find(el=>el.name===name&&el.checked).nextElementSibling.textContent;
-  by('digest').textContent=view?[selected('mode'),selected('width'),view.scale+'%'].join(' · '):'';
+  if(!view)by('limitHelp').hidden=true;
   by('positionHint').hidden=!view||view.rememberReading||view.position!=='last';
   by('retained').hidden=!view||(view.enabled&&view.rememberReading);
   const sessionOnly=text('仅本页','This page only');
@@ -141,8 +126,7 @@ async function apply(op='status',patch){
       if(op==='preferences')announce(text('已保存','Saved'),'saved');
     }while(pending.length||dirty);
     if(focus===retry)focus=by('layout').querySelector(':checked');
-    if(focus?.disabled&&focus.matches('[data-step]'))focus=by('percent');
-    if(focus===by('resume')&&!paused())focus=by('testAlert');
+    if(focus===by('resume')&&!paused())focus=by(desktop?'testAlert':'allow');
     if(focus&&document.activeElement===document.body&&document.hasFocus()){
       focus.focus({preventScroll:true});
       focus.scrollIntoView({block:'nearest'});
@@ -171,11 +155,7 @@ for(const el of [...radios,...toggles])el.onchange=()=>{
   if(el.name==='draftLimit')by('limitHelp').hidden=value>=prefs.draftLimit;
   change({[el.name]:value});
 };
-for(const el of steps)el.onclick=()=>{
-  const delta=Number(el.dataset.step);
-  change({scale:delta?Math.min(150,Math.max(80,parseInt(by('percent').textContent,10)+delta)):100});
-};
-for(const id of ['adjust','guide']){
+for(const id of ['guide']){
   const trigger=by(id),panel=by(trigger.getAttribute('aria-controls'));
   trigger.onclick=()=>{
     panel.hidden=!panel.hidden;
@@ -219,16 +199,16 @@ by('testAlert').onclick=async()=>{
       return;
     }catch{desktop=false;updateAlerts()}
   }
-  announce(text('页内提醒测试 · 未发送桌面通知','In-page alert test · No desktop notification sent'));
+  announce(text('无法发送桌面通知，请检查权限。','Check desktop notification permissions.'));
 };
 
 const drafts=by('eraseDrafts'),reading=by('eraseReading'),historyBox=by('eraseHistory'),confirmButton=by('confirm');
 function openDialog(panel,title,action){
-  for(const name of ['erase','restore','report','copies'])by(name).hidden=name!==panel;
+  for(const name of ['erase','restore','copies'])by(name).hidden=name!==panel;
   by('dialogTitle').textContent=title;
   confirmButton.textContent=action;
   confirmButton.disabled=panel!=='restore';
-  by('cancel').textContent=panel==='report'?text('关闭','Close'):text('取消','Cancel');
+  by('cancel').textContent=text('取消','Cancel');
   dialog.showModal();
 }
 by('cancel').onclick=()=>dialog.close();
@@ -361,29 +341,14 @@ copyButton.onclick=()=>{
   };
 };
 by('reset').onclick=()=>{
-  openDialog('restore',text('恢复初始设置？','Restore defaults?'),text('恢复设置','Restore'));
+  openDialog('restore',text('恢复阅读与输入默认值？','Reset reading and input?'),text('恢复设置','Restore'));
   confirmButton.onclick=()=>{
     dialog.close();
     by('limitHelp').hidden=true;
     if(prefs)change(defaults);
   };
 };
-by('feedback').onclick=()=>{
-  const field=by('issue'),caption=text('复制反馈','Copy feedback');
-  field.value='';
-  openDialog('report',text('反馈问题','Report a problem'),caption);
-  field.focus();
-  field.oninput=()=>{confirmButton.disabled=!field.value.trim();confirmButton.textContent=caption};
-  confirmButton.onclick=async()=>{
-    try{
-      await navigator.clipboard.writeText(field.value.trim());
-      if(dialog.open&&!by('report').hidden)confirmButton.textContent=text('已复制','Copied');
-    }catch{
-      if(dialog.open&&!by('report').hidden){field.select();confirmButton.textContent=text('请手动复制','Copy manually')}
-    }
-  };
-};
-dialog.onclose=()=>{if(!dialog.open){by('issue').value='';confirmButton.onclick=null}};
+dialog.onclose=()=>{if(!dialog.open)confirmButton.onclick=null};
 
 // Hidden settings tabs must not receive every draft edit as a storage event.
 function onPreference(changes){

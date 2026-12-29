@@ -38,24 +38,24 @@ async function verifyStorage(){
   const mark=(extra={},tab)=>request('place',{at:clock,place,...extra},tab);
   const denied=async()=>{throw Error('interrupted storage')};
 
-  disk.set('readerOptions',{rememberReading:false,draftLimit:2});
+  disk.set('readerOptions',{rememberReading:false,draftLimit:2,titles:true});
   disk.set('split',true);
   restart();
   const initial=await admin('status');
   assert.deepEqual(initial,{draftLimit:2,rememberReading:false,enabled:true,epoch:'',split:true,
     startMode:'last',position:'last',width:'standard',scale:100,mode:'single',enter:'send',
-    autoNotify:false,attention:true,titles:false,pauseUntil:0});
+    autoNotify:false,attention:true,pauseUntil:0});
   assert.deepEqual(await request('reader-options'),initial);
   assert.equal(await request('view'),true);
   assert.equal(await request('activity'),undefined);
   for(const sender of [page,{url:getURL('options.html#spoof')},{...popup,tab:{incognito:true}},{...options,id:'other'}])
     assert.equal(await call(sender,{op:'preferences',patch:{titles:true}}),undefined);
   for(const patch of [{},{scale:79},{scale:151},{scale:100.4},{mode:'all'},{enter:'noop'},{title:true},
-    {pauseUntil:-2},{titles:1},{draftLimit:5},{enabled:false,epoch:''},{split:'true'},{noStore:false},{position:'any'}])
+    {pauseUntil:-2},{titles:1},{titles:true},{draftLimit:5},{enabled:false,epoch:''},{split:'true'},{noStore:false},{position:'any'}])
     assert.equal(await update(patch),null);
   assert.deepEqual(await admin('status'),initial);
   const change={scale:120,mode:'continuous',width:'wide',enter:'newline',autoNotify:true,
-    attention:false,titles:true,pauseUntil:-1,startMode:'native',position:'latest',rememberReading:true};
+    attention:false,pauseUntil:-1,startMode:'native',position:'latest',rememberReading:true};
   const result=await update(change);
   assert.deepEqual(result,{...initial,...change});
   assert.deepEqual(notices.at(-1),[1,{op:'reader-options',...result}]);
@@ -83,11 +83,16 @@ async function verifyStorage(){
   const {slot}=await request('context'),proof={epoch,slot};
   const preview=await request('context',{preview:true},2);
   await request('context',{scope:other},3);
-  const patch={mode:'single',width:'standard',scale:90};
+  const layout={mode:'single',width:'standard',scale:90};
+  const patch={noStore:false};
   const edit=(changes,extra={})=>request('conversation',{...proof,...extra,patch:changes});
   assert.equal(await edit(patch,{slot:'wrong'}),null);
   assert.equal(await edit(patch,{scope:other}),null);
   assert.equal(await edit({titles:true}),undefined);
+  assert.equal(await edit(layout),undefined);
+  assert.equal(await request('reader-layout',{patch:{enabled:false}}),undefined);
+  assert.equal((await request('reader-layout',{patch:layout})).scale,90);
+  assert.equal((await admin('status')).scale,90);
   assert.equal(await call({...page,tab:{id:1,incognito:true}},{op:'conversation',scope,key,...proof,patch}),undefined);
   assert.equal(await call({...page,url:'https://chatgpt.com/c/wrong-123'},{op:'conversation',scope,key,...proof,patch}),undefined);
   notices.length=0;
@@ -105,7 +110,8 @@ async function verifyStorage(){
   assert.equal(await save('stale',proof),false);
   assert.equal(await mark(pausedProof),false);
   assert.deepEqual((await request('context')).places,[]);
-  assert.deepEqual(await edit({reset:true},pausedProof),{noStore:true,revision:paused.revision});
+  assert.equal(await edit({reset:true},pausedProof),undefined);
+  assert.deepEqual((await request('context')).conversation,{noStore:true,revision:paused.revision});
   await save('private edit',pausedProof);
   assert.deepEqual((await request('read',pausedProof)).items,['untouched']);
   await request('save',{...pausedProof,items:[],ids:[]});
@@ -116,11 +122,32 @@ async function verifyStorage(){
   restart();
   assert.equal(await save('outdated',pausedProof),false);
   const current={...proof,revision};
+  const long='甲'.repeat(20000),until=clock+60000;
+  const quoted={text:'原句',prompt:'question',reply:'answer',part:1,start:12};
+  const baselineRows={...current,items:['',long,'乙'],ids:['blank','one','two'],expires:[until,until,until],
+    quotes:[1],pending:[1],files:[1,1],sources:[null,quoted,null]};
+  assert.equal(await request('save',baselineRows),true);
+  restart();
+  const moved={...current,items:['乙改',null],ids:['two','one'],expires:[until+1000,until],
+    quotes:[1],pending:[1],files:[1,1],sources:[null,null]};
+  assert.equal(await request('save',moved),true);
+  const resumed=await request('read',current);
+  assert.deepEqual(resumed.items,['乙改',long]);
+  assert.deepEqual(resumed.sources,[null,quoted]);
+  assert.deepEqual(resumed.files,[1,1]);
+  assert.deepEqual(resumed.pending,[1]);
+  for(const patch of [{expires:[until,until+1]},{ids:['two','missing']},{quotes:[]}]){
+    assert.equal(await request('save',{...moved,...patch}),'need-snapshot');
+    assert.deepEqual((await request('read',current)).items,['乙改',long]);
+  }
+  assert.equal(await request('save',{...moved,slot:'wrong'}),false);
+  assert.equal(await request('save',{...moved,items:[null,null],sources:undefined}),undefined);
+  console.log('PASS · cold reference resolution, reorder, quote, duplicate files, pending, wrong ID and revision');
   assert.equal(await save('active',current),true);
   assert.ok(!JSON.stringify(notices).includes('private edit'));
   assert.ok(!JSON.stringify([...disk]).includes('private edit'));
   assert.equal((await request('context')).places.length,1,'pausing did not clear the previous reading position');
-  console.log('PASS · scoped overrides, native preview, reset, per-chat opt-out and stale-write barriers');
+  console.log('PASS · global layout, native preview, retired overrides, per-chat opt-out and stale-write barriers');
 
   assert.equal(await save('unrelated',{scope:other,epoch},3),true);
   assert.equal(await mark({scope:other,epoch},3),true);
@@ -232,7 +259,7 @@ async function verifyStorage(){
   assert.equal(disk.has(guard),false,'late receipt must not recreate a cleared reservation');
   assert.equal(memory.has('tab.4.'+key),false);
   epoch=reset.epoch;
-  assert.equal((await clear('all')).scale,120);
+  assert.equal((await clear('all')).scale,90);
   assert.equal(disk.has('reading.'+scope),false);
   assert.equal(memory.has(flight),true);
   assert.equal(disk.get('readerOptions').draftLimit,4);

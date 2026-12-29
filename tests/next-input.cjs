@@ -106,12 +106,11 @@ module.exports=check=>{
       if(mode==='idle-review'){
         assert.equal(await r.locator('.check-delivery').count(),0);
         await p.reload();await require('./enter.cjs')(entry);
-        await d.press('Enter');
-        const review=r.locator('.check-delivery');
-        await review.waitFor();assert.deepEqual(await sent(),[]);
-        // A new edit invalidates the old unlock action. Unlock never clicks Send.
-        await d.fill('核实后的乙稿');assert.equal(await review.count(),0);
-        await d.press('Enter');await review.click();await p.waitForTimeout(180);
+        const review=r.locator('.flight-review');
+        await review.filter({hasText:/解除占用|Unlock/}).waitFor();assert.deepEqual(await sent(),[]);
+        // A new edit never hides the previous request's independent action.
+        await d.fill('核实后的乙稿');assert.equal(await review.count(),1);
+        await review.click();await p.waitForTimeout(180);
         assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'核实后的乙稿');
         await d.press('Enter');await wait(()=>fixture.pending);
         assert.deepEqual(await sent(),['核实后的乙稿']);return;
@@ -138,7 +137,7 @@ module.exports=check=>{
       await p.waitForTimeout(350);
       assert.equal(await d.inputValue(),'保留乙稿');assert.deepEqual(await sent(),[]);
       if(mode==='changed-id'){
-        await d.press('Enter');await r.locator('.check-delivery').click();
+        await r.locator('.flight-review').filter({hasText:/解除占用|Unlock/}).click();
         await p.waitForTimeout(180);assert.deepEqual(await sent(),[]);
       }
       await d.press('Enter');await wait(()=>fixture.pending);
@@ -200,6 +199,9 @@ module.exports=check=>{
   });
   for(const exit of ['close','navigate','history'])check('I126-owner-'+exit,async({p,d,open,sent,wait})=>{
     await open();const owner=await p.context().newPage();
+    const worker=p.context().serviceWorkers()[0];
+    const markers=()=>worker.evaluate(async()=>(await chrome.storage.session.getKeys()).filter(k=>k.startsWith('flight.')));
+    const prior=await markers();
     try{
       await owner.goto(p.url());const r=owner.locator('#turndeck-root');
       await require('./enter.cjs')(r.locator('.entry'));
@@ -212,6 +214,9 @@ module.exports=check=>{
       await p.waitForTimeout(900);await d.press('Enter');await p.waitForTimeout(850);
       assert.deepEqual(await sent(),[],'No end signal for the first question');
       assert.equal(await d.inputValue(),'乙稿');
+      // Other scenarios intentionally leave unresolved reservations.
+      const added=(await markers()).filter(key=>!prior.includes(key));
+      assert.equal(added.length,1);
       const other=await p.context().newPage();
       try{
         await other.goto(p.url()+'-separate');
@@ -229,8 +234,19 @@ module.exports=check=>{
         const body=list.lastElementChild.querySelector('.markdown');
         body.classList.remove('result-streaming');body.textContent='完成';
       },pair);
-      if(exit==='history')await p.evaluate(()=>{append('user','丙');append('assistant','已结束')});
-      await p.waitForTimeout(650);assert.deepEqual(await sent(),[]);
+      if(exit==='history')await p.evaluate(async()=>{
+        append('user','丙');append('assistant','已结束');
+        // Activation, network recovery and a later turn can land on top of
+        // the same receipt. No further user action should be necessary.
+        for(const type of ['online','pageshow','online']){
+          window.dispatchEvent(new Event(type));
+          await new Promise(ok=>requestAnimationFrame(()=>ok()));
+        }
+      });
+      await p.waitForFunction(()=>!document.querySelector('#turndeck-root').shadowRoot.querySelector('.flight-review'));
+      for(let i=0;i<60&&(await markers()).includes(added[0]);i++)await p.waitForTimeout(50);
+      assert.ok(!(await markers()).includes(added[0]),'No passive receipt');
+      assert.deepEqual(await sent(),[]);
       await d.press('Enter');await wait(()=>fixture.pending);
       assert.deepEqual(await sent(),['乙稿']);
     }finally{if(!owner.isClosed())await owner.close()}

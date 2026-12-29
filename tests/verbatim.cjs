@@ -1,6 +1,6 @@
 // Check literal data in both directions. All requests go to the local fixture.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
-  const root=p.locator('#turndeck-root'),fields=root.locator('textarea'),field=fields.first();
+  const root=p.locator('#turndeck-root'),fields=root.locator('.draft textarea'),field=fields.first();
   const enter=()=>require('./enter.cjs')(root.locator('.entry'));
   const sent=()=>p.evaluate(()=>fixture.sent);
   const sample='    if (x < 3) {  \n\n        return 4;\n    }  ';
@@ -29,12 +29,16 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
     if(reload){await p.reload();await enter();await original.waitFor()}
     assert.equal(await field.inputValue(),sample);
     assert.equal(await field.isEditable(),false);
-    assert.equal(await root.locator('.send:visible').count(),0);
+    assert.equal(await root.locator('.draft[data-original] .send:visible').count(),0);
+    const ordinary=root.locator('.draft:not([data-original])');
+    assert.equal(await ordinary.count(),1);
+    assert.equal(await ordinary.locator('textarea').inputValue(),'');
+    assert.equal(await ordinary.locator('.send').isEnabled(),false);
     await field.press('Enter');await field.press('Backspace');await p.waitForTimeout(125);
     assert.equal(await field.inputValue(),sample);
     assert.deepEqual(await sent(),reload?[]:[sample.trim()]);
   }
-  await root.locator('[data-td-add]').click();await fields.last().fill('继续写另一稿');
+  await fields.last().fill('继续写另一稿');
   await root.locator('.tools').first().hover();
   await root.locator('.remove').first().click();
   assert.equal(await original.count(),0);

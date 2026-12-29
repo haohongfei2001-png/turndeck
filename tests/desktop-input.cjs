@@ -2,7 +2,7 @@
 // requests, actual account markers or persisted user content.
 module.exports=async(p,url,other,assert,eventually)=>{
   await p.goto(url);
-  const ui=p.locator('#turndeck-root'),drafts=ui.locator('textarea');
+  const ui=p.locator('#turndeck-root'),drafts=ui.locator('.draft textarea');
   await p.evaluate(()=>{
     const form=document.querySelector('form'),native=form.querySelector('[contenteditable]');
     form.dataset.threadFindComposer='';native.dataset.composerMarkdown='';
