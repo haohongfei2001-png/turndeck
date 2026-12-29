@@ -207,6 +207,13 @@ test('the saved replay cannot use the next selection to confirm a one-frame answ
   assert.equal(a.picks[1].readableMs,26);
   state.frames.splice(-3,0,{at:140,readable:1});
   assert.equal(saved.report(steps,state).ok,true);
+  // Two samples on the planned clock do not give a late handler two frames.
+  const delayed=structuredClone(state);
+  delayed.events[1].at=130;delayed.events[1].handled=131;
+  const late=saved.report(steps,delayed),first=late.picks[0];
+  assert.deepEqual([first.plannedFrames,first.sourceFrames,first.opportunities,late.ok],[2,2,1,false]);
+  delayed.events[1].source=129;
+  assert.equal(saved.report(steps,delayed).picks[0].sourceFrames,1);
   const [old]=state.events.splice(0,1);old.at=141;state.events.splice(1,0,old);
   const b=saved.report(steps,state);
   assert.equal(b.inputsOK,false);assert.equal(b.picks[0].lateWheels,1);assert.equal(b.ok,false);

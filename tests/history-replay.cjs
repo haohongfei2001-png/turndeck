@@ -76,7 +76,12 @@ function report(steps,{events,frames}){
     // a synchronous DOM change or a late replacement.
     const samples=input?frames.filter(f=>f.at>=input.at&&f.at<until):[];
     const lateWheels=input?events.filter(e=>e.kind==='wheel'&&e.source<input.source&&e.at>input.at).length:0;
-    return {lateWheels,opportunities:samples.length,correctFrames:samples.filter(readable).length,
+    // Separate the clock budget from late input and actual presentation.
+    // Never count samples before dispatch toward the two correct frames.
+    const count=(from,to)=>frames.filter(f=>f.at>=from&&f.at<to).length;
+    const plannedFrames=next?count(start+s.at,start+next.at):null;
+    const sourceFrames=input&&replacement?count(input.source,limit):null;
+    return {lateWheels,plannedFrames,sourceFrames,opportunities:samples.length,correctFrames:samples.filter(readable).length,
       handlerMs:ms(input?.handled-input?.at),dispatchMs:ms(input?.at-input?.source),atReturn:input?.atReturn,
       target:s.target,actual:input?.id??0,top:input?.top,miss:!valid,superseded,
       plannedMs:ms(s.at),receivedMs:ms(input?.source-start),slow:!!shown&&shown.at-input.source>50,

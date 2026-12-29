@@ -1,7 +1,8 @@
 // Synthetic page controls exercise the native selection path and receipt.
 // No ChatGPT request, clipboard access or private API is involved.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
-  const root=p.locator('#turndeck-root'),draft=root.locator('textarea');
+  // Count actual drafts. The focused continuation owns no text or quote.
+  const root=p.locator('#turndeck-root'),draft=root.locator('.draft textarea');
   const chip=root.locator('.quote'),add=root.locator('[data-td-add]');
   const quote=p.locator('[data-testid=ask-chatgpt-button]');
   await p.goto(url);
@@ -47,6 +48,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await eventually(async()=>await draft.count()===1,'A not sent');
   await p.evaluate(()=>fixture.finish());
   assert.equal(await draft.first().inputValue(),'B');
+  assert.equal(await chip.count(),0);
+  assert.deepEqual(await p.evaluate(()=>[fixture.sent,fixture.actual]),[['这一步是怎么推导出来的？'],['月球上的白昼']]);
   assert.equal(await root.locator('.turn[aria-current=true]').innerText(),'从月球表面看，白天的天空也会亮吗？');
   await add.click();await draft.last().fill('C');
   assert.equal(await draft.last().locator('..').locator('.quote').count(),0);
