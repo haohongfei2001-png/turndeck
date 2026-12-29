@@ -23,7 +23,7 @@
   type ReaderOptions=Appearance&{draftLimit:number;rememberReading:boolean;enter:'send'|'newline';position:'last'|'latest'};
   type ReaderMessage={op:string;reason?:string;from?:string;token?:string;scope?:string;category?:string;conversation?:ConversationPrefs;
     patch?:ConversationPrefs&{reset?:boolean;clear?:string;includeHistory?:boolean};nonce?:string;action?:string;prompt?:string;reply?:string;state?:string;
-    available?:boolean;title?:string;uid?:string;seen?:boolean;deferred?:boolean};
+    available?:boolean;title?:string;uid?:string;seen?:boolean;deferred?:boolean;key?:string};
   type PolicyListener=(message:Policy&Partial<ReaderOptions>&ReaderMessage,
     sender:{id?:string;tab?:unknown;url?:string},respond:(reply:unknown)=>void)=>void;
   type Session = {id?:string; onMessage?:{addListener(fn:PolicyListener):void;removeListener(fn:PolicyListener):void}; sendMessage(message: unknown): Promise<unknown>};
@@ -1270,8 +1270,15 @@
       if(request===preferenceRequest)applyOptions(value);
     }catch{if(request===preferenceRequest)enterSends=false}
   }
-  const retentionChanged:PolicyListener=(msg,sender)=>{
+  const retentionChanged:PolicyListener=(msg,sender,respond)=>{
     if(disposed||sender.tab||sender.id!==extensionId)return;
+    if(msg?.op==='confirm-route'){
+      const root=conversation(),field=editor();
+      respond(!!extensionId&&!!scope&&scope===msg.scope&&key===msg.key&&key===route()&&
+        !privateTab&&!identifying&&account.startsWith('[')&&identity(key)===account&&
+        !!root&&!!field&&surface(root,field,key)&&(!active||main===root&&writerAudience===audience()));
+      return;
+    }
     if(msg?.op==='history-reset'){
       if(!msg.scope||msg.scope===scope){
         archive.pause(turns);
@@ -2231,7 +2238,7 @@
     // batch before the next one arrives. Reuse that input once, only
     // while the gesture is live and the site confirms another page.
     // Prediction never changes the rail offset or creates scroll debt.
-    const projected=Math.min(region.clientHeight*3,motion.speed*(historyLatency+50));
+    const projected=Math.min(region.clientHeight*3,motion.speed*(historyLatency+65));
     if(rail&&motion.last>page.started&&performance.now()-motion.last<80&&
        projected>=supplied&&nativeDistance(region)<=projected&&
        turns.slice(0,at).every(t=>t.promptId&&t.replyId&&t.assistant&&!t.shared&&!t.ambiguous)&&
@@ -2320,10 +2327,10 @@
     // next input interval and up to three paints for passive delivery,
     // native scroll dispatch and mounting a readable pair.
     const ahead=Math.ceil(motion.speed*(historyLatency+50+Math.min(60,interval))/row)*row;
-    // Composited wheel deltas can arrive after they already scrolled
-    // the rail. Re-arm prediction only once the reader has actually
-    // reached the new batch. Larger explicit movements still work.
-    const approach=motion.supplied&&distance+delta>=motion.supplied-1?0:ahead;
+    // A confirmed virtual prefix can be smaller than a single flick.
+    // Wait for fresh input, not for the preceding batch to be exhausted.
+    const explicit=rail&&turns[0]?.user.closest('[data-virtualized-turns-above=true]');
+    const approach=!explicit&&motion.supplied&&distance+delta>=motion.supplied-1?0:ahead;
     const lead=Math.max(Math.min(height*1.05,600),Math.min(height*3,approach));
     if(rail){
       railIntent=now+350;
@@ -4435,7 +4442,8 @@
   // The virtualizer can supply a provisional suffix before the saved pair,
   // and then an empty box before the answer. Publish selection and text in
   // one layout. A missing prefix must never block a readable fallback.
-  let resuming:{box:El;until:number;timer:number;layout?:ResizeObserver;heads:Set<string>}|undefined;
+  type ReadingWait={box:El;until:number;timer:number;layout?:ResizeObserver;heads:Set<string>;delivered?:number};
+  let resuming:ReadingWait|undefined;
   function publishReading(){
     if(!resuming)return;
     const {box,timer,layout}=resuming;
@@ -4457,17 +4465,25 @@
     target?.card.classList.remove('selected');
     // A busy renderer may deliver the deadline before the queued frame.
     // Reconcile an already mounted target before revealing the fallback.
-    const finish=(allowLayout=true)=>{
-      if(resuming?.box!==box)return;
+    const grace=180;
+    const finish=()=>{
+      if(resuming!==wait)return;
+      // A delayed scroll dispatch can leave almost no time for the site's
+      // first response. Share the existing layout allowance with that one
+      // confirmed delivery. Neither further scrolls nor pages reset it.
+      const now=performance.now(),end=wait.until+grace;
+      if(pendingTarget&&'bookmark' in pendingTarget&&wait.delivered!==undefined){
+        const remaining=Math.min(end,wait.delivered+grace)-now;
+        if(remaining>0){wait.timer=window.setTimeout(finish,remaining);return}
+      }
       if(refreshFrame&&!viewportRepair){cancelAnimationFrame(refreshFrame);refresh()}
-      if(resuming?.box!==box)return;
+      if(resuming!==wait)return;
       if(!pendingTarget&&!viewportRepair&&active){
         const view=turns[rows.get(selected)?.index??-1];
-        // The exact message is mounted, but its body can still be an empty
-        // shell. Give only that confirmed pair a single bounded layout wait.
-        if(allowLayout&&view?.id===selected&&view.replyId&&settling?.bookmark&&
+        // A confirmed pair may still be waiting for its native body.
+        if(now<end&&view?.id===selected&&view.replyId&&settling?.bookmark&&
            (!view.assistant?.offsetHeight||responseOf(view)!=='ready')){
-          resuming.timer=window.setTimeout(()=>finish(false),180);return;
+          wait.timer=window.setTimeout(finish,end-now);return;
         }
         restorePosition();
       }
@@ -4479,7 +4495,7 @@
     // hundred milliseconds after the scroll. This is a single deadline
     // for missing content, never restarted by a mutation or by progress.
     const limit=main?.hasAttribute('data-app-shell-main-surface')?1500:220;
-    resuming={box,until:performance.now()+limit,timer:window.setTimeout(finish,limit),
+    const wait:ReadingWait=resuming={box,until:performance.now()+limit,timer:window.setTimeout(finish,limit),
       heads:new Set([turns[0].promptId??''])};
   }
   function advancePrefix(){
@@ -4496,7 +4512,7 @@
     const wait=resuming;
     if(!wait||pending||viewportRepair||below(turns))return;
     if(main?.hasAttribute('data-app-shell-main-surface'))afterPrefixLayout(wait,turns[0]);
-    else requestBoundary(turns,'start');
+    else requestBoundary(turns,'start',false,()=>{if(resuming===wait)wait.delivered??=performance.now()});
   }
   function afterPrefixLayout(wait:NonNullable<typeof resuming>,head:Turn){
     // A native resize callback may still be pinning the previous offset.
@@ -5373,12 +5389,12 @@
   let viewportRepair:(()=>void)|undefined;
   let attemptedTail:string|undefined,lostTail:string|undefined;
   let probedViewport:{width:number;height:number}|undefined;
-  function requestBoundary(next:Turn[],edge:'start'|'end'='end',gesture=false){
+  function requestBoundary(next:Turn[],edge:'start'|'end'='end',gesture=false,delivered?:()=>void){
     if(nativeOpen||voice||!scroller||document.hidden||window.getSelection()?.isCollapsed===false)return;
     const current=next.find(x=>x.id===selected);
     if(current||offscreen&&gesture)viewportRepair=TurndeckReading.recoverViewport(current,scroller,()=>{
       viewportRepair=undefined;schedule();
-    },edge,continuous(),gesture);
+    },edge,continuous(),gesture,delivered);
   }
   // Require a continuous overlap of stable native identities. Neither the
   // number of elements nor a repeated question identifies a moving window.

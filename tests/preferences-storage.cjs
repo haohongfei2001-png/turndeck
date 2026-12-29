@@ -22,7 +22,7 @@ async function verifyStorage(){
     tabs:{onRemoved:{addListener(){}},async sendMessage(tab,msg){notices.push([tab,structuredClone(msg)])}}
   };
   const restart=()=>vm.runInNewContext(worker,{
-    chrome,crypto,Date:{now:()=>clock},importScripts:name=>assert.equal(name,'activity.js')
+    chrome,crypto,URL,Date:{now:()=>clock},importScripts:name=>assert.equal(name,'activity.js')
   });
   const call=(sender,message)=>new Promise(resolve=>{
     if(listen(structuredClone(message),{id:'unit',...sender},value=>resolve(structuredClone(value)))!==true)resolve(undefined);

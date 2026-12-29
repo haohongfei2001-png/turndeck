@@ -4,7 +4,7 @@ namespace TurndeckReading {
   type Answer={answers:HTMLElement[];assistant?:HTMLElement};
   // Ask the shell to mount one boundary while keeping the selected
   // native group at its screen coordinates. Never clone or reparent it.
-  export function recoverViewport(turn:Answer|undefined,scroll:HTMLElement,done:()=>void,edge:'start'|'end'='end',continuous=false,gesture=false){
+  export function recoverViewport(turn:Answer|undefined,scroll:HTMLElement,done:()=>void,edge:'start'|'end'='end',continuous=false,gesture=false,delivered?:()=>void){
     const wrapper=turn?.assistant?.closest<HTMLElement>('[data-virtualized-turn]');
     const group=continuous&&wrapper?.parentElement!==scroll?wrapper?.parentElement:wrapper;
     // The selected answer can be outside a verified sliding range. There
@@ -39,7 +39,7 @@ namespace TurndeckReading {
     // without waiting two more paints on a throttled tab. A tail probe still
     // preserves the currently visible group for both frames.
     function reached(){
-      if(scroll.scrollTop===end)window.setTimeout(restore,0);
+      if(scroll.scrollTop===end){delivered?.();window.setTimeout(restore,0)}
     }
     if(edge==='start')scroll.addEventListener('scroll',reached,{passive:true});
     function restore(){

@@ -11,11 +11,19 @@ function bootstrap(){
     async remove(keys){for(const key of [keys].flat())rows.delete(key)}
   }};
   let listener;
-  const notices=[];
+  const notices=[],checks=[];
+  let routeReply;
   self.chrome={
     runtime:{id:'unit',getURL:file=>'chrome-extension://unit/'+file,onMessage:{addListener(fn){listener=fn}}},
     storage:{local:map(),session:map()},tabs:{onRemoved:{addListener(){}},
-      async sendMessage(tab,msg){if(msg.op==='history-reset')notices.push([tab,msg])}}
+      async sendMessage(tab,msg,options){
+        if(msg.op==='history-reset')notices.push([tab,msg]);
+        if(msg.op==='confirm-route'){
+          checks.push([tab,msg,options]);
+          if(routeReply==='gone')throw Error('Document closed');
+          return routeReply;
+        }
+      }}
   };
   importScripts('/session.js');
   // A matching body from a second transaction can already belong to a
@@ -29,6 +37,10 @@ function bootstrap(){
     return tx;
   };
   self.onmessage=({data:{request,sender}})=>{
+    if(request.op==='route-checks'){
+      routeReply=request.next;
+      return postMessage(checks.splice(0));
+    }
     if(request.op==='notices')return postMessage(notices.splice(0));
     if(request.op==='accesses')return postMessage(accesses.splice(0));
     if(request.inject){
@@ -103,6 +115,35 @@ async function main(){
     }
     for(const bad of [{private:false},{scope:'b'.repeat(64)},{branch:''},{slot:'expired'},{epoch:'old'}]){
       assert.equal((await query('index',bad)).ok,false);
+    }
+    // After pushState Chromium can still report the document's initial
+    // URL. Only the exact sending document can attest its live route.
+    const documentId='00000000-0000-4000-8000-000000000001';
+    const spa={...sender,url:'https://chatgpt.com/c/previous',documentId};
+    const checks=next=>call({op:'route-checks',next},settings);
+    const expected=[[1,{op:'confirm-route',key,scope},{documentId}]];
+    const flight=(op,source=sender)=>call({...proof,op,token:'t'.repeat(36),prompt:'',after:'p1',reply:'a1',proof:''},source);
+    for(const action of ['index','flight-arm']){
+      const allowed=async source=>action==='index'?(await query('index',{},source))?.ok===true:
+        await flight(action,source)===true;
+      await checks(true);
+      assert.equal(await allowed(spa),true,action);
+      assert.deepEqual(await checks(true),expected,action);
+      if(action==='flight-arm')assert.equal(await flight('flight-end'),true);
+      for(const invalid of [{url:undefined},{documentId:undefined},{documentId:''},{documentLifecycle:'cached'},
+        {frameId:1},{id:'other'},
+        {tab:{id:1,incognito:true}},{origin:'https://other.invalid'},
+        {url:'https://other.invalid/c/previous'},{url:spa.url+'?temporary-chat=true'},
+        {url:sender.url+'?temporary-chat=true'}]){
+        assert.equal(await allowed({...spa,...invalid}),false,action);
+        assert.deepEqual(await checks(true),[],action);
+      }
+      for(const reply of [false,undefined,{ok:true},'true','gone']){
+        await checks(reply);
+        assert.equal(await allowed(spa),false,action);
+        assert.deepEqual(await checks(true),expected,action);
+      }
+      if(action==='flight-arm')assert.equal(await flight('flight-read'),false);
     }
     let {historyEpoch:token}=await query('index');
     assert.equal((await put(token,row(1),{...row(2),body:''})).ok,false);
