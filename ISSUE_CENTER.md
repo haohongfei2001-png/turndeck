@@ -121,7 +121,7 @@
 | I135 | [分栏与原生浏览](tests/next-input.cjs)均核对身份、确认与无关副本。[中断清除](tests/session.cjs)后旧写入无效，其他页不会被休眠页阻塞。 |
 | 多页与读点 | [稿组](tests/groups.cjs)核对空框不计数、浏览离站后另一页能取回、自动恢复未续期。Edge 连续浏览十条合成对话，编辑占用为零，当前浏览标识一条。 |
 | I139 | 1120 × 560 放入八件，旧包移除首件仍剩八件。修订后依次移除首、中、末件，核对剩余五件顺序、键盘焦点和零提交。切换对话期间关、开保存，附件仍在，存储没有文件名或内容。 |
-| I150、I151、I153 | [交接](tests/continuation.cjs)同时检查快照、下一句焦点、原生就绪与实收，未复现主线丢稿。保留原第四稿换行反例的滚动条件，按[三稿上限](TASK_CENTER.md#三稿上限与新建)用长稿复验，兼查快速切回和延迟滚动。 |
+| I150、I151、I153 | [交接](tests/continuation.cjs)同时检查快照、下一句焦点、原生就绪与实收，未复现主线丢稿。按[草稿上限](DESIGN_CENTER.md#草稿上限与新建)选 4 复验第四稿换行与滚动，兼查快速切回和延迟滚动。 |
 | 入口与退出 | [设置](tests/options-appearance.cjs)与[安装](tests/installed.cjs)核对超时重读、迟到回执、键盘焦点、明暗外观。只重读状态，清除不重放。[升级](tests/upgrade.cjs)核对原生可写、身份、两份草稿、读点及待补归属。 |
 
 未据此确认真实登录环境全部路径、合盖与回收中的发送、收回权限时的私稿保全、VoiceOver 实听或首次用户理解。性能和未变长稿的写入见[当前基线](TASK_CENTER.md#当前基线)。
@@ -365,7 +365,7 @@ TD-017 · [原生引用点击](tests/lifetime.cjs)曾在缩窗后失败一次。
 | <a name="td-i67"></a>[I67](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i67) | 原对话打不开就无法清除副本 | [groups](tests/groups.cjs) | 独立入口说明清除范围，核实删除及旧页不回写。 |
 | <a name="td-i69"></a>[I69](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i69) | 原生改写后无法接回旧稿 | [transfer](tests/transfer.cjs) | 撤销接回需求。往返只验两边未发内容独立及 I82、I83。 |
 | <a name="td-i70"></a>[I70](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i70) | 截图粘贴后只提交伴随文字 | [materials](tests/materials.cjs) | 每稿就地粘贴、拖放、选文件，在分栏一次提交图文。上传期间能改别稿，失败不漏发材料。仅拦截文字仍未满足。 |
-| <a name="td-i71"></a>[I71](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i71) | 旧稿失效引文重选落到最新稿 | [quotes](tests/quotes.cjs) | 重选只改原稿，普通新增才去最新可写稿。 |
+| <a name="td-i71"></a>[I71](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i71) | 旧稿失效引文重选落到最新稿 | [quotes](tests/quotes.cjs) | 重选只改原稿，普通新增按[当前编辑稿](DESIGN_CENTER.md#直接追问与原生引用)判断。 |
 | <a name="td-i72"></a>[I72](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i72) | 重开后未打开的新答标记消失 | [groups](tests/groups.cjs) | 取消跨重启未读还原。只验本页实际观察的新增内容，不推算离线变化。 |
 | <a name="td-i73"></a>[I73](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i73) | 查找过滤掉刚发问题，去向不明 | [reading](tests/reading.cjs) | 改验[原位查找](DESIGN_CENTER.md#原位查找)。输入或清空不隐藏、不重排。查无匹配时发问，新题照常追加，读点与查找词保持，授权和失败可处理。撤销筛选外提示断言。 |
 | <a name="td-i77"></a>[I77](https://github.com/haohongfei2001-png/turndeck/blob/1e3f062136388b678056185fe1753878c24a30c3/ISSUE_CENTER.md#td-i77) | 只有引文被当空稿，无法另写 | [quote-recovery](tests/quote-recovery.cjs) | 引文算内容，可再开稿，不推断可单独发送。 |
@@ -387,7 +387,7 @@ TD-017 · [原生引用点击](tests/lifetime.cjs)曾在缩窗后失败一次。
 | --- | --- | --- |
 | <a name="td-i110"></a>I110 | 唯一一稿按 Enter 或点箭头发送，送达后焦点停在容器。直接键入的首字没有进入空框。 | 不额外点击即可输入下一句。已改乙、选字或离开写稿区则不夺焦。生成中不提交，核对 [I68](#td-i68) 和 [I85](#td-i85)。 |
 | <a name="td-i111"></a>I111 | 三条长问开头相同，末尾分别要求处理引用、听写、附件。默认三行完全相同。 | 每条都保留原文开头，剩余空间展示差异或结尾。缩窄、查找、展开再收起都保住开头。全文、顺序和复制内容不变。 |
-| <a name="td-i112"></a>I112 | 在 60 轮对话中读第一答，发出下一问。原文保持在 660 px，点「下方有新回答」后新题仍在视野外。 | 分别测上方、下方和窄窗。点提示只让对应气泡可见，原题、原句和其他稿保留。再点气泡才切答。只露出气泡不清除新增标记。 |
+| <a name="td-i112"></a>I112 | 在 60 轮对话中读第一答，发出下一问。原文保持在 660 px，点「下方有新回答」后新题仍在视野外。 | 分别测上方、下方和窄窗。未点不切答。点提示一次就选中对应问题并读该答，保留其他稿，重选原题回到原句。仅露出气泡不清除新增标记。 |
 | <a name="td-i113"></a>I113 | 原生框有半句未发文字，进分栏写稿时发送键仍可用，回车后才拦下。 | 在点击前禁用发送，Enter 同样不提交。仍可编辑和查看原生内容。解除后不补发，核实 [I98](#td-i98) 的原稿仍可手动继续。 |
 
 <a name="td-i122"></a>**I122 · 回答结束后首次操作。** 第六版使用两稿，第一问送达后在第二稿接着写。网页结束生成到扩展下一次绘制之间，按钮仍禁用，立即按 Enter 无效。现在收到停止按钮或生成标志消失的信号就核对网页状态，恢复箭头与回车。用 [finish-key 和 delayed-button](tests/integration.cjs) 分别检查下一帧前、生成中和恢复后的操作。生成中按键不排队，原生框被占用时仍须拦住，恢复后一次手动提交只送达一稿。
@@ -449,7 +449,7 @@ TD-017 · [原生引用点击](tests/lifetime.cjs)曾在缩窗后失败一次。
 | <a name="td-i102"></a>I102 原生菜单显示已打开，实际落在屏幕外 | [desktop-input](tests/desktop-input.cjs) 检查祖先有位移、菜单异步打开时的锚点，网页上实查菜单位置与点击命中。 |
 | <a name="td-i103"></a>I103 录音控件被挡、启动停留在准备阶段或把语音按钮当成发送 | [dictation](tests/dictation.cjs) 和 [materials](tests/materials.cjs) 复现登录页从启动到听写再直接空闲的过程，分栏不应提前退出。核对取消、迟到转写、撤销及输入冲突。甲发起后继续写乙，结果只进甲，不发任何一稿。 |
 | 网页按钮与「更多」重叠，缩窗导致菜单焦点丢失 | 实点原生引用只执行一次，不触发扩展菜单。可见菜单项变化时键盘仍可继续选择。 |
-| 短窗同时查找、多行输入和用配置时裁切发送键 | 在[precision](tests/precision.cjs)下核对一两稿、三稿满额及更长输入。长配置可换行，正文滚动时发送键仍可实点且不遮字。 |
+| 短窗同时查找、多行输入和用配置时裁切发送键 | 在[precision](tests/precision.cjs)下核对一两稿、默认三稿和四稿满额及更长输入。长配置可换行，正文滚动时发送键仍可实点且不遮字。 |
 
 ## 早期回归
 
