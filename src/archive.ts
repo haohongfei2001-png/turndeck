@@ -189,6 +189,14 @@ namespace TurndeckArchive {
         nav.scrollTop=scroll+(top(anchor)-before);
       }
     }
+    let mountedFrom=0,mountedTo=0;
+    function uncovered(){
+      if(!items.length||!box.isConnected)return false;
+      const rail=nav.getBoundingClientRect(),y=rail.top-box.getBoundingClientRect().top;
+      if(y>=top(items.length)||y+rail.height<=0)return false;
+      return (mountedFrom>0&&y<top(mountedFrom))||
+        (mountedTo<items.length&&y+rail.height>top(mountedTo));
+    }
     function paint(selected:string,ahead:number,query?:RegExp){
       if(!box.isConnected||!items.length||!nav.clientWidth)return;
       const view=nav.getBoundingClientRect(),y=view.top-box.getBoundingClientRect().top;
@@ -221,7 +229,6 @@ namespace TurndeckArchive {
           if(expanded.has(item.version))h.expand(view,true);
           view.row.title=item.question;
           view.row.onfocus=view.row.onpointerenter=()=>focus(item);
-          box.append(view.card);
           cell={item,view};measure.push(cell);
         }else if(cell.view.index!==i){
           cell.view.index=i;cell.view.measured=0;measure.push(cell);
@@ -237,6 +244,14 @@ namespace TurndeckArchive {
         keep.set(item.prompt,cell);
       }
       for(const [id,cell] of buttons)if(!keep.has(id))cell.view.card.remove();
+      // Insert predecessors before retained buttons. Appending them would
+      // invert keyboard and assistive reading order after an upward flick.
+      let cursor=box.firstElementChild;
+      for(const {view} of keep.values()){
+        if(view.card===cursor)cursor=cursor.nextElementSibling;
+        else box.insertBefore(view.card,cursor);
+      }
+      mountedFrom=from;mountedTo=to;
       buttons=keep;arrange();fit(measure);
     }
     function set(list:Meta[]){
@@ -244,7 +259,9 @@ namespace TurndeckArchive {
         box.remove();box.replaceChildren();buttons.clear();heights.clear();expanded.clear();
         items=[];sums=new Float64Array(1);return;
       }
+      if(box.isConnected&&items.length===list.length&&list.every((item,i)=>item===items[i]))return;
       if(!items.length)geometry();
+      mountedFrom=mountedTo=0;
       items=list;sums=new Float64Array(list.length+1);
       if(heights.size||expanded.size){
         const keys=new Set(items.map(m=>m.version));
@@ -272,7 +289,7 @@ namespace TurndeckArchive {
       if(i<0)return;
       nav.scrollTop+=box.getBoundingClientRect().top-nav.getBoundingClientRect().top+top(i)-nav.clientHeight/2;
     }
-    return {box,set,paint,reveal,resize,get items(){return items},get step(){return step},get height(){return top(items.length)}};
+    return {box,set,paint,uncovered,reveal,resize,get items(){return items},get step(){return step},get height(){return top(items.length)}};
   }
   export function create(nav:HTMLElement,root:ShadowRoot,h:Hooks){
     const host=root.host;
@@ -433,7 +450,8 @@ namespace TurndeckArchive {
       if(!access||draw)return;
       draw=requestAnimationFrame(()=>{draw=0;paint()});
     }
-    nav.addEventListener('scroll',redraw,{passive:true});
+    function scrolled(){if(nav.scrollTop!==lastScroll)redraw()}
+    nav.addEventListener('scroll',scrolled,{passive:true});
     const sizes=new ResizeObserver(()=>{head.resize();tail.resize();layout();redraw()});sizes.observe(nav);
     function dismiss(){
       choice++;requested=undefined;releaseDisplay();
@@ -769,15 +787,12 @@ namespace TurndeckArchive {
       (side==='prev'?head:tail).reveal(m.prompt);
       select(m,side,positions.get(m.version)?.y??0,false,body?search:undefined);
     }
-    // At a hard stop the next pointer hit can precede the scroll event.
-    // Mount the boundary now. Keep ordinary scrolling frame-coalesced.
-    function mountEdge(up:boolean){
-      const rail=up?head:tail;
-      if(rail.box.isConnected&&rail.items.length)paint();
-    }
-    return {refresh,invalidate,dismiss,reset,pause,hits,find,layout,place,mountEdge,
+    // A pointer can land before scroll dispatch anywhere on the rail. Only
+    // break frame coalescing when the visible span has outrun real buttons.
+    function ensureVisible(){if(head.uncovered()||tail.uncovered())paint()}
+    return {refresh,invalidate,dismiss,reset,pause,hits,find,layout,place,ensureVisible,
       get showing(){return !!chosen},get selecting(){return !!requested},get prefix(){return head.box.isConnected?1:0},
       get end(){return tail.box.isConnected?tail.box:null},
-      dispose(){reset();sizes.disconnect();nav.removeEventListener('scroll',redraw)}};
+      dispose(){reset();sizes.disconnect();nav.removeEventListener('scroll',scrolled)}};
   }
 }

@@ -38,6 +38,45 @@ function summary(series){
     return [sorted[9],sorted[18],sorted[19]].map(n=>+n.toFixed(1));
   });
 }
+async function delayedWriter(dir,errors,late=false){
+  const ctx=await launch(dir);
+  try{
+    await options(ctx);
+    const worker=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
+    await worker.evaluate(late=>{
+      const original=metadata;
+      metadata=async (tab,message)=>{
+        // In the late case the reader opens before it learns the bookmark.
+        // Both cases then hold the actual writer queue until the body is shown.
+        if(message.op==='context'){
+          if(late&&message.preview&&!self.releasePreview)
+            await new Promise(done=>{self.releasePreview=done});
+          if(!message.preview&&!self.releaseWriter)
+            await new Promise(done=>{self.releaseWriter=done});
+        }
+        return original(tab,message);
+      };
+    },late);
+    const p=await ctx.newPage();
+    p.setDefaultTimeout(6000);
+    p.on('pageerror',e=>errors.push(e.message));
+    await p.addInitScript(install,{first:total-tail+1,total,resuming:true});
+    await p.goto(url);
+    const root=p.locator('#turndeck-root'),draft=root.locator('.draft textarea');
+    await require('./enter.cjs')(root.locator('.entry'));
+    if(late)await worker.evaluate(()=>self.releasePreview());
+    await draft.waitFor();
+    assert.ok(await worker.evaluate(()=>typeof self.releaseWriter==='function'));
+    await p.waitForFunction(()=>probe.shown>0);
+    await draft.fill('此时新写');
+    await worker.evaluate(()=>self.releaseWriter());
+    await draft.nth(1).waitFor({state:'attached'});
+    assert.deepEqual(await draft.evaluateAll(els=>els.map(el=>el.value)),['此时新写','此前未发']);
+    assert.equal(await root.locator('.saved-answer[data-prompt=p1] p').innerText(),'回答 1');
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS - first saved answer before draft claim, both drafts retained',late?'late preview':'ordinary preview');
+  }finally{await ctx.close()}
+}
 async function preempt(dir,errors){
   const ctx=await launch(dir);
   try{
@@ -196,13 +235,14 @@ async function parallel(dir,errors){
   }finally{await ctx.close()}
 }
 async function main(){
-  const tests={race:preempt,clear:(d,e)=>reopen(d,e,true),warm:(d,e)=>resume(d,e,true),cold:(d,e)=>resume(d,e,false),parallel};
+  const tests={writer:delayedWriter,late:(d,e)=>delayedWriter(d,e,true),race:preempt,clear:(d,e)=>reopen(d,e,true),warm:(d,e)=>resume(d,e,true),cold:(d,e)=>resume(d,e,false),parallel};
   const names=process.argv.slice(2).filter(arg=>arg!=='--raw');
   for(const name of names.length?names:Object.keys(tests)){
     assert.ok(Object.hasOwn(tests,name),'Unknown test '+name);
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-history-')),errors=[];
     try{
-      await populate(dir,errors,name==='warm'||name==='cold');
+      const writer=name==='writer'||name==='late';
+      await populate(dir,errors,writer||name==='warm'||name==='cold',writer?'此前未发':undefined);
       await tests[name](dir,errors);
       assert.deepEqual(errors,[]);
     }finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})}

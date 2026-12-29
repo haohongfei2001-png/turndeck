@@ -131,7 +131,7 @@ function centerShort(nav,n,count=total-tail){
     return [probe.clicks.length,at];
   },{n,count});
 }
-async function populate(dir,errors,bookmark=false){
+async function populate(dir,errors,bookmark=false,draft){
   const ctx=await launch(dir);
   try{
     const settings=await options(ctx);
@@ -151,6 +151,7 @@ async function populate(dir,errors,bookmark=false){
     assert.equal(stored.count,total,'A completed prompt and answer must commit as a pair');
     assert.ok(stored.used>0);
     assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    if(draft)await p.locator('#turndeck-root .draft textarea').fill(draft);
     if(bookmark){
       await p.locator('#turndeck-root .turn').first().click();
       await p.waitForFunction(()=>document.querySelector('[data-td-answer] .markdown p')?.textContent==='回答 1');

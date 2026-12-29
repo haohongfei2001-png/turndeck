@@ -763,7 +763,7 @@
   let lateContext:Promise<void>|undefined;
   const detachedGroups=new Map<string,Draft[]>();
   function recoveryId(){return {scope,key,slot:draftSlot,epoch:recoveryEpoch,revision:localPrefs.revision}}
-  function useContext(data:RecoveryContext){
+  function useContext(data:RecoveryContext,refreshArchive=true){
     if(recoveryEpoch!==data.epoch){
       clearedLease=false;
       parked.clear();
@@ -773,7 +773,7 @@
     if(data.slot)clearedLease=false;
     draftSlot=data.slot;previewToken=data.token||'';recoveryEpoch=data.epoch;globalSave=data.enabled;adapt(data.conversation||{});
     if(data.places&&rememberReading)bookmarks=data.places;
-    if(active)archive.refresh(turns,busy);
+    if(active&&refreshArchive)archive.refresh(turns,busy);
   }
   let groupRequest=0;
   async function offerGroups(){
@@ -2238,9 +2238,11 @@
     // batch before the next one arrives. Reuse that input once, only
     // while the gesture is live and the site confirms another page.
     // Prediction never changes the rail offset or creates scroll debt.
+    // The gesture may have spent most of this page while the host was
+    // loading it. Compare the projection with what is still ahead.
     const projected=Math.min(region.clientHeight*3,motion.speed*(historyLatency+65));
     if(rail&&motion.last>page.started&&performance.now()-motion.last<80&&
-       projected>=supplied&&nativeDistance(region)<=projected&&
+       projected>0&&nativeDistance(region)<=projected&&
        turns.slice(0,at).every(t=>t.promptId&&t.replyId&&t.assistant&&!t.shared&&!t.ambiguous)&&
        !historyControl&&head.virtualized&&head.user.closest('[data-virtualized-turns-above=true]')){
       requestEarlier('rail');
@@ -2337,7 +2339,12 @@
     // Wait for fresh input, not for the preceding batch to be exhausted.
     const explicit=rail&&turns[0]?.user.closest('[data-virtualized-turns-above=true]');
     const approach=!explicit&&motion.supplied&&distance+delta>=motion.supplied-1?0:ahead;
-    const lead=Math.max(Math.min(height*1.05,600),Math.min(height*3,approach));
+    // A first pixel-wheel packet has no timing sample yet. At a declared
+    // virtual boundary reserve one more such packet beyond the normal
+    // lead. This only arms one page, never extra travel or a retry.
+    const base=Math.min(height*1.05,600);
+    const first=explicit&&!historyControl&&pixel&&fresh?base+Math.min(height,-delta):0;
+    const lead=Math.max(base,Math.min(height*3,Math.max(first,approach)));
     if(rail){
       railIntent=now+350;
       // A later wheel packet can both trigger the next page and cross
@@ -4056,7 +4063,7 @@
     const target=Math.max(0,Math.min(max,top+event.deltaY+wheelFraction));
     nav.scrollTop=target;
     wheelTop=nav.scrollTop;wheelFraction=target-wheelTop;
-    if(top!==wheelTop&&(wheelTop===0||wheelTop===max))archive.mountEdge(wheelTop===0);
+    if(top!==wheelTop)archive.ensureVisible();
   },{passive:false});
   function createCard(id:string,index:number,saved?:{select:()=>void;resize:()=>void}):Card {
     const card=create('div','card');
@@ -4931,6 +4938,16 @@
       })]);
     }finally{clearTimeout(timer)}
   }
+  function metadataReady(){
+    // A confirmed automatic reopen can start the local read in this task.
+    // The normal refresh still checks the current route, selection and writer.
+    if(!active&&mayResume&&preferSplit&&viewReady&&!identifying&&!document.hidden&&!disposed){
+      queueMicrotask(()=>{
+        if(disposed)return;
+        cancelAnimationFrame(refreshFrame);refresh();
+      });
+    }else schedule();
+  }
   async function view(split?:boolean){
     const revision=++viewRevision;
     if(split!==undefined)preferSplit=split;
@@ -4944,11 +4961,11 @@
         void request.then(value=>{
           if(revision!==viewRevision||disposed||typeof value!=='boolean')return;
           preferSplit=value;
-          if(!active&&mayResume&&value)schedule();
+          if(!active&&mayResume&&value)metadataReady();
         }).catch(()=>{});
       }
     }catch{/* Continue in this tab when the browser storage is unavailable. */}
-    if(revision===viewRevision&&!disposed){viewReady=true;schedule()}
+    if(revision===viewRevision&&!disposed){viewReady=true;metadataReady()}
   }
   // Read only explicit account markers, never display names, message text,
   // cookies or session credentials. An unidentifiable account is page-only.
@@ -5001,7 +5018,10 @@
   // Register after cancelling any *previous* viewport repair. An upward
   // key must not immediately restore the offset it has just requested.
   document.addEventListener('wheel',event=>{
-    if(event.ctrlKey||event.shiftKey||Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
+    if(event.ctrlKey||event.shiftKey||event.metaKey||event.altKey||Math.abs(event.deltaX)>=Math.abs(event.deltaY)){
+      if(event.isTrusted&&(event.deltaX||event.deltaY))cancelHistoryIntent();
+      return;
+    }
     const region=historyRegion(event);
     if(region)upward(region,event.deltaY*(event.deltaMode===1?18:event.deltaMode===2?region.clientHeight:1),
       event.deltaMode===WheelEvent.DOM_DELTA_PIXEL,event.timeStamp);
@@ -5009,14 +5029,17 @@
   },{...listen,capture:true,passive:true});
   document.addEventListener('touchstart',event=>{touchY=event.touches[0]?.clientY??0},{...listen,capture:true,passive:true});
   document.addEventListener('touchmove',event=>{
-    if(event.touches.length!==1)return;
+    if(event.touches.length!==1){if(event.isTrusted)cancelHistoryIntent();return}
     const y=event.touches[0].clientY,region=historyRegion(event);
     if(region)upward(region,touchY-y);
     else if(event.isTrusted&&touchY!==y)cancelHistoryIntent();
     touchY=y;
   },{...listen,capture:true,passive:true});
   document.addEventListener('keydown',event=>{
-    if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!['Home','PageUp','ArrowUp','End','PageDown','ArrowDown'].includes(event.key))return;
+    if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!['Home','PageUp','ArrowUp','End','PageDown','ArrowDown'].includes(event.key)){
+      if(event.isTrusted)cancelHistoryIntent();
+      return;
+    }
     const region=historyRegion(event);
     const direction=['Home','PageUp','ArrowUp'].includes(event.key)?-1:1;
     if(region)upward(region,direction*(event.key.startsWith('Page')?region.clientHeight:event.key.startsWith('Arrow')?40:region.scrollHeight));
@@ -5055,7 +5078,9 @@
         // can still supply its lease, without undoing a later user choice.
         lateContext=request.then(data=>{
           if(disposed||epoch!==scopeEpoch||key!==route()||identity(key)!==account||!(data?.slot||data?.token)||draftSlot)return;
-          useContext(data);
+          // The late preview also needs the requested pair in its first
+          // index read, before draft recovery can occupy the writer queue.
+          useContext(data,false);
           if(!active)return;
           for(const d of drafts)describeRetention(d.input,d.pageOnly);
           const last=startLatest?undefined:bookmarks[0];
@@ -5076,11 +5101,12 @@
             pendingTarget={bookmark:last};awaitReading();
             startPrefix();
           }
+          archive.refresh(turns,busy);
           renderTurns();if(!resume)saveLater();
         }).catch(()=>{});
       }
     }finally{
-      if(epoch===scopeEpoch){identifying=false;schedule()}
+      if(epoch===scopeEpoch){identifying=false;metadataReady()}
     }
   }
   let scopeEpoch=0,identifying=false;
@@ -5088,12 +5114,14 @@
   // Opening the same untouched page should not quantize a text anchor
   // again. Only re-sample after the native reading position has moved.
   let followOriginal=false,originalOffset=0,originalWindow=0;
-  function open(automatic=false){
+  function open(automatic?:{root:El;snapshot:Turn[]}){
     if(active||disposed)return;
     const e=editor();
     main=conversation();
     if(!main||!e||dictating(e)||!account||identity(key)!==account||!surface(main,e,key,true)){entry.hidden=true;return}
-    const next=collect(main);
+    // Only the synchronous automatic path has just read this same native root.
+    // A manual open or a replaced transcript always needs a fresh scan.
+    const next=automatic?.root===main?automatic.snapshot:collect(main);
     if(!next.length) {
       entry.hidden=true;
       return;
@@ -5162,12 +5190,18 @@
     entry.hidden=true;sendNotice.textContent='';
     busy=streaming();syncWaiting();watchReply();
     if(writerAudience==='pending')beginAudience();
+    // For a missing bookmark, let the verified read-only preview request
+    // its index before the writer claims a draft group on the same queue.
+    if(omitted){
+      pendingTarget={bookmark:last};
+      archive.refresh(turns,busy);
+    }
     syncAudience();
     for(const d of drafts)size(d.input);
     selected='';
     const deferred=pendingTarget;
     choose(initial.id,!omitted&&(!automatic||!resumed));
-    if(omitted){pendingTarget={bookmark:last};awaitReading()}
+    if(omitted){pendingTarget=deferred;awaitReading()}
     else if(direct&&!explicit)pendingTarget={link:direct};
     else if(automatic&&!explicit)pendingTarget=deferred;
     resolveTarget();
@@ -5185,7 +5219,7 @@
     updateControls();
     syncNative();
     if(omitted)startPrefix();
-    archive.refresh(turns,busy);
+    else archive.refresh(turns,busy);
 
   }
   // Print the verified native message nodes in place. Never copy the whole
@@ -5509,26 +5543,25 @@
         if(!e)return;
         if(!viewReady||identifying){entry.hidden=true;return}
         entry.hidden=!layout(m)||!$(receivedFile+',[data-user-message-bubble],[data-message-author-role="user"],[data-message-role="user"],[data-turn="user"]',m);
-        if(!entry.hidden){
-          const snapshot=collect(m);
-          observeReplies(snapshot);
-          if(!snapshot.length){entry.hidden=true;return}
-          if(lostTail&&!snapshot.some(t=>t.promptId===lostTail&&!t.ambiguous)){
-            const prior=turns.find(t=>t.id===selected);
-            if(!mayResume||!prior?.promptId||!prior.replyId||!middleRange(snapshot,true)||
-               !snapshot.some(t=>t.promptId===prior.promptId&&t.replyId===prior.replyId&&t.question===prior.question)){
-              entry.hidden=true;return;
-            }
-          }else lostTail=undefined;
-        }
-        if(!entry.hidden&&mayResume&&preferSplit){
+        if(entry.hidden)return;
+        const snapshot=collect(m);
+        observeReplies(snapshot);
+        if(!snapshot.length){entry.hidden=true;return}
+        if(lostTail&&!snapshot.some(t=>t.promptId===lostTail&&!t.ambiguous)){
+          const prior=turns.find(t=>t.id===selected);
+          if(!mayResume||!prior?.promptId||!prior.replyId||!middleRange(snapshot,true)||
+             !snapshot.some(t=>t.promptId===prior.promptId&&t.replyId===prior.replyId&&t.question===prior.question)){
+            entry.hidden=true;return;
+          }
+        }else lostTail=undefined;
+        if(mayResume&&preferSplit){
           const focused=document.activeElement;
           const writing=focused instanceof HTMLElement && (focused.isContentEditable ||
             focused.matches('textarea,input,[role="textbox"]'));
           if(!writing&&window.getSelection()?.isCollapsed!==false&&!occupied(e)&&!nativeQuote(e)&&!$('dialog[open],[aria-modal="true"]')){
             mayResume=false;
             const field=suspendedInput;cancelResumeFocus();
-            open(true);
+            open({root:m,snapshot});
             if(active&&field?.isConnected&&!field.readOnly&&document.activeElement===document.body){
               if(narrow&&!compactWriting)setWriter(true);
               if(active&&visible(field))field.focus({preventScroll:true});

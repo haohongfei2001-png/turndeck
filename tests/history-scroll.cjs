@@ -244,7 +244,7 @@ module.exports=check=>{
     });
     await p.waitForFunction(n=>document.querySelectorAll('[data-td-answer]').length===n,count);
   }
-  for(const mode of ['burst','short','reverse','leave','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
+  for(const mode of ['burst','short','reverse','leave','edit','horizontal','first','carry','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
     const initial=mode==='short'?2:45,reader=mode.startsWith('reader');
     const several=mode==='burst'||mode==='short'||mode==='reader',exact=mode==='reader-exact';
     await p.addInitScript(initial=>document.addEventListener('DOMContentLoaded',()=>{
@@ -278,14 +278,45 @@ module.exports=check=>{
     await (reader?cards.first():cards.last()).click();await d.fill('翻阅不影响编辑');
     if(reader){await continuous(p,initial);await frame(p)}
     const region=reader?p.locator('#scroll'):nav;
-    await region.evaluate((n,pace)=>n.scrollTop=pace?n.clientHeight*1.65:0,mode==='pace'||mode==='cross');await frame(p);
+    if(mode==='carry')await p.evaluate(()=>document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true');
+    if(mode==='first')await region.evaluate(n=>{
+      document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true';
+      n.scrollTop=Math.round(Math.min(n.clientHeight*1.05,600)+n.clientHeight*.65);
+    });
+    else await region.evaluate((n,pace)=>n.scrollTop=pace?n.clientHeight*1.65:0,mode==='pace'||mode==='cross');
+    await frame(p);
     const box=await region.boundingBox();await p.mouse.move(box.x+box.width*.5,box.y+box.height*.4);
     const supplied=await region.evaluate((el,hold)=>{
       fixture.armed=true;fixture.hold=hold;
       const groups=el.querySelectorAll('[data-virtualized-turn]');
       return hold?groups[3].getBoundingClientRect().top-groups[0].getBoundingClientRect().top:0;
     },exact);
-    if(mode==='cross'){
+    if(mode==='first'){
+      // A second packet this size would already reach the normal lead.
+      // The first should prepare one page, without waiting for a second.
+      await p.mouse.wheel(0,-Math.round(box.height*.4));
+      await wait(()=>!!fixture.release);
+      assert.ok(await nav.evaluate(n=>n.scrollTop>Math.min(n.clientHeight*1.05,600)));
+    }else if(mode==='carry'){
+      // A decelerating flick reaches the end of the supplied batch.
+      // Its last few pixels predict crossing the remaining gap, without
+      // enough speed to cover a second full batch. Release on the actual
+      // wheel event so a slow test driver cannot change the stop time.
+      await p.mouse.wheel(0,-130);await wait(()=>!!fixture.release);
+      const stride=await nav.evaluate(n=>{
+        const cards=n.querySelectorAll('.turn');
+        let left=Math.round(cards[3].getBoundingClientRect().top-cards[0].getBoundingClientRect().top);
+        n.addEventListener('wheel',event=>{
+          if(!event.isTrusted)return;
+          left+=event.deltaY;
+          if(!left){fixture.release();fixture.spent=true}
+        },{passive:true});
+        return left;
+      });
+      await p.mouse.wheel(0,-stride+16);
+      for(let i=0;i<8;i++)await p.mouse.wheel(0,-2);
+      await wait(()=>fixture.spent);
+    }else if(mode==='cross'){
       // The second packet both requests a page and crosses zero. Its
       // unconsumed distance belongs to that page even if no third packet comes.
       const top=await nav.evaluate(n=>n.scrollTop);
@@ -309,13 +340,18 @@ module.exports=check=>{
         await d.evaluate(n=>n.addEventListener('wheel',e=>{if(e.isTrusted&&e.deltaY>0)fixture.left=true},{passive:true}));
         await d.hover();await p.mouse.wheel(0,110);await wait(()=>fixture.left);
       }
+      if(mode==='edit')await p.keyboard.press('ArrowLeft');
+      if(mode==='horizontal'){
+        await nav.evaluate(n=>n.addEventListener('wheel',e=>{if(e.isTrusted&&e.deltaX)fixture.side=true},{passive:true}));
+        await p.mouse.wheel(110,0);await wait(()=>fixture.side);
+      }
       if(mode==='pick')await cards.nth(1).click();
       if(mode==='limit'||mode==='reader-limit')await p.evaluate(()=>{
         const alert=document.createElement('div');alert.setAttribute('role','alert');
         alert.textContent='HTTP 429 · Too many requests';document.querySelector('main').append(alert);
       });
     }
-    await p.evaluate(()=>fixture.release());
+    if(mode!=='carry')await p.evaluate(()=>fixture.release());
     if(exact){
       // When the new page exactly consumes the extra wheel distance
       // the native request at zero must still own the next input.
@@ -329,11 +365,11 @@ module.exports=check=>{
     const count=await p.evaluate(()=>fixture.requests);
     if(several){
       assert.ok(count<10,'A finite burst cannot authorize crawling through every remaining page');
-    }else assert.equal(count,exact?2:1);
+    }else assert.equal(count,exact||mode==='carry'?2:1);
     await p.waitForTimeout(210);
     assert.deepEqual(await p.evaluate(()=>[fixture.requests,fixture.overlap]),[count,0]);
     assert.equal(await cards.count(),initial+3*count);
-    if(mode==='cross'||mode==='leave'){
+    if(['cross','leave','edit','horizontal'].includes(mode)){
       const moved=await nav.evaluate(n=>{
         const cards=n.querySelectorAll('.turn');
         return cards[3].getBoundingClientRect().top-cards[0].getBoundingClientRect().top-n.scrollTop;

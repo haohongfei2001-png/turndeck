@@ -133,6 +133,52 @@ async function run(p,client,mode,period,g={}){
   return row;
 }
 
+// Check the real hit surface at wheel dispatch, before any scroll event or rAF.
+async function coverage(p,nav){
+  const {x,y}=await nav.evaluate(async n=>{
+    const list=n.querySelector('[data-saved-start]'),root=n.getRootNode(),rail=n.getBoundingClientRect();
+    n.scrollTop=13000;
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    const rows=[...list.querySelectorAll('.saved-question')],rect=rows[0].getBoundingClientRect();
+    const step=(rows[1].getBoundingClientRect().top-rect.top)/
+      (Number(rows[1].dataset.savedPrompt.slice(1))-Number(rows[0].dataset.savedPrompt.slice(1)));
+    const x=rect.right-30,y=rail.top+rail.height/2,checks=[],stop=new AbortController();
+    window.coverageProbe={checks,stop};
+    window.addEventListener('wheel',e=>{
+      if(!e.isTrusted||!e.composedPath().includes(n))return;
+      const box=list.getBoundingClientRect(),missing=[];
+      let count=0;
+      for(let i=Math.floor((rail.top-box.top)/step);;i++){
+        const cy=box.top+i*step+rect.height/2;
+        if(cy>=rail.bottom-1)break;
+        if(cy<=rail.top+1)continue;
+        const hit=root.elementFromPoint(x,cy)?.closest('.saved-question')?.dataset.savedPrompt;
+        if(hit!=='p'+(i+1))missing.push(i+1);
+        count++;
+      }
+      const ids=[...list.querySelectorAll('.saved-question')].map(b=>+b.dataset.savedPrompt.slice(1));
+      checks.push({top:n.scrollTop,count,missing,ordered:ids.every((id,i)=>!i||id===ids[i-1]+1)});
+    },{passive:true,signal:stop.signal});
+    return {x,y};
+  });
+  await p.mouse.move(x,y);
+  const steps=[-2000,-330,2200,330,-840,840];
+  for(const [i,dy] of steps.entries()){
+    await p.mouse.wheel(0,dy);
+    await p.waitForFunction(i=>coverageProbe.checks.length>i,i,{timeout:3000});
+    await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+  }
+  const rows=await p.evaluate(()=>{coverageProbe.stop.abort();return coverageProbe.checks});
+  console.log('wheel coverage',JSON.stringify(rows));
+  let top=13000;
+  assert.equal(rows.length,steps.length);
+  for(const [i,row] of rows.entries()){
+    top+=steps[i];
+    assert.equal(row.top,top);
+    assert.ok(row.count>0&&row.ordered&&!row.missing.length);
+  }
+}
+
 async function main(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-edge-')),errors=[],rows=[];
   let ctx;
@@ -147,6 +193,7 @@ async function main(){
     for(let i=0;i<repeat;i++)for(const period of periods)rows.push(await run(p,client,'first',period));
     const g=await controls(nav);
     for(const mode of ['reverse','gap','drag','conflict','cancel','later','key'])rows.push(await run(p,client,mode,92,g));
+    await coverage(p,nav);
     const count=key=>rows.filter(r=>r[key]).length;
     console.log({runs:rows.length,physicalMisses:count('miss'),safeGaps:rows.filter(r=>r.safe&&r.hit==='gap').length,
       severe:count('severe'),unfinished:count('unfinished'),wrong:rows.filter(r=>r.wrong.length).length,
