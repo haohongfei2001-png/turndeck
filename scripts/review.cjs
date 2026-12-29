@@ -5,7 +5,7 @@ const {createHash}=require('node:crypto');
 const root=path.resolve(__dirname,'..'),read=n=>fs.readFileSync(path.join(root,n),'utf8');
 const version=require('../extension/manifest.json').version_name;
 const archive='.local/Turndeck-'+version+'.zip';
-const suites=['preferences-storage','preferences-activity','preferences-installed','preferences-design','popup-design','integration','browser','groups','persistence','options-appearance','daily','reentry','restart','activity','print','upgrade','design','multiline','workflow'];
+const suites=['history-store','history-options','history-archive','preferences-storage','preferences-activity','preferences-installed','preferences-design','popup-design','integration','browser','groups','persistence','options-appearance','daily','reentry','restart','activity','print','upgrade','design','multiline','workflow'];
 const proof=path.join(root,'.local/verification.json');
 function records(issues=read('ISSUE_CENTER.md'),tasks=read('TASK_CENTER.md')){
   const cases=[],required=new Set(),p0=new Set(),work=new Map();

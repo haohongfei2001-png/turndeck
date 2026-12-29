@@ -8,6 +8,7 @@
 html[data-td-active] [data-td-hidden] { display: none !important; }
 /* A partial virtual range is usable for measuring the site, but does not
    identify the saved answer yet. Keep the draft and navigation interactive. */
+html[data-td-active] [data-td-archive] [data-td-answer],
 html[data-td-active] [data-td-resuming] [data-td-answer] {
   visibility: hidden !important;
 }

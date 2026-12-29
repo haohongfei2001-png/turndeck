@@ -84,6 +84,11 @@ button:disabled{color:var(--muted)}
 footer{padding:0}
 footer .heading{min-height:3.875rem}
 #guide{margin-inline-start:-.3125rem;margin-inline-end:0}
+#historySettings{width:100%;text-align:start}
+#historySettings small{text-align:end}
+#historySettings svg{color:var(--muted);width:.9375rem}
+#historyFailure p{color:var(--danger)}
+#historySettings:enabled:is(:hover,:focus-visible) :is(small,svg){color:var(--ink)}
 #info,#info p{font-size:.875rem}
 #info h3:first-child{margin-top:0}
 #feedback{margin-top:.625rem;border:1px solid var(--edge);padding-inline:.75rem}
@@ -101,12 +106,19 @@ dialog::backdrop{background:#11111442}
 dialog p{font-size:.875rem;margin:.625rem 0}
 dialog label{display:flex;align-items:center;gap:.625rem;font-size:.90625rem;min-height:2.25rem}
 dialog input{width:1.125rem;height:1.125rem;accent-color:var(--ink)}
+#copies .seg{--count:3;width:100%;margin:1rem 0 .75rem}
+#copies .seg label{font-size:.8125rem;min-height:2.125rem;overflow-wrap:anywhere}
+#quotaRow{justify-content:space-between;flex-wrap:wrap}
+#historyQuota{font:inherit;font-size:.875rem;color:var(--ink);background:var(--paper);border:1px solid var(--edge);border-radius:.625rem;padding:.375rem .5rem;max-width:100%;cursor:pointer}
+#historyUsage{font-variant-numeric:tabular-nums;font-size:.8125rem}
+#historyEffect{color:var(--secondary)}
+#historyEffect[data-warning]{color:var(--danger)}
 textarea{width:100%;padding:.625rem;border-radius:.75rem;font-size:.9375rem;resize:vertical;background:var(--paper);border:1px solid var(--edge)}
 .actions{margin-top:1rem;justify-content:flex-end;flex-wrap:wrap}
 .actions button{min-height:2.375rem;border-radius:1.25rem;padding:.375rem 1rem;font-size:.875rem}
 #confirm{color:var(--paper);background:var(--ink)}
 #confirm:disabled{color:var(--muted);background:var(--track)}
-dialog:has(#erase:not([hidden])) #confirm:enabled{background:#b33320;color:white}
+dialog:has(#erase:not([hidden]),#copies:not([hidden]) [data-warning]) #confirm:enabled{background:#b33320;color:white}
 :focus-visible,.seg label:has(:focus-visible){outline:2px solid var(--ink);outline-offset:3px}
 .seg label:has(:focus-visible){outline-offset:-1px}
 @media(hover:hover){
@@ -140,6 +152,11 @@ dialog:has(#erase:not([hidden])) #confirm:enabled{background:#b33320;color:white
   .row:has(small){display:grid;grid-template-columns:1fr auto;gap:0 .5rem}
   .row small{grid-area:2/1;margin:0}
   .row:has(small) input{grid-area:1/2/3/3}
+  #historySettings svg{grid-area:1/2/3/3}
+  #historySettings small{text-align:start}
+  #copies .seg{display:flex;flex-direction:column}
+  #copies .seg::before{display:none}
+  #copies .seg label:has(:checked){background:var(--active)}
   #layout label{font-size:.75rem}
   #adjust{display:grid;grid-template-columns:1fr auto;gap:0;text-align:start}
   #adjust svg{grid-area:1/2/3}

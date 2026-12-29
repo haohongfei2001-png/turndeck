@@ -55,6 +55,8 @@ const screens={
     t('打开有问答的对话，等页面加载完成。若窗口较小，试着放宽窗口。','Open a conversation and let it finish loading. Try widening a small window.'),retry],
   changed:[t('页面状态已变化','The page has changed'),
     t('重新检查当前对话，再继续操作。','Check the current chat again before continuing.'),retry],
+  clearUnknown:[t('无法确认是否已清除','Clear not confirmed'),
+    t('重新检查只读取当前对话的状态，不会再次清除。','Checking this chat again will not repeat the clear.'),retry],
   failure:[t('暂时无法确认状态','Status unavailable'),
     t('可以重新检查当前页，或从扩展管理页进入设置。','Check this tab again or open settings from your extensions manager.'),retry]
 };
@@ -206,7 +208,7 @@ async function change(patch){
     else{
       const result=await bounded(tell(id,{from:state,token,...(patch?{patch}:{})}));
       if(current!==revision)return;
-      if(!result?.changed)return show({state:'changed'});
+      if(!result?.changed)return show({state:patch?.clear?'clearUnknown':'changed'});
       if(patch){
         const updated=await bounded(tell(id,{}));
         if(current!==revision)return;
@@ -222,7 +224,7 @@ async function change(patch){
       }
     }
     if(current===revision)window.close();
-  }catch{if(current===revision)show({state:'failure'})}
+  }catch{if(current===revision)show({state:patch?.clear?'clearUnknown':'failure'})}
   finally{
     localBusy=false;
     if(current===revision&&document.activeElement===document.body){
@@ -249,16 +251,28 @@ $('#noStore').onchange=e=>change({noStore:e.target.checked});
 more.onclick=()=>{pane='menu';layout();$('#menuBack').focus()};
 $('#menuBack').onclick=()=>{pane='main';layout();more.focus()};
 $('#eraseChat').onclick=()=>{
+  if(localBusy||!local()||!snapshot.canSave||privateWindow)return;
   notice('');
-  for(const check of all('#confirm input'))check.checked=false;
+  const history=snapshot.canSaveHistory===true;
+  $('#historyChoice').hidden=!history;
+  for(const check of all('#confirm input')){
+    check.checked=false;
+    check.disabled=check.value==='history'&&!history;
+  }
+  $('#cancel').disabled=false;
   $('#clear').disabled=true;
   pane='confirm';layout();$('#cancel').focus();
 };
 $('#cancel').onclick=()=>{pane='menu';layout();$('#eraseChat').focus()};
-$('#confirm').onchange=()=>$('#clear').disabled=!$('#confirm input:checked');
+$('#confirm').onchange=()=>$('#clear').disabled=!$('#confirm input:enabled:checked');
 $('#clear').onclick=()=>{
-  const checked=all('#confirm input:checked');
-  if(checked.length)change({clear:checked.length===2?'all':checked[0].value});
+  const selected=all('#confirm input:enabled:checked').map(check=>check.value);
+  if(!selected.length||localBusy||pane!=='confirm')return;
+  for(const control of all('#confirm input,#confirm button'))control.disabled=true;
+  // "all" predates answer storage and still means drafts plus position.
+  const previous=selected.filter(value=>value!=='history');
+  const clear=previous.length===2?'all':previous[0]||'history';
+  change(previous.length&&selected.includes('history')?{clear,includeHistory:true}:{clear});
 };
 
 // Keep conversations in place as replies finish. The detail view uses question order.

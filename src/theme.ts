@@ -136,6 +136,31 @@ namespace TurndeckTheme {
     .full .expand svg { transform:rotate(180deg) }
     .turn.new:before,.turn.busy:before { content:""; position:absolute; left:-11px; top:calc(var(--vertical) + 8px);
       box-sizing:border-box; width:8px; height:8px; background:var(--dot); border-radius:50% }
+    .saved-list { position:relative; width:100% }
+    .saved-question { position:absolute; right:0; width:fit-content; min-width:44px; max-width:100%;
+      padding:6px var(--inset); background:var(--bubble); color:var(--bubble-text); text-align:start;
+      min-height:42px; border-radius:21px; font-size:16px; line-height:18px; overflow-wrap:anywhere }
+    .saved-question span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+    .saved-question[aria-pressed=true] { background:color-mix(in srgb,var(--bubble) 93%,var(--bubble-text)) }
+    .saved-question[aria-pressed=true]:before { content:""; position:absolute; right:-8px; top:0; bottom:0;
+      margin:auto; width:3px; height:22px; border-radius:4px; background:var(--dot) }
+    .saved-question.matched { box-shadow:inset 0 0 0 1px var(--dot) }
+    .saved-answer { position:fixed; z-index:28; color:var(--ink); background:var(--bg);
+      overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; line-height:1.75; padding:38px 24px 80px }
+    .saved-body { max-width:48rem; margin:auto }
+    .saved-answer.wide .saved-body { max-width:72rem }
+    .saved-body pre,.saved-body table,.saved-body math[display=block] { overflow:auto; display:block }
+    .saved-body pre { background:var(--shade); padding:16px; border-radius:14px; line-height:1.5; font-size:.9em }
+    .saved-body table { border-collapse:collapse }
+    .saved-body :is(th,td) { padding:.4em .8em; border-bottom:1px solid var(--edge) }
+    .saved-body blockquote { border-inline-start:3px solid var(--edge); margin-inline:0; padding-inline:1em }
+    .saved-omission { display:block; color:var(--muted); margin-top:1.25em; user-select:none }
+    .saved-body a { color:inherit; text-underline-offset:.15em }
+    .saved-issue { position:fixed; z-index:36; left:50%; bottom:28px; transform:translateX(-50%);
+      border-radius:14px; box-shadow:var(--float); background:var(--surface); padding:10px 16px }
+    :host([data-saved-answer]) :is(.awaiting,.source-action) { display:none }
+    :host([data-saved-answer]) .card.selected:before { display:none }
+    :host([data-saved-answer]) .card.selected { --card:var(--bubble) }
     .awaiting { position:fixed; z-index:28; top:calc(var(--td-top) + 58px); right:calc(30px + var(--td-right,0px));
       color:var(--muted); text-align:center }
     .has-progress:before { content:""; position:absolute; left:1px; top:2px;

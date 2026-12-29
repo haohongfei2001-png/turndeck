@@ -1,6 +1,7 @@
 [
   "manifest.json",
   "session.js",
+  "history.js",
   "activity.js",
   "popup.css",
   "options.css",
