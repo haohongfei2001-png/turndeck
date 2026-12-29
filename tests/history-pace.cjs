@@ -176,10 +176,15 @@ async function exercise(ctx,prepared,factor,profile){
       n.scrollTop=n.scrollHeight;
       const box=n.getBoundingClientRect(),cards=n.querySelectorAll('.turn');
       const r=cards[cards.length-1].getBoundingClientRect(),b=cards[cards.length-2].getBoundingClientRect();
+      // This fixture consists of single-line questions. Offscreen rendering
+      // must reserve the very same pitch without forcing those rows to lay out.
+      const css=getComputedStyle(n),pitch=r.top-b.top;
+      const expected=(cards.length-1)*pitch+r.height+parseFloat(css.paddingTop)+parseFloat(css.paddingBottom);
       return {x:r.right-26,y:box.top+box.height*.4,h:box.height,
-        row:r.top-b.top,last:r.top+r.height/2,range:n.scrollTop};
+        row:pitch,last:r.top+r.height/2,range:n.scrollTop,error:n.scrollHeight-expected};
     });
     assert.ok(view.row>0&&view.range>0);
+    assert.ok(Math.abs(view.error)<=1,'Single-line rail height drifted by '+view.error+'px');
     if(prepared&&!profile.length){
       const {total,period}=config,unit=view.row*3;
       const first=await root.locator('nav').evaluate(n=>{

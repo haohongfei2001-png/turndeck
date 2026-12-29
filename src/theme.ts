@@ -80,7 +80,9 @@ namespace TurndeckTheme {
       width:fit-content; min-width:44px; max-width:100%; margin:0 0 var(--question-gap) auto;
       border-radius:21px; transition:box-shadow .08s }
     .card:is(.deferred,.clipped,.full),.card:has(.material) { width:100% }
-    .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 54px; overflow:clip }
+    /* Reserve the card alone. Its margin already supplies the row gap. */
+    .card.deferred { content-visibility:auto;
+      contain-intrinsic-block-size:auto calc(var(--question-line) + 2 * var(--vertical)); overflow:clip }
     /* An offscreen row keeps its last height. A fixed inline size also
        keeps a drag from rewrapping distant text. Resume before it enters. */
     /* Container units on descendants would invalidate every distant turn
