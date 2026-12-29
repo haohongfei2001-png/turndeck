@@ -138,6 +138,32 @@ module.exports=check=>{
     assert.equal(await active(p),0);assert.deepEqual(await pos(),[777,140]);
   });
 
+  check('I143-scrollable-code-parent',async({p,r,open,entry})=>{
+    // A scrolling DIV around CODE and a legacy PRE must not share an index.
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      const md=document.querySelector('.markdown');
+      const text=('0123456789'.repeat(32)+'\n').repeat(18);
+      md.insertAdjacentHTML('beforeend','<p>inline <code>test</code></p>'+
+        '<div id="host-code"><code style="display:block;white-space:pre"></code></div><pre id="legacy-code"></pre>');
+      for(const el of md.querySelectorAll('#host-code,#legacy-code')){
+        el.style.cssText='overflow:auto;width:290px;height:110px';
+        (el.firstElementChild||el).textContent=text;
+      }
+    }));
+    await open();await r.locator('.turn').first().click();
+    const pos=()=>p.evaluate(()=>['host-code','legacy-code'].map(id=>{
+      const el=document.getElementById(id);return [el.scrollLeft,el.scrollTop];
+    }));
+    await p.evaluate(()=>{
+      document.getElementById('host-code').scrollTo(122,47);
+      document.getElementById('legacy-code').scrollTo(215,65);
+    });
+    const expected=[[122,47],[215,65]];
+    await p.waitForTimeout(520);assert.deepEqual(await pos(),expected);
+    await p.reload();await enter(entry);await p.waitForTimeout(600);
+    assert.equal(await active(p),0);assert.deepEqual(await pos(),expected);
+  });
+
   for(const guest of [false,true])check(guest?'I144-clear-guest':'I144-clear-notice',async({p,r,d,open})=>{
     // Only the disposable browser profile. Run last so clearing cannot mask other fixtures.
     await open(guest?'/uc/td-clear-guest':undefined);await d.fill('保留当前输入');await p.waitForTimeout(450);

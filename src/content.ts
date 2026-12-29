@@ -945,14 +945,20 @@
     appliedScroll=y;
   }
   // Offsets only, scoped to the matching question and answer version.
-  const codeBlocks=(turn:Turn)=>turn.answers.flatMap(answer=>all('pre',answer));
+  // Keep existing PRE indices stable. The site also renders a
+  // scrolling parent around CODE. Its offsets use -1, -2, ... instead.
+  const codeBlocks=(turn:Turn,wrapped:boolean)=>turn.answers.flatMap(answer=>
+    all(wrapped?'div:has(> code)':'pre',answer));
   document.addEventListener('scroll',event=>{
     const el=event.target;
-    if(!active||!(el instanceof HTMLPreElement)||!el.closest('[data-td-answer]')||!scroller)return;
+    if(!active||!(el instanceof HTMLElement)||!scroller||el===scroller||!el.closest('[data-td-answer]'))return;
+    const wrapped=el instanceof HTMLDivElement;
+    if(wrapped?!el.querySelector(':scope > code'):!(el instanceof HTMLPreElement))return;
     const turn=turns[rows.get(selected)?.index??-1];
     if(!turn||turn.id!==selected||!turn.replyId)return;
-    const index=codeBlocks(turn).indexOf(el);
-    if(index<0)return;
+    const ordinal=codeBlocks(turn,wrapped).indexOf(el);
+    if(ordinal<0)return;
+    const index=wrapped?-1-ordinal:ordinal;
     const place:Place=positions.get(selected)??{y:scroller.scrollTop,left:scroller.scrollLeft};
     const old=place.inner?.find(v=>v[0]===index);
     if((old?.[2]??0)===el.scrollLeft&&(old?.[3]??0)===el.scrollTop)return;
@@ -986,9 +992,10 @@
     if(place?.inner?.length){
       const turn=turns[rows.get(selected)?.index??-1];
       if(turn?.id===selected){
-        const blocks=codeBlocks(turn);
+        let legacy:El[]|undefined,wrapped:El[]|undefined;
         for(const [index,length,x,y] of place.inner){
-          const block=blocks[index];
+          const block=index<0?(wrapped??=codeBlocks(turn,true))[-1-index]:
+            (legacy??=codeBlocks(turn,false))[index];
           if(!block||block.textContent?.length!==length)continue;
           block.scrollLeft=x;block.scrollTop=y;
         }
