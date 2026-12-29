@@ -67,7 +67,7 @@ npm run verify -- /absolute/path/to/previous/extension
 
 检查当前版本、构建、计时判定、网页兼容、主流程、分组、存储、选项、连续使用、重启、活动、打印、升级、界面及多行提交。打包后按[文件清单](scripts/runtime.json)核对全部字节，解压到独立配置，实开工具栏、设置和网页，停用、启用并移除该测试副本。任一失败均返回非零状态，本轮不产生通过凭据。详细计时、现场操作和真实网页另验。传入目录应来自需要对照的构建，不能指向本次输出目录。
 
-用 `node tests/integration.cjs --continuation` 复验[连续操作](TASK_CENTER.md#第十版连续操作)。检查其他交接时可按[登记顺序](tests/focused.cjs)选择起点，`--next-input`、`--next-transitions`、`--web-recovery`、`--durability` 会同时执行后续各组。完整复验通过后，`node scripts/review.cjs` 按 `.local/verification.json` 核对实际执行、源码、测试、运行文件和包，列出仍需复验的编号。源码、测试或包发生变化时旧记录失效。现场体验由 AI 另行核实。当前构建的复验行以「现场 I编号」起头，注明通过、部分或待验和具体范围。只有与本包对应的通过项才从待验清单移出。
+用 `node tests/integration.cjs --continuation` 复验[连续操作](TASK_CENTER.md#第十版连续操作)。检查其他交接时可按[登记顺序](tests/focused.cjs)选择起点，`--next-input`、`--next-transitions`、`--web-recovery`、`--durability` 会同时执行后续各组。完整复验通过后，`node scripts/review.cjs` 按 `.local/verification.json` 核对实际执行、源码、测试、运行文件和包，列出仍需复验的编号。源码、测试或包发生变化时旧记录失效。现场体验由 AI 另行核实，登录实测前先按[账号实测](DEVELOPMENT_CENTER.md#账号实测)核对模式、额度和对话复用范围。当前构建的复验行以「现场 I编号」起头，注明通过、部分或待验和具体范围。只有与本包对应的通过项才从待验清单移出。
 
 运行 `node tests/workflow.cjs` 对照单题、短对话和长对话中的回看路径。用 `TD_ROUNDS=240 TD_DAILY_MINUTES=120 node tests/daily.cjs` 在隔离浏览器做两小时读写，使用本机合成内容。
 
