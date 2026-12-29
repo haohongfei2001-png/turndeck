@@ -42,11 +42,11 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   });
   await send.click();
   await eventually(async () => (await sent()).length===1,'Initial click');
-  await drafts.first().press('Escape');
+  await require('./enter.cjs').leave(root);
   await entry.waitFor();
   await entry.click();
   assert.deepEqual(await values(),[question, other], 'An identical old question is not a receipt');
-  await drafts.first().press('Escape');
+  await require('./enter.cjs').leave(root);
   await entry.waitFor();
   await page.evaluate(() => window.fixture.arrive());
   await entry.click();
@@ -63,7 +63,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   await drafts.first().fill('尚未修改');
   await send.click();
   await eventually(async () => (await sent()).length===4, 'Second interrupted send');
-  await drafts.first().press('Escape');
+  await require('./enter.cjs').leave(root);
   await entry.click();
   await drafts.first().fill('已修改，请保留');
   await page.evaluate(() => window.fixture.arrive());

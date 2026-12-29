@@ -57,6 +57,8 @@ function install({first,total,resuming=false}){
           '<a href="https://example.org/paper?private=synthetic">受限链接</a><img alt="仅在网页中">';
         const action=document.createElement('button');action.textContent='仅在网页操作';
         answer.append(pre,table,action,content);
+        answer.insertAdjacentHTML('beforeend','<p>松影 松影 松<b>影</b></p><p>隔</p><p>断</p>'+
+          '<table><tr><td>网</td><td>格</td></tr></table><p>硬<br>换</p>');
       }
     }
 
@@ -165,7 +167,7 @@ async function reopen(dir,errors,clearCopies=false){
     };
     const first=await read(1);
     assert.equal(await first.locator('pre code').textContent(),'line 1\n  line 2');
-    assert.deepEqual(await first.locator('table td').allTextContents(),['保留表格','右上','右下']);
+    assert.deepEqual(await first.locator('table').first().locator('td').allTextContents(),['保留表格','右上','右下']);
     assert.deepEqual(await first.locator('td').first().evaluate(el=>[el.colSpan,el.rowSpan]),[2,2]);
     assert.equal(await first.locator('math[display=block] mrow').textContent(),'−x12');
     assert.equal(await first.locator('mfrac msub mn').textContent(),'1');
@@ -174,6 +176,21 @@ async function reopen(dir,errors,clearCopies=false){
     assert.equal(await first.locator('.saved-omission').count(),1);
     assert.equal(await first.locator('button').count(),0);
     await read(2);await read(1);
+    const query=root.locator('.search input'),ordinal=root.locator('.passages output');
+    await root.locator('.more').click();await root.locator('.search-action').click();
+    for(const term of ['隔断','网格','硬换']){
+      await query.fill(term);assert.equal(await ordinal.count(),0,'False saved match '+term);
+    }
+    await query.fill('松影');assert.equal(await ordinal.innerText(),'– / 3');
+    for(const i of [1,2,3]){
+      await query.press('Enter');assert.equal(await ordinal.innerText(),i+' / 3');
+      assert.deepEqual(await p.evaluate(()=>{
+        const r=CSS.highlights.get('turndeck-passage')?.values().next().value;
+        return r&&[r.toString(),r.startOffset,r.endContainer.parentElement.localName];
+      }),['松影',3*(i-1),i===3?'b':'p']);
+    }
+    await query.press('Escape');assert.equal(await draft.inputValue(),'保留原稿');
+    assert.equal(await p.evaluate(()=>CSS.highlights.has('turndeck-passage')),false);
     assert.equal(await p.locator('#thread-list section').count(),2*tail);
     assert.equal(await p.locator('[data-message-id="p1"]').count(),0);
     assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
@@ -334,8 +351,8 @@ async function refreshNative(dir,errors){
     await root.locator('nav').evaluate(nav=>nav.scrollTop=0);
     await root.locator('.saved-question[data-saved-prompt="p1"]').waitFor();
     await root.locator('.saved-question[data-saved-prompt="p1"]').click();
-    await root.locator('.saved-answer[data-prompt="p1"] p').waitFor();
-    assert.equal(await root.locator('.saved-answer p').innerText(),'回答 1');
+    await root.locator('.saved-answer[data-prompt="p1"] p').first().waitFor();
+    assert.equal(await root.locator('.saved-answer p').first().innerText(),'回答 1');
     assert.equal(await draft.inputValue(),'正文更新时保留');
     console.log('PASS · native revision replaced the correct cached answer without moving draft focus');
   }finally{await ctx.close()}

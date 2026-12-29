@@ -32,7 +32,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
       assert.equal(await ui.locator('.turn').count(),4);
       await field.press('Enter');
     }else{
-      await field.press('Escape');await enter();
+      await require('./enter.cjs').leave(ui);await enter();
       await field.press('Enter');await ui.locator('.check-delivery').waitFor();
       await ui.locator('.check-delivery').click();await enter();
       await field.press('Enter');await ui.locator('.check-delivery').waitFor();

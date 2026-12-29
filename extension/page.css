@@ -211,9 +211,8 @@ html[data-td-active] button[data-td-mic]:popover-open svg { width:20px !importan
     overflow-wrap: anywhere;
   }
   html[data-td-active][data-td-wide] [data-td-answer],
-  html[data-td-active][data-td-wide] [data-td-answer] :is([class*="thread-content-max-width"],.mx-auto),
+  html[data-td-active][data-td-wide] [data-td-answer] :is([data-message-author-role="assistant"],[data-chatgpt-assistant-response]):has(:is(.markdown,[data-dil-response])):not(.markdown *,[data-dil-response] *),
   html[data-td-active][data-td-wide] [data-td-document] :is([data-mobile-thread],[data-mobile-thread-content],[data-web-mobile-conversation],[data-conversation-transcript]) {
     max-width: none !important;
-    --thread-content-max-width: 100% !important;
   }
 }

@@ -30,7 +30,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   await awaiting.waitFor();
   await page.waitForTimeout(5000);
   assert.ok(await awaiting.isVisible(), 'Waiting text must outlast a transient notification');
-  await turns.last().press('Escape');
+  await require('./enter.cjs').leave(root);
   await entry.click();
   assert.ok(await send.isDisabled(),'Re-entry must preserve an unanswered question');
   await draft.press('Enter');

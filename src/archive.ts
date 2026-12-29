@@ -8,7 +8,7 @@ namespace TurndeckArchive {
   export type Access={scope:string;branch:string;key:string;epoch:string;slot:string;previewToken:string;revision?:string};
   type Hooks={
     access:()=>Access|undefined;send:(request:object)=>Promise<unknown>|undefined;
-    live:(item:Meta,y:number)=>void;start:(side:'prev'|'next')=>void;changed:()=>void;
+    live:(item:Meta,y:number)=>void;start:(side:'prev'|'next',origin:'card'|'find')=>void;changed:()=>void;
     label:(cn:string,en:string)=>string;cover:(on:boolean)=>void;remember:()=>void;
     resume:()=>{prompt:string;reply:string;y:number;question?:string}|undefined;
     layout:()=>{box:DOMRect;scale:number;wide:boolean}|undefined;
@@ -96,7 +96,47 @@ namespace TurndeckArchive {
     return JSON.stringify({parts,shared:turn.shared?.map(t=>t.promptId),...missing});
   }
   const hasText=(p:Part):boolean=>typeof p==='string'?!!p.trim():p[1].some(hasText);
-  function plain(p:Part):string{return typeof p==='string'?p:p[1].map(plain).join('')}
+  // Same boundaries for a live response, a verified in-memory copy and
+  // its visible DOM. Offscreen copies never need a DOM or a disk scan.
+  const boundary=new Set('p br hr div li td th tr dt dd pre blockquote h1 h2 h3 h4 h5 h6 section article figure figcaption caption summary'.split(' '));
+  export function occurrences(text:string,term:RegExp){
+    return text.matchAll(new RegExp(term.source,'giu'));
+  }
+  export function passages(blocks:(Part|Node)[],term:RegExp){
+    const ranges:(Range|undefined)[]=[],nodes:{node:Text;offset:number}[]=[];
+    let text='';
+    function flush(){
+      if(!text)return;
+      let i=0;
+      for(const hit of occurrences(text,term)){
+        if(!nodes.length){ranges.push(undefined);continue}
+        const end=hit.index+hit[0].length;
+        while(i+1<nodes.length&&nodes[i+1].offset<=hit.index)i++;
+        const r=new Range();r.setStart(nodes[i].node,hit.index-nodes[i].offset);
+        while(i+1<nodes.length&&nodes[i+1].offset<end)i++;
+        r.setEnd(nodes[i].node,end-nodes[i].offset);ranges.push(r);
+      }
+      nodes.length=0;text='';
+    }
+    function walk(part:Node|Part,depth=0){
+      if(depth>100)return;
+      if(typeof part==='string'){text+=part;return}
+      if(part instanceof Text){nodes.push({node:part,offset:text.length});text+=part.data;return}
+      if(!Array.isArray(part)&&!(part instanceof Element))return;
+      if(part instanceof Element&&part.matches(skip))return;
+      const block=boundary.has(Array.isArray(part)?part[0]:part.localName);
+      if(block)flush();
+      for(const child of Array.isArray(part)?part[1]:part.childNodes)walk(child,depth+1);
+      if(block)flush();
+    }
+    for(const block of blocks){
+      if(block instanceof Element&&(block.closest(skip)||!term.test(block.textContent||'')))continue;
+      walk(block);flush();
+    }
+    return ranges;
+  }
+  export type Occurrence={id:string;prompt?:string;reply?:string;question:string;
+    saved?:Meta;part:'question'|'answer';at:number;range?:Range};
   async function fingerprint(row:Pick<Row,'prompt'|'reply'|'question'|'body'>){
     const bytes=new TextEncoder().encode(JSON.stringify([row.prompt,row.reply,row.question,row.body]));
     const sum=await crypto.subtle.digest('SHA-256',bytes);
@@ -124,7 +164,7 @@ namespace TurndeckArchive {
     box.className='saved-list';box.setAttribute(side==='prev'?'data-saved-start':'data-saved-end','');
     const height=60;
     let items:Meta[]=[],buttons=new Map<string,HTMLButtonElement>();
-    function paint(selected:string,ahead:number,query?:RegExp){
+    function paint(selected:string,ahead:number,query?:RegExp,current?:Occurrence){
       if(!box.isConnected||!items.length)return;
       const view=nav.getBoundingClientRect(),y=view.top-box.getBoundingClientRect().top;
       const from=Math.max(0,Math.floor((y-view.height)/height)-3);
@@ -151,11 +191,25 @@ namespace TurndeckArchive {
           const label=document.createElement('span');b.append(label);box.append(b);
         }
         b.style.top=(i*height)+'px';b.title=item.question;
-        if(b.firstChild!.textContent!==item.question)b.firstChild!.textContent=item.question;
+        const label=b.firstElementChild as HTMLElement;
+        const at=current?.saved?.version===item.version&&current.part==='question'?current.at:-1;
+        if(label.textContent!==item.question||label.dataset.query!==(query?.source??'')||label.dataset.at!==String(at)){
+          label.dataset.query=query?.source??'';label.dataset.at=String(at);
+          const parts=document.createDocumentFragment();let start=0,n=0;
+          if(query)for(const match of occurrences(item.question,query)){
+            const mark=document.createElement('mark');mark.textContent=match[0];
+            if(n++===at)mark.className='current';
+            parts.append(item.question.slice(start,match.index),mark);start=match.index+match[0].length;
+          }
+          parts.append(item.question.slice(start));label.replaceChildren(parts);
+          label.classList.toggle('revealed',at>=0);
+          const active=label.querySelector<HTMLElement>('mark.current');
+          if(active)label.scrollTop+=active.getBoundingClientRect().top-label.getBoundingClientRect().top;
+        }
         b.onclick=e=>{if(e.isTrusted)select(item)};
         b.onfocus=b.onpointerenter=()=>focus(item);
         b.setAttribute('aria-pressed',String(item.prompt===selected));
-        b.classList.toggle('matched',!!query&&new RegExp(query.source,'iu').test(item.question));
+        b.classList.toggle('matched',!!query&&query.test(item.question));
         keep.set(item.prompt,b);
       }
       for(const [id,b] of buttons)if(!keep.has(id))b.remove();
@@ -182,6 +236,7 @@ namespace TurndeckArchive {
     let access:Access|undefined,token=0,historyEpoch='',persistent=false,indexed=false;
     let live:Turn[]=[],busy=false,chosen:Meta|undefined,choice=0,search:RegExp|undefined;
     const index=new Map<string,Meta>(),hot=new Map<string,Row>(),loads=new Map<string,Promise<Row|undefined>>();
+    let cursor:Occurrence|undefined;
     const positions=new Map<string,{y:number;inner:[number,number,number][]}>();
     let pumping=false,collecting=false;
     const paused=new WeakSet<Element>(),prefetch=new Map<string,Meta>();
@@ -247,7 +302,7 @@ namespace TurndeckArchive {
         const row=value?.item;
         if(!row||row.prompt!==m.prompt||row.question!==m.question||row.reply!==m.reply||
            row.version!==m.version||await fingerprint(row)!==m.version||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
-        putHot(row);return row;
+        putHot(row);if(search)h.changed();return row;
       }).catch(()=>undefined).finally(()=>{if(epoch===token){loads.delete(m.version);pump()}});
       loads.set(m.version,req);return req;
     }
@@ -271,7 +326,7 @@ namespace TurndeckArchive {
         lookahead=Math.sign(delta)*rows;lastScroll=scroll;lastAt=at;
       }else if(at-lastAt>150)lookahead=0;
       const id=chosen?.prompt||'';
-      prefetch.clear();head.paint(id,lookahead,search);tail.paint(id,lookahead,search);pump();
+      prefetch.clear();head.paint(id,lookahead,search,cursor);tail.paint(id,lookahead,search,cursor);pump();
     }
     function redraw(){
       if(!access||draw)return;
@@ -298,10 +353,13 @@ namespace TurndeckArchive {
       if(chosen&&!pane.hidden&&!pane.hasAttribute('aria-busy')&&allowed())
         return {prompt:chosen.prompt,reply:chosen.reply,y:pane.scrollTop};
     }
-    function display(row:Row,y:number,look?:RegExp){
+    function display(row:Row,y:number){
       const {parts,shared,media,source}=JSON.parse(row.body) as Missing & {parts:Part[];shared?:string[]};
       const body=document.createElement('div');body.className='saved-body';
-      if(shared?.length)body.append(document.createTextNode(h.label('共同回应 ','Shared response · ')+shared.length));
+      if(shared?.length){
+        const label=document.createElement('div');label.className='saved-shared';
+        label.textContent=h.label('共同回应 ','Shared response · ')+shared.length;body.append(label);
+      }
       for(const part of parts)body.append(restore(part));
       if(!body.textContent?.trim())throw Error('Empty answer');
       if(media||source){
@@ -322,25 +380,17 @@ namespace TurndeckArchive {
         const boxes=pane.querySelectorAll<HTMLElement>('pre,table,math');
         for(const [i,x,y] of inner)boxes[i]?.scrollTo(x,y);
       }
-      if(look){
-        const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
-        for(let n=walker.nextNode();n;n=walker.nextNode()){
-          const hit=new RegExp(look.source,'iu').exec(n.textContent||'');
-          if(!hit)continue;
-          const mark=document.createElement('mark'),r=new Range();
-          r.setStart(n,hit.index);r.setEnd(n,hit.index+hit[0].length);r.surroundContents(mark);
-          mark.dataset.found='';mark.scrollIntoView({block:'center'});break;
-        }
-      }
+      if(search)h.changed();
     }
-    function select(m:Meta,side:'prev'|'next',y=positions.get(m.version)?.y??0,automatic=false,look?:RegExp){
+    function select(m:Meta,side:'prev'|'next',y=positions.get(m.version)?.y??0,origin:'card'|'find'|'resume'='card'){
+      const automatic=origin==='resume';
       if(!allowed()||index.get(m.prompt)?.version!==m.version||live.some(t=>t.promptId===m.prompt))return;
       dismiss();chosen=m;
       const stamp=choice,epoch=token;
       h.cover(true);host.setAttribute('data-saved-answer','');
       const read=(row?:Row)=>{
         if(stamp!==choice||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
-        try{if(row&&row.version===m.version){display(row,y,look);if(!automatic)h.remember();return}}catch{}
+        try{if(row&&row.version===m.version){display(row,y);if(!automatic)h.remember();return}}catch{}
         dismiss();index.delete(m.prompt);message();rebuild();
       };
       const ready=hot.get(m.prompt);
@@ -350,7 +400,7 @@ namespace TurndeckArchive {
         void warm(m).then(row=>{if(stamp===choice)pane.removeAttribute('aria-busy');read(row)});
       }
       paint();
-      if(!automatic)h.start(side);
+      if(!automatic)h.start(side,origin);
     }
     function rebuild(){
       if(!access)return;
@@ -373,7 +423,7 @@ namespace TurndeckArchive {
           const m=index.get(target.prompt);
           if(m&&m.reply===target.reply&&(!target.question||target.question===m.question)){
             const rail=before.includes(m)?head:after.includes(m)?tail:undefined;
-            if(rail){rail.reveal(m.prompt);select(m,rail===head?'prev':'next',target.y,true)}
+            if(rail){rail.reveal(m.prompt);select(m,rail===head?'prev':'next',target.y,'resume')}
           }
         }
       }
@@ -393,7 +443,7 @@ namespace TurndeckArchive {
       dismiss();token++;cancelAnimationFrame(draw);draw=0;clearTimeout(work);clearTimeout(timer);
       access=undefined;memory=0;historyEpoch='';persistent=indexed=false;notice.hidden=true;
       head.set([]);tail.set([]);seen.clear();dirty.clear();hot.clear();index.clear();loads.clear();positions.clear();outbox.clear();
-      live=[];search=undefined;notice.textContent='';
+      live=[];search=undefined;cursor=undefined;notice.textContent='';
       lastScroll=lastAt=lookahead=0;prefetch.clear();pumping=collecting=false;
     }
     function flush(){
@@ -507,28 +557,47 @@ namespace TurndeckArchive {
         queue();
       }
     }
-    function hits(term:RegExp|undefined,side:'prev'|'next'){
-      if(search?.source!==term?.source){
-        for(const marker of pane.querySelectorAll('mark[data-found]'))marker.replaceWith(...marker.childNodes);
-      }
+    const counts=new WeakMap<Row,{term:string;count:number;shared:boolean}>();
+    function hits(term:RegExp|undefined,side:'prev'|'next',shared:Set<string>){
       search=term;
-      const matches:{id:string;at:number;part:'question'|'answer';saved:Meta}[]=[];
+      const matches:Occurrence[]=[];
       if(term)for(const m of (side==='prev'?head:tail).items){
-        if(new RegExp(term.source,'iu').test(m.question))matches.push({id:m.prompt,at:0,part:'question',saved:m});
+        const key={id:m.prompt,prompt:m.prompt,question:m.question,reply:m.reply,saved:m};
+        let at=0;
+        for(const _ of occurrences(m.question,term))matches.push({...key,at:at++,part:'question'});
         const row=hot.get(m.prompt);
-        if(row)try{
-          const text=(JSON.parse(row.body).parts as Part[]).map(plain).join('\n');
-          if(new RegExp(term.source,'iu').test(text))matches.push({id:m.prompt,at:0,part:'answer',saved:m});
-        }catch{}
+        if(row?.version!==m.version)continue;
+        let result=counts.get(row);
+        if(result?.term!==term.source)try{
+          const data=JSON.parse(row.body);
+          result={term:term.source,count:passages(data.parts,term).length,shared:!!data.shared?.length};
+          counts.set(row,result);
+        }catch{continue}
+        if(result.shared){
+          if(shared.has(m.reply))continue;
+          shared.add(m.reply);
+        }
+        for(let at=0;at<result.count;at++)matches.push({...key,at,part:'answer'});
       }
       redraw();return matches;
     }
-    function find(m:Meta,body:boolean){
+    function highlight(hit?:Occurrence){
+      cursor=hit?.saved?hit:undefined;
+      if(!chosen||!search||pane.hidden||pane.hasAttribute('aria-busy'))return;
+      const body=pane.querySelector('.saved-body');
+      if(!body)return;
+      const parts=[...body.childNodes].filter(n=>!(n instanceof Element&&n.matches('.saved-shared,.saved-omission')));
+      const ranges=passages(parts,search).filter((r):r is Range=>!!r);
+      const current=cursor?.saved?.version===chosen.version&&cursor.part==='answer'?ranges[cursor.at]:undefined;
+      return {ranges,current,pane};
+    }
+    function find(m:Meta){
       const side=head.items.some(t=>t.prompt===m.prompt)?'prev':'next';
       (side==='prev'?head:tail).reveal(m.prompt);
-      select(m,side,positions.get(m.version)?.y??0,false,body?search:undefined);
+      if(chosen?.version!==m.version)select(m,side,undefined,'find');
+      else paint();
     }
-    return {refresh,invalidate,dismiss,reset,pause,hits,find,layout,place,
+    return {refresh,invalidate,dismiss,reset,pause,hits,find,highlight,layout,place,
       get showing(){return !!chosen},get prefix(){return head.box.isConnected?1:0},
       get end(){return tail.box.isConnected?tail.box:null},
       dispose(){reset();sizes.disconnect();nav.removeEventListener('scroll',redraw)}};

@@ -38,6 +38,18 @@ async function check(ctx,worker){
   await b.page.close();await a.place(0,340);await a.page.close();
   const c=await create();await c.expect('second group',0,340);
   const swap=async()=>{await c.root.locator('.more').click();await c.root.locator('.recover-group').click()};
+  // The list is asynchronous and does not block the menu. Make the
+  // existing worker return after the short preference-read budget.
+  await worker.evaluate(()=>{
+    const fn=globalThis.metadata;
+    globalThis.metadata=async(tab,msg)=>{
+      if(msg.op!=='groups')return fn(tab,msg);
+      globalThis.metadata=fn;
+      const reply=await fn(tab,msg);
+      await new Promise(resolve=>setTimeout(resolve,550));
+      return reply;
+    };
+  });
   await swap();await c.expect('first group',0,340);
   await c.field.fill('edited first');await swap();await c.expect('second group',0,340);
   await swap();await c.expect('edited first',0,340);

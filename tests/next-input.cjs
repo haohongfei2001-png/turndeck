@@ -165,7 +165,7 @@ module.exports=check=>{
       const prompt=await owner.evaluate(()=>list.lastElementChild.outerHTML);
       if(exit!=='immediate')await owner.waitForTimeout(420);
       if(exit==='close'||exit==='immediate')await owner.close();
-      else if(exit==='leave')await owner.keyboard.press('Escape');
+      else if(exit==='leave')await require('./enter.cjs').leave(other);
       else await owner.evaluate(()=>{history.pushState({},'','/c/other-project-123');fixture.loadThread()});
       await p.waitForTimeout(500);await d.press('Enter');await p.waitForTimeout(650);
       assert.deepEqual(await sent(),[],'The pending prompt has no verified reply');
@@ -369,6 +369,70 @@ module.exports=check=>{
     });
     assert.equal(view.index,text.length+(redo?0:3));
     assert.ok(view.y>=-1&&view.y+view.line<=view.height+1,JSON.stringify(view));
+  });
+  check('I133-source-switch',async({p,r,d,entry,sent})=>{
+    await p.goto('https://chatgpt.com/c/td-passages-133');
+    await p.evaluate(()=>{
+      list.querySelector('.whitespace-pre-wrap').textContent='柳梢 柳梢';
+      list.querySelector('.markdown').innerHTML='<p>松影 松影 松<b>影</b></p>'+
+        '<p>隔</p><p>断</p><table><tr><td>网</td><td>格</td></tr></table><p>硬<br>换</p>';
+    });
+    await require('./enter.cjs')(entry);
+    await r.locator('.turn').last().click();
+    await d.fill('第一稿保留');await r.locator('[data-td-add]').click();await d.last().fill('第二稿保留');
+    await r.locator('.more').click();await r.locator('.search-action').click();
+    const q=r.locator('.search input'),count=r.locator('.passages output');
+    const checkText=async()=>{
+      for(const word of ['隔断','网格','硬换']){
+        await q.fill(word);assert.equal(await count.count(),0,word);
+      }
+      await q.fill('柳梢');assert.equal(await count.innerText(),'– / 2');
+      await q.fill('松影');assert.equal(await count.innerText(),'– / 3');
+    };
+    await checkText();
+    await p.evaluate(()=>{fixture.first=[...list.children].slice(0,2);for(const el of fixture.first)el.remove()});
+    const first=r.locator('[data-saved-prompt="message-1"]');
+    await first.waitFor();await first.click();await r.locator('.saved-answer p').first().waitFor();
+    await p.setViewportSize({width:660,height:820});
+    await r.locator('aside').waitFor({state:'hidden'});
+    await r.getByRole('button',{name:/选择问题|Choose a question/}).click();
+    await q.fill('松影');await q.press('Enter');
+    await r.locator('aside').waitFor({state:'hidden',timeout:2000});
+    await r.getByRole('button',{name:/选择问题|Choose a question/}).click();
+    await r.locator('.turn').last().click();
+    await r.locator('aside').waitFor({state:'hidden'});
+    await r.getByRole('button',{name:/选择问题|Choose a question/}).click();
+    await q.fill('柳梢');await q.press('Enter');
+    await r.locator('aside').waitFor({timeout:2000});
+    await first.locator('mark.current').waitFor({timeout:2000});
+    await p.setViewportSize({width:1280,height:840});
+    await q.waitFor();
+    await checkText();await q.fill('柳梢');await q.press('Enter');await q.press('Enter');
+    await first.locator('mark.current').waitFor();
+    assert.equal(await count.innerText(),'2 / 2');
+    await q.fill('松影');await q.press('Shift+Enter');
+    assert.equal(await count.innerText(),'3 / 3');
+    const hit=()=>p.evaluate(()=>{
+      const range=CSS.highlights.get('turndeck-passage')?.values().next().value;
+      return range&&[range.toString(),range.startOffset,range.endContainer.parentElement.localName];
+    });
+    assert.deepEqual(await hit(),['松影',6,'b']);
+    await d.last().focus();
+    await p.evaluate(()=>{
+      fixture.first[0].dataset.turnId='new-wrapper';
+      list.prepend(...fixture.first);
+    });
+    await r.locator('.saved-answer').waitFor({state:'hidden'});
+    await p.locator('[data-td-answer] [data-message-id="message-2"]').waitFor();
+    await p.waitForFunction(()=>CSS.highlights.get('turndeck-passage')?.values().next().value?.startContainer.getRootNode()===document);
+    assert.deepEqual(await hit(),['松影',6,'b']);
+    assert.equal(await count.innerText(),'3 / 3');
+    assert.ok(await d.last().evaluate(el=>el.getRootNode().activeElement===el));
+    await p.keyboard.insertText('续');assert.deepEqual(await d.evaluateAll(es=>es.map(e=>e.value)),['第一稿保留','第二稿保留续']);
+    await q.press('Shift+Enter');assert.deepEqual(await hit(),['松影',3,'p']);
+    await p.evaluate(()=>{list.querySelector('.markdown').parentElement.dataset.messageId='revised-2'});
+    await p.waitForFunction(()=>document.querySelector('#turndeck-root').shadowRoot.querySelector('.passages output')?.textContent==='– / 3');
+    assert.equal(await hit(),undefined);assert.deepEqual(await sent(),[]);
   });
   for(const hidden of [false,true])check(hidden?'I133-details':'I133-wide',async({p,r,open})=>{
     await open();await p.evaluate(hidden=>{

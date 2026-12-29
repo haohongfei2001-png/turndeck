@@ -113,7 +113,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await entry.click();
   assert.equal(await drafts.first().inputValue(),'新稿不能丢');
   assert.equal(await p.evaluate(()=>fixture.sent[1][0]),'新稿不能丢');
-  await drafts.first().press('Escape');await entry.waitFor();
+  await require('./enter.cjs').leave(root);await entry.waitFor();
   assert.equal(await p.locator('[data-virtualized-turn]:visible').count(),4);
   // A cached page may precede the current one even after a full URL
   // change. Neither its composer nor its identity flags belong to this tab.

@@ -13,7 +13,10 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await root.locator('.entry').click();await turns.first().click();
   const same=nav.getByRole('button',{name:'继续',exact:true});
   assert.equal(await same.count(),8);
-  const geometry=()=>turns.evaluateAll(nodes=>nodes.map(n=>[n.offsetTop,n.offsetHeight,n.firstChild.offsetHeight]));
+  const geometry=()=>turns.evaluateAll(nodes=>nodes.map(n=>{
+    const b=n.firstChild.getBoundingClientRect();
+    return [n.offsetTop,n.offsetHeight,b.x,b.width,b.height];
+  }));
   const initial=await geometry();
   const source=nav.locator('.selected .source-action');
   const actionable=()=>source.evaluate(button=>{
@@ -22,13 +25,12 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
       button.contains(button.getRootNode().elementFromPoint(b.x+b.width/2,b.y+b.height/2));
   });
   const clearTarget=()=>source.evaluate(el=>{
-    const card=el.closest('.card'),button=el.getBoundingClientRect(),style=getComputedStyle(el);
-    const text=card.querySelector('.turn span').getBoundingClientRect();
-    const glyph=el.querySelector('svg').getBoundingClientRect();
-    return button.width>=24&&button.height>=24&&button.left>=card.closest('nav').getBoundingClientRect().left-0.5&&
-      (button.right<=text.left+0.5||card.classList.contains('tall')&&
-        button.right<=card.querySelector('.expand').getBoundingClientRect().left)&&
-      (style.backgroundColor!=='rgba(0, 0, 0, 0)'||glyph.right<=card.getBoundingClientRect().left);
+    const card=el.closest('.card'),button=el.getBoundingClientRect();
+    const text=document.createRange();text.selectNodeContents(card.querySelector('.turn span'));
+    const bubble=card.getBoundingClientRect();
+    return button.left>=bubble.left&&button.right<=bubble.right&&button.top>=bubble.top&&button.bottom<=bubble.bottom&&button.width>=24&&button.height>=24&&button.left>=card.closest('nav').getBoundingClientRect().left-0.5&&
+      ([...text.getClientRects()].every(r=>r.right<=button.left||r.left>=button.right||r.bottom<=button.top||r.top>=button.bottom)||card.classList.contains('tall')&&
+        button.right<=card.querySelector('.expand').getBoundingClientRect().left);
   });
   await drafts.first().click();
   assert.equal(await actionable(),false);
@@ -51,6 +53,8 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     return [...text.getClientRects()].every(b=>b.bottom<=button.top||b.left>=button.right||b.right<=button.left);
   }),'RTL text should end before the collapse control');
   await expand.nth(2).click();
+  await turns.nth(1).click();await turns.nth(1).hover();
+  assert.ok(await source.isHidden(),'No original action on a collapsed long question');
   await expand.nth(1).click();
   const toggle=expand.nth(1),box=await toggle.boundingBox(),card=await turns.nth(1).boundingBox();
   assert.ok(box.width>=24&&box.height>=24&&box.width<card.width/2);
@@ -62,6 +66,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   assert.ok(await actionable()&&await clearTarget(),'Keep both controls reachable when a long original is scrolled');
   await toggle.click();
   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  assert.ok(await source.isHidden());
   console.log('PASS · repeated originals, stable selection, RTL line endings and sticky disclosure hit testing');
 
   await drafts.first().fill('海面的反光');await root.locator('[data-td-add]').click();

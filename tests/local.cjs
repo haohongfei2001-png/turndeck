@@ -36,7 +36,16 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   }finally{await next.close()}
   await p.goto(otherUrl);await fields.first().waitFor();assert.deepEqual(await values(),['']);
   await p.goto(url);await fields.first().waitFor();assert.deepEqual(await values(),['初稿','乙']);
-  await fields.first().press('Enter');await eventually(async()=>(await values()).join()==='乙','Confirmed draft was retained');
+  // Only the delivered text retires. The in-place continuation stays
+  // writable on this visit and must not become another restored draft.
+  await fields.first().press('Enter');
+  await eventually(async()=>(await values()).join()===',乙','Missing continuation or retained submitted text');
+  assert.deepEqual(await values(),['','乙']);
+  assert.deepEqual(await p.evaluate(()=>fixture.sent),['初稿']);
+  assert.equal(await root.locator('.draft textarea').count(),1);
+  assert.equal(await root.locator('.draft textarea').inputValue(),'乙');
+  assert.ok(await root.locator('.continuation textarea').evaluate(el=>
+    !el.readOnly&&!el.disabled&&el.getRootNode().activeElement===el));
   await p.reload();await fields.first().waitFor();assert.deepEqual(await values(),['乙']);
   await change('');await eventually(async()=>await fields.count()===0&&await root.locator('.entry').isHidden(),'Unknown identity exposed old drafts');
   await p.reload();await fields.first().waitFor();

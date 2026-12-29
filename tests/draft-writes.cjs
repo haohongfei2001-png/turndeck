@@ -218,7 +218,19 @@ async function check(env,length){
     assert.deepEqual(seen.sort(),[stable,final].sort());
     assert.deepEqual(await page.evaluate(()=>fixture.sent),[]);
     const options=await ctx.newPage();await options.goto(new URL('options.html',worker.url()).href);
-    await options.click('#clear');await options.check('#eraseDrafts');await options.click('#confirm');
+    // Exercise the actual rollback UI in this disposable profile. Version
+    // 10 has one native confirmation. Version 11 lets us clear drafts alone.
+    if(await options.evaluate(()=>chrome.runtime.getManifest().version_name==='10')){
+      const confirm=options.waitForEvent('dialog',{timeout:5000});
+      const click=options.click('#clear');
+      const dialog=await confirm;
+      assert.equal(dialog.type(),'confirm');
+      assert.match(dialog.message(),/清除此浏览器中所有账号的 Turndeck 恢复数据|Clear Turndeck recovery data for all accounts/);
+      await dialog.accept();await click;
+      await options.locator('output[data-cleared]').waitFor();
+    }else{
+      await options.click('#clear');await options.check('#eraseDrafts');await options.click('#confirm');
+    }
     await options.waitForFunction(()=>!document.querySelector('#save').disabled);
     await clearCheck(worker);
   });

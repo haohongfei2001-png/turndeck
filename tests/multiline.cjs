@@ -13,7 +13,7 @@ const url='https://chatgpt.com/c/td-multiline';
   try{
     await ctx.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html; charset=utf-8',body:html}):r.abort());
     const p=ctx.pages()[0];p.setDefaultTimeout(8000);await p.goto(url);
-    const root=p.locator('#turndeck-root'),fields=root.locator('textarea');
+    const root=p.locator('#turndeck-root'),fields=root.locator('.draft textarea');
     await root.locator('.entry').click();await root.locator('.turn').first().click();
     await fields.first().fill('保留的另一份草稿');
     await p.evaluate(()=>{

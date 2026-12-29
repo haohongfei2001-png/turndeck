@@ -10,3 +10,10 @@ module.exports = async entry => {
   }
   await root.locator('.utilities').waitFor();
 };
+
+// Only an explicit return changes the preference. Exercise the public action.
+module.exports.leave=async root=>{
+  await root.locator('.more').click();
+  await root.locator('.return-action').click();
+  await root.locator('.entry').waitFor();
+};

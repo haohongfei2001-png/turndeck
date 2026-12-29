@@ -101,7 +101,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await first.fill(message);
   await first.press('Enter');
   await eventually(async()=>(await sent()).length===1,'Original send');
-  await first.press('Escape');await require('./enter.cjs')(entry);
+  await require('./enter.cjs').leave(root);await require('./enter.cjs')(entry);
   const check=async d=>{
     assert.equal(await d.inputValue(),message);
     await d.press('Enter');

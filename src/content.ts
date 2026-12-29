@@ -264,68 +264,26 @@
     const parts=all(answerBody,body);
     return parts.length?parts:[body];
   }
-  function findPassages(turn:Turn,term:RegExp){
-    const ranges:Range[]=[];
-    if(!turn.assistant)return ranges;
-    const parts=turn.segments?.flatMap(prose)??prose(turn.assistant);
-    const excluded=inactive+',script,style,button,svg,.sr-only,[role="status"]';
-    let root:El|undefined;
-    for(const block of parts){
-      if(root?.contains(block))continue;
-      root=block;
-      // Keep inline emphasis and links contiguous. Do not concatenate
-      // separate paragraphs, table cells, list items or explicit breaks.
-      if(block.closest(excluded))continue;
-      if(!term.test(block.textContent??''))continue;
-      const nodes:{node:Text;offset:number}[]=[];
-      const walker=document.createTreeWalker(block,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
-      const boundary='p,br,hr,div,li,td,th,tr,dt,dd,pre,blockquote,h1,h2,h3,h4,h5,h6,section,article,figure,figcaption';
-      let text='',segment:Element|null=null;
-      for(let node=walker.nextNode();node;node=walker.nextNode()){
-        if(node instanceof Element){
-          if(node.matches(boundary)){text+='\n';segment=null}
-          continue;
-        }
-        if(!(node instanceof Text)||node.parentElement?.closest(excluded))continue;
-        const owner=node.parentElement?.closest(boundary)??null;
-        if(segment&&segment!==owner)text+='\n';
-        segment=owner;
-        nodes.push({node,offset:text.length});
-        text+=node.data;
-      }
-      let nodeIndex=0;
-      for(const matched of text.matchAll(new RegExp(term.source,'giu'))){
-        const range=new Range(),end=matched.index+matched[0].length;
-        while(nodeIndex+1<nodes.length&&nodes[nodeIndex+1].offset<=matched.index)nodeIndex++;
-        for(let j=nodeIndex;j<nodes.length;j++){
-          const {node,offset}=nodes[j];
-          if(j===nodeIndex)range.setStart(node,matched.index-offset);
-          if(end<=offset+node.length){range.setEnd(node,end-offset);break}
-        }
-        if(!range.collapsed)ranges.push(range);
-      }
-    }
-    return ranges;
-  }
-  type Occurrence={id:string;saved?:TurndeckArchive.Meta;part:'question'|'answer';at:number;range?:Range};
+  type Occurrence=TurndeckArchive.Occurrence;
   let foundHits:Occurrence[]=[],atMatch=-1,findTimer=0;
   function markAnswers(){
     CSS.highlights?.delete('turndeck-passage');
     CSS.highlights?.delete('turndeck-results');
     const current=foundHits[atMatch];
     const answer=rows.get(selected);
-    const visibleRanges=foundHits.filter(m=>m.range&&answer&&
-      turns[rows.get(m.id)?.index??-1]?.answers===turns[answer.index]?.answers);
-    if(typeof Highlight!=='undefined'&&visibleRanges.length){
+    const copy=archive.highlight(current);
+    const ranges=copy?.ranges??foundHits.flatMap(m=>m.range&&answer&&!archive.showing&&
+      turns[rows.get(m.id)?.index??-1]?.answers===turns[answer.index]?.answers?[m.range]:[]);
+    const activeRange=copy?.current??current?.range;
+    if(typeof Highlight!=='undefined'&&ranges.length){
       const results=new Highlight();
-      for(const m of visibleRanges)results.add(m.range!);
+      for(const r of ranges)results.add(r);
       CSS.highlights?.set('turndeck-results',results);
-      if(current?.range&&visibleRanges.includes(current))
-        CSS.highlights?.set('turndeck-passage',new Highlight(current.range));
+      if(activeRange&&ranges.includes(activeRange))
+        CSS.highlights?.set('turndeck-passage',new Highlight(activeRange));
     }
-    const last=$('mark.current',nav);
-    last?.classList.remove('current');
-    if(current?.part==='question'){
+    $('.turn mark.current',nav)?.classList.remove('current');
+    if(current?.part==='question'&&!current.saved){
       const heading=rows.get(current.id)?.heading;
       if(heading)$('mark[data-at="'+current.at+'"]',heading)?.classList.add('current');
     }
@@ -333,11 +291,13 @@
       ordinal.textContent=(atMatch<0?'–':String(atMatch+1))+' / '+foundHits.length;
       mountPassages();
     }else passages.remove();
+    return copy;
   }
   function updateSearch(reset=false){
     clearTimeout(findTimer);findTimer=0;
     const term=searchTerm(),previous=reset?undefined:foundHits[atMatch];
-    foundHits=archive.hits(term??undefined,'prev');atMatch=-1;
+    const shared=new Set<string>();
+    foundHits=archive.hits(term??undefined,'prev',shared);atMatch=-1;
     const seen=new Set<El[]>();
     for(const turn of turns){
       const item=rows.get(turn.id);
@@ -345,20 +305,28 @@
       const hits:Span[]=[];
       const before=foundHits.length;
       if(term){
-        for(const m of turn.question.matchAll(new RegExp(term.source,'giu'))){
-          foundHits.push({id:turn.id,part:'question',at:hits.length});
+        const key={id:turn.id,prompt:turn.promptId,reply:turn.replyId,question:turn.question};
+        for(const m of TurndeckArchive.occurrences(turn.question,term)){
+          foundHits.push({...key,part:'question',at:hits.length});
           hits.push([m.index,m.index+m[0].length]);
         }
-        if(!seen.has(turn.answers)){
+        if(turn.assistant&&!seen.has(turn.answers)&&!(turn.shared&&turn.replyId&&shared.has(turn.replyId))){
           seen.add(turn.answers);
-          findPassages(turn,term).forEach((range,at)=>foundHits.push({id:turn.id,part:'answer',at,range}));
+          if(turn.shared&&turn.replyId)shared.add(turn.replyId);
+          const parts=turn.segments?.flatMap(prose)??prose(turn.assistant);
+          TurndeckArchive.passages(parts.filter((p,i)=>!i||!parts[i-1].contains(p)),term)
+            .forEach((range,at)=>foundHits.push({...key,part:'answer',at,range}));
         }
       }
       item.row.classList.toggle('matched',before<foundHits.length);
       if(hits.length||item.hits.length){item.hits=hits;paintMatch(item)}
     }
-    foundHits.push(...archive.hits(term??undefined,'next'));
-    if(previous)atMatch=foundHits.findIndex(m=>m.id===previous.id&&m.part===previous.part&&m.at===previous.at);
+    foundHits.push(...archive.hits(term??undefined,'next',shared));
+    // A native wrapper id can change after remount. A different reply under
+    // the same wrapper must not inherit the last selected passage.
+    if(previous)atMatch=foundHits.findIndex(m=>m.part===previous.part&&m.at===previous.at&&
+      (previous.prompt?m.prompt===previous.prompt:m.id===previous.id)&&m.question===previous.question&&
+      (m.part==='question'||m.reply===previous.reply));
     empty.hidden=!term||foundHits.length>0;
     markAnswers();syncHistory();updateUnread();
   }
@@ -752,13 +720,17 @@
   let groupRequest=0;
   async function offerGroups(){
     const request=++groupRequest;
-    if(!writerAudience||writerAudience!==audience())return;
     for(const button of all('.recover-group',choices))button.remove();
-    if(!scope||!draftSlot||privateTab||switching||pending||voice||unreadable.has(key))return;
-    const epoch=scopeEpoch,slot=draftSlot;
+    const eligible=()=>active&&!disposed&&scope&&draftSlot&&!privateTab&&!switching&&!pending&&!voice&&
+      !unreadable.has(key)&&writerAudience&&writerAudience===audience()&&route()===key&&identity(key)===account;
+    if(!eligible())return;
+    const epoch=scopeEpoch,id=recoveryId(),slot=id.slot;
     try{
-      const groups=await readMetadata(runtime?.sendMessage({op:'groups',...recoveryId()}));
-      if(request!==groupRequest||epoch!==scopeEpoch||slot!==draftSlot||!Array.isArray(groups)||choices.hidden||!writerAudience||writerAudience!==audience())return;
+      // Listing available drafts never holds the menu open or blocks entry.
+      // A still-valid reply may arrive after the startup metadata deadline.
+      const groups=await runtime?.sendMessage({op:'groups',...id});
+      if(request!==groupRequest||choices.hidden||!Array.isArray(groups)||!eligible()||epoch!==scopeEpoch||
+         id.scope!==scope||slot!==draftSlot||id.epoch!==recoveryEpoch||id.revision!==localPrefs.revision)return;
       for(const button of all('.recover-group',choices))button.remove();
       for(const {slot:target,edited,count} of groups){
         const time=new Date(edited).toLocaleString(zh?'zh-CN':'en',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -4159,7 +4131,7 @@
       const confirmed=id===selected&&pendingTarget&&'bookmark' in pendingTarget;
       pendingTarget=undefined;publishReading();
       if(confirmed)saveLater();
-      const at=foundHits.findIndex(m=>m.id===id);
+      const at=foundHits.findIndex(m=>!m.saved&&m.id===id);
       if(at!==-1)goToMatch(at);
       else{
         atMatch=-1;
@@ -4444,13 +4416,23 @@
   }
   function goToMatch(index:number){
     const hit=foundHits[index],item=hit&&rows.get(hit.id);
-    if(hit?.saved){atMatch=index;archive.find(hit.saved,hit.part==='answer');markAnswers();return}
+    if(!hit||!hit.saved&&!item)return;
+    const answer=hit.part==='answer';
+    if(!hit.saved&&answer&&!hit.range?.startContainer.isConnected){updateSearch();return}
+    // Navigation owns the drawer, even for a repeated hit in an already
+    // displayed saved answer. Selecting a question must keep its mark visible.
+    const showQuestions=!narrow||!answer;
+    if(panelOpen!==showQuestions)setPanel(showQuestions);
+    if(!active)return;
+    if(hit.saved){
+      atMatch=index;archive.find(hit.saved);
+      const copy=markAnswers();
+      if(copy?.current)revealPassage(copy.current,copy.pane);
+      return;
+    }
     if(!item)return;
     if(archive.showing)archive.dismiss();
-    const answer=hit.part==='answer';
-    if(answer&&!hit.range?.startContainer.isConnected){updateSearch();return}
     atMatch=index;
-    if(!panelOpen&&(!narrow||!answer))setPanel(true);
     if(panelOpen)revealCard(item);
     if(hit.id!==selected){rememberPosition();choose(hit.id)}
     if(!answer&&!item.card.classList.contains('full')&&item.card.classList.contains('clipped')){
@@ -4461,14 +4443,15 @@
         setExpanded(item,true);paintMatch(item);updateLongCards();revealCard(item);
       }
     }
-    if(answer&&narrow&&panelOpen)setPanel(false);
     markAnswers();
     if(!answer){revealHit(item.card);return}
-    const range=hit.range!;
+    if(scroller)revealPassage(hit.range!,scroller);
+  }
+  function revealPassage(range:Range,viewport:El){
     const origin=range.startContainer.parentElement;
-    for(let el=origin;el&&el!==scroller;el=el.parentElement)
+    for(let el=origin;el&&el!==viewport;el=el.parentElement)
       if(el instanceof HTMLDetailsElement)el.open=true;
-    for(let el=origin;el&&el!==scroller;el=el.parentElement){
+    for(let el=origin;el&&el!==viewport;el=el.parentElement){
       if(el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight)continue;
       const box=range.getBoundingClientRect(),clip=el.getBoundingClientRect(),style=getComputedStyle(el);
       if(/auto|scroll/.test(style.overflowX)&&(box.left<clip.left||box.right>clip.right))
@@ -4476,10 +4459,10 @@
       if(/auto|scroll/.test(style.overflowY)&&(box.top<clip.top||box.bottom>clip.bottom))
         el.scrollTop+=box.top-clip.top-12;
     }
-    const box=range.getBoundingClientRect(),view=scroller?.getBoundingClientRect();
-    if(!box.height||!scroller||!view){atMatch=-1;markAnswers();return}
-    pauseFollow();scroller.scrollTop+=box.top-view.top-Math.min(140,view.height*.28);
-    rememberPosition();
+    const box=range.getBoundingClientRect(),view=viewport.getBoundingClientRect();
+    if(!box.height){atMatch=-1;markAnswers();return}
+    pauseFollow();viewport.scrollTop+=box.top-view.top-Math.min(140,view.height*.28);
+    if(viewport===scroller)rememberPosition();else saveLater();
   }
   // A link can precede its native node. A detached selection is weaker
   // evidence: both identities must return before it can be restored.
@@ -5281,13 +5264,13 @@
   window.addEventListener('beforeprint',preparePrint,listen);
   window.addEventListener('afterprint',endPrint,listen);
 
-  function closeReader(focus:boolean) {
+  function closeReader(explicitReturn:boolean) {
     if(archive.showing&&placeTimer)storePlace();
     archive.reset();press=undefined;lastWheel=-Infinity;
     stopResize?.();
     endEarlier();cancelHistoryIntent();historyLatency=110;offscreen=tailProbe=undefined;browsingHistory=false;
     viewportRepair?.();publishReading();
-    if(focus)pendingTarget=undefined;
+    if(explicitReturn)pendingTarget=undefined;
     editedSize.disconnect();revealEdit=undefined;
     unpinMic();releaseVoice();
     if(pin)unpin(pin.target);
@@ -5302,7 +5285,7 @@
     scroller?.removeEventListener('scroll',rememberPosition);
     scroller?.removeEventListener('scrollend',finishReading);
     appliedScroll=-1;settling=undefined;
-    followOriginal=focus;
+    followOriginal=explicitReturn;
     for(const card of deferredCards)resumeCard(card);
     active=false;streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
     watchedSidebar?.removeAttribute('data-td-edge');watchedSidebar=null;
@@ -5326,7 +5309,7 @@
       if(useDoc)window.scrollTo({top:originalDocY,behavior:'instant'});
       // Explicitly returning should reveal the passage being read. A safety
       // fallback or opening the original composer keeps the site's position.
-      const current=focus&&turns.find(turn=>turn.id===selected);
+      const current=explicitReturn&&turns.find(turn=>turn.id===selected);
       if(current&&current.user.isConnected){
         const place=positions.get(selected), anchor=place?.anchor;
         const line=anchor&&lineTop(anchor);
@@ -5339,7 +5322,7 @@
         originalOffset=scroller.scrollTop;originalWindow=window.scrollY;
       }
     }
-    if(focus){void view(false);entry.focus({preventScroll:true})}
+    if(explicitReturn){void view(false);entry.focus({preventScroll:true})}
     // Keep the editors alive for undo and re-entry, off the page tree.
     endContinuation();composerBlocked=false;uploadOwner=undefined;
     cancelText?.();cancelText=undefined;abortUpload=undefined;stagedUpload=undefined;cancelUpload.remove();
@@ -5963,11 +5946,11 @@
       if(offscreen)return {...offscreen,y:offscreen.place?.y??0};
     },
     remember:saveLater,
-    start(side){
+    start(side,origin){
       cancelHistoryIntent();pendingTarget=undefined;publishReading();pauseFollow();
       if(side==='prev')requestEarlier('saved');
       else if(below(turns)&&!pending&&!document.hidden)requestBoundary(turns,'end',true);
-      if(narrow)setPanel(false);
+      if(narrow&&origin==='card')setPanel(false);
     },
     live(m,y){
       const turn=turns.find(x=>x.promptId===m.prompt);
@@ -6333,7 +6316,6 @@
     else if(panelOpen&&!search.hidden)clearSearch.click();
     else if(narrow&&panelOpen)setPanel(false);
     else if(narrow&&compactWriting&&event.target===host)setWriter(false);
-    else if(event.target===host)closeReader(true);
     else return;
     event.preventDefault();
   },listen);

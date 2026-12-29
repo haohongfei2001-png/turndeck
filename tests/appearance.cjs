@@ -6,6 +6,20 @@ module.exports = async (p,url,otherUrl,assert,eventually)=>{
   await p.addStyleTag({content:'@media(prefers-color-scheme:dark){ body {background:#202020} }'});
   await entry.click();
   const original=await root.locator('.turn').first().innerText();
+  const widths=await p.evaluate(()=>{
+    const answer=document.querySelector('[data-td-answer]');
+    const inner=answer.querySelector('.markdown');
+    const sample=document.createElement('div');
+    sample.className='mx-auto thread-content-max-width';
+    sample.style.cssText='width:100%;max-width:240px';inner.append(sample);
+    const size=()=>[answer.offsetWidth,sample.offsetWidth];
+    const start=size();document.documentElement.setAttribute('data-td-wide','');
+    const wide=size();document.documentElement.removeAttribute('data-td-wide');
+    const end=size();sample.remove();return {start,wide,end};
+  });
+  assert.ok(widths.wide[0]>widths.start[0],'The outer answer should widen');
+  assert.equal(widths.wide[1],240,'Native component width changed');
+  assert.deepEqual(widths.end,widths.start);
   const text='查找问题 · Do not translate this draft.';
   await draft.fill(text);await draft.evaluate(el=>el.setSelectionRange(3,10,'backward'));
   await p.emulateMedia({colorScheme:'dark'});
@@ -27,7 +41,7 @@ module.exports = async (p,url,otherUrl,assert,eventually)=>{
     assert.equal(await root.locator('.expand').first().textContent(),en?'More':'展开');
     assert.deepEqual(await draft.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd,el.selectionDirection,el.getRootNode().activeElement===el]),[text,3,10,'backward',true]);
   }
-  await draft.press('Escape');await entry.click();
+  await require('./enter.cjs').leave(root);await entry.click();
   assert.equal(await draft.inputValue(),text);
   assert.equal(await draft.getAttribute('aria-label'),'Draft 1');
   console.log('PASS · idle appearance changes and live language updates preserve draft, selection and focus');

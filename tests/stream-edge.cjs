@@ -93,7 +93,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   assert.equal(await root.locator('.draft textarea:visible').inputValue(),'');
   assert.ok(await root.locator('.draft textarea:visible').isEditable());
   assert.ok(await send.last().isDisabled());
-  await p.keyboard.press('Escape');
+  await require('./enter.cjs').leave(root);
   await require('./enter.cjs')(entry);
   await settle();
   assert.deepEqual((await values()).filter(Boolean),['下一条'],'An empty late reply cannot clear a draft');

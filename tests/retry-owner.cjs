@@ -12,7 +12,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     };
   });
   await drafts.first().press('Enter');await eventually(async()=>(await sent()).length===1,'original click');
-  await drafts.first().press('Escape');await require('./enter.cjs')(entry);
+  await require('./enter.cjs').leave(ui);await require('./enter.cjs')(entry);
   await drafts.first().press('Enter');await retry.waitFor();
   const stale=await retry.elementHandle();
   await drafts.last().click();

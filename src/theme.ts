@@ -110,7 +110,7 @@ namespace TurndeckTheme {
     .clipped:not(.full) span:before { content:""; float:right; width:60px; height:calc(3lh - 1px);
       shape-outside:inset(2lh 0 0 0) }
     .card.full span { display:block }
-    .card.full:not(.tall) span:after { content:""; display:inline-block; width:60px; height:1px }
+    .card.full:not(.tall) span:after { content:""; display:inline-block; width:92px; height:1px }
     .expand { position:absolute; right:calc(var(--inset) - 6px); bottom:calc(var(--vertical) - 4px);
       font-size:13px; height:32px; display:flex; align-items:center; gap:2px; color:var(--bubble-text); padding:0 5px; opacity:.8 }
     :host([data-dark]) mark { background:#665123; color:var(--ink) }
@@ -141,6 +141,9 @@ namespace TurndeckTheme {
       padding:6px var(--inset); background:var(--bubble); color:var(--bubble-text); text-align:start;
       min-height:42px; border-radius:21px; font-size:16px; line-height:18px; overflow-wrap:anywhere }
     .saved-question span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+    .saved-question span.revealed { display:block; max-height:2lh }
+    .saved-body ::highlight(turndeck-results) { background-color:rgb(232 179 47 / 22%) }
+    .saved-body ::highlight(turndeck-passage) { background-color:rgb(232 179 47 / 38%) }
     .saved-question[aria-pressed=true] { background:color-mix(in srgb,var(--bubble) 93%,var(--bubble-text)) }
     .saved-question[aria-pressed=true]:before { content:""; position:absolute; right:-8px; top:0; bottom:0;
       margin:auto; width:3px; height:22px; border-radius:4px; background:var(--dot) }
@@ -280,25 +283,26 @@ namespace TurndeckTheme {
     .composer-note { text-align:start; padding:4px 6px; overflow-wrap:anywhere }
     .composer-note:enabled { color:var(--accent) }
     .composer-note:disabled { opacity:1 }
-    /* Keep the glyph legible across the bubble edge and keyboard outline.
-       The target fits inside the rail padding and never covers the first glyph. */
-    .source-action { --radius:clamp(12px,var(--pad) - 2px,14px);
-      position:absolute; left:calc(0px - var(--radius)); top:50%; transform:translateY(-50%);
-      width:calc(2 * var(--radius)); height:calc(2 * var(--radius));
-      border-radius:50%; background:var(--surface); color:var(--muted);
-      border:1px solid var(--edge); box-shadow:var(--shadow); opacity:0; pointer-events:none }
-    .source-action svg { width:16px; height:16px }
-    .source-action:enabled:hover,.source-action:enabled:active { background:var(--shade); color:var(--ink) }
-    .card.selected:is(:hover,:focus-within) .source-action { opacity:1; pointer-events:auto }
-    .card.selected:not(.tall):is(:hover,:focus-within):has(.source-action) .turn:is(.new,.busy):before { opacity:0 }
-    /* Expanded questions already have a sticky footer. Share its clear space. */
+    /* Let the short bubble's leading edge enclose its secondary action.
+       Keep the text, right edge and wrapping width fixed, even at full width. */
+    .card.selected:not(.clipped,.deferred):is(:hover,:focus-within) { --action-inset:12px }
+    @media (hover:none) { .card.selected:not(.clipped,.deferred) { --action-inset:12px } }
+    .card.selected:not(.clipped,.deferred) {
+      --room:var(--action-inset,0px); right:var(--room); margin-right:calc(-1 * var(--room));
+      max-width:calc(100% + var(--room)); padding-left:var(--room) }
+    .card.selected:not(.clipped,.deferred):has(.material) { width:calc(100% + var(--room)) }
+    .source-action { position:absolute; left:2px; top:50%; transform:translateY(-50%);
+      width:24px; height:24px; border-radius:50%; color:var(--bubble-text);
+      opacity:0; pointer-events:none }
+    .source-action svg { width:15px; height:15px }
+    .card.selected:is(:hover,:focus-within) .source-action,.card.full .source-action { opacity:1; pointer-events:auto }
+    .card.full .source-action { width:28px; height:28px; top:auto; transform:none;
+      bottom:calc(var(--vertical) - 2px); right:calc(var(--inset) + 52px); left:auto }
+    .card.full:not(.tall):has(.turn:dir(rtl)) .source-action { right:auto; left:calc(var(--inset) + 52px) }
     .card.full.tall .source-action { position:sticky; grid-area:1 / 1; justify-self:start; align-self:end;
-      left:auto; top:auto; bottom:8px; transform:none; margin:0 0 8px calc(var(--inset) - 5px); z-index:1 }
-    @media (hover:none) {
-      .card.selected .source-action { opacity:1; pointer-events:auto }
-      .card.selected:not(.tall):has(.source-action) .turn:is(.new,.busy):before { opacity:0 }
-    }
-    .card:not(.selected) .source-action { display:none }
+      right:auto; bottom:8px; margin:0 0 8px calc(var(--inset) - 5px); z-index:1 }
+    @media (hover:none) { .card.selected .source-action { opacity:1; pointer-events:auto } }
+    .card:not(.selected) .source-action,.card.clipped:not(.full) .source-action { display:none }
     .settings,.need,.material,.older { display:flex; align-items:center; color:var(--accent);
       font-size:13px; max-width:100%; min-height:30px; padding:4px 8px; gap:6px; overflow-wrap:anywhere }
     .configuration { display:flex; flex-wrap:wrap; align-items:center; min-width:0; max-width:100%;

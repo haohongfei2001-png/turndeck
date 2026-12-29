@@ -81,7 +81,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
     await tab.waitForTimeout(220);
     assert.equal(await draft.inputValue(), code, 'History and whitespace-altered echoes must not clear a draft');
     assert.ok(await send.isDisabled());
-    await draft.press('Escape');
+    await require('./enter.cjs').leave(root);
     await root.locator('.send-notice:not(:empty)').waitFor({timeout:3000});
     // A mismatched echo already invalidated the receipt. Leaving the
     // reader must immediately wake the owner, even without that receipt.
