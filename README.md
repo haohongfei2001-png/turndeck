@@ -69,7 +69,7 @@ npm run package
 
 ### 唯一开发线
 
-[日用品质](DEVELOPMENT_CENTER.md#日用品质)涵盖视觉精度、操作步数、空间利用、内容保真、资源占用、故障恢复、首次理解和实际生产力。各项目标按[现有任务](TASK_CENTER.md#日用品质复验)复验，实测范围与待验项见[问题中心](ISSUE_CENTER.md#日用品质证据)。
+按[产品宪法](DEVELOPMENT_CENTER.md#产品宪法)同时衡量收益和负担。从只问一句到长时间交替读写，[日用品质](DEVELOPMENT_CENTER.md#日用品质)要求操作自然、结果可预期，不必分心、补救或日常维护，未用的功能不添负担。沿用[现有任务](TASK_CENTER.md#日用品质复验)复验，实测范围与待验项见[问题中心](ISSUE_CENTER.md#日用品质证据)。
 
 **开发目标与现状。** [产品定义](DEVELOPMENT_CENTER.md#加载与本机保存)要求新旧问答提前加载，支持本机保存与跨次直读，命中后网页仍须全速更新。按[连续阅读](PERFORMANCE_CENTER.md#无等待阅读验收)验从重开、快翻到点读和续写的整段体验。本分支已接入[完整问答](src/archive.ts)和[独立存储](extension/history.js)，[问答加载与保存](TASK_CENTER.md#问答加载与保存)尚未完成。
 
