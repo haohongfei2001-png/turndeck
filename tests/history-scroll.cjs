@@ -145,6 +145,64 @@ module.exports=check=>{
       }
     });
   }
+  for(const mode of ['last','switch','twice'])check('I157-history-window-'+mode,async({p,r,d,open,sent})=>{
+    // The shell keeps a moving range. The user is reading the LAST reply
+    // when it is unloaded. No manual DOM rescue on the return gesture.
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      const host=document.querySelector('#scroll');
+      list.replaceChildren();
+      for(let i=1;i<=8;i++){
+        append('user','问题 '+i);append('assistant','回答 '+i+(i===8?'，长文。'.repeat(1150):''));
+      }
+      const nodes=Array.from(list.children),groups=[];
+      for(let i=0;i<nodes.length;i+=2){
+        const g=document.createElement('div');g.dataset.virtualizedTurn='';
+        g.append(nodes[i],nodes[i+1]);groups.push(g);
+      }
+      list.append(...groups.slice(2));
+      fixture.back=0;
+      fixture.shrink=()=>groups.slice(4,6).forEach(g=>g.remove());
+      fixture.partial=()=>list.append(...groups.slice(4,6));
+      host.addEventListener('scroll',()=>{
+        if(fixture.step==='up'&&host.scrollTop===0){
+          fixture.step='waiting';
+          setTimeout(()=>{
+            groups.slice(6).forEach(g=>g.remove());list.prepend(...groups.slice(0,2));
+          },60);
+        }else if(fixture.step==='down'&&host.scrollTop>0&&host.scrollTop+host.clientHeight>=host.scrollHeight-1){
+          fixture.step='done';fixture.back++;
+          setTimeout(()=>list.append(...groups.slice(6)),70);
+        }
+      });
+    },{once:true}));
+    await open();const nav=r.locator('nav'),cards=nav.locator('.turn'),scroll=p.locator('#scroll');
+    await cards.last().click();await d.fill('保留我的草稿');
+    await scroll.evaluate(el=>el.scrollTop=380);await frame(p);
+    await p.evaluate(()=>fixture.step='up');await up(p,nav);
+    await p.waitForTimeout(360);
+    assert.ok(await d.isVisible(),'The reader closed when the live tail left the window');
+    assert.equal(await cards.first().innerText(),'问题 1');
+    assert.equal(await nav.locator('[aria-current=true]').count(),0);
+    assert.equal(await p.locator('[data-td-answer]:visible').count(),0);
+    if(mode==='switch')await cards.first().click();
+    if(mode==='twice'){
+      await p.evaluate(()=>fixture.shrink());await frame(p);await p.waitForTimeout(120);
+      await p.evaluate(()=>fixture.partial());await frame(p);
+      assert.equal(await cards.count(),6);
+    }
+    assert.ok(await r.locator('.send').isDisabled());
+    await d.press('Enter');assert.deepEqual(await sent(),[]);
+    await p.evaluate(()=>fixture.step='down');
+    const b=await nav.boundingBox();
+    await p.mouse.move(b.x+b.width*.5,b.y+b.height*.4);await p.mouse.wheel(0,4000);
+    await r.locator('.send:enabled').waitFor({timeout:1800});await frame(p);
+    assert.equal(await p.evaluate(()=>fixture.back),1);
+    assert.equal(await cards.count(),8);
+    assert.equal(await nav.locator('[aria-current=true]').innerText(),mode==='switch'?'问题 1':'问题 8');
+    assert.equal(await p.locator('[data-td-answer]:visible').getAttribute('data-turn-id'),mode==='switch'?'turn-2':'turn-16');
+    assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-(mode==='switch'?0:380))<2);
+    assert.equal(await d.inputValue(),'保留我的草稿');assert.deepEqual(await sent(),[]);
+  });
   for(const hazard of ['form','conflict'])check('I157-history-scroll-reject-'+hazard,async({p,r,d,open,sent})=>{
     await open();await d.fill('不能误发');
     await p.evaluate(hazard=>{
