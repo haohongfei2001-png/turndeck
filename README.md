@@ -75,11 +75,11 @@ npm run package
 
 ### 唯一开发线
 
-[开发中心](DEVELOPMENT_CENTER.md#版本顶替与更新)管理唯一主线。按[产品与工程原则](DEVELOPMENT_CENTER.md#产品宪法)核对用户收益、同类故障和后续维护成本。[完整问答](src/archive.ts)与[独立存储](extension/history.js)已接入，[加载与保存](TASK_CENTER.md#问答加载与保存)仍未通过。[同包判定](TASK_CENTER.md#当前基线)保留实测范围与缺口。只在换版时运行 `npm run center:sync`。
+[开发中心](DEVELOPMENT_CENTER.md#版本顶替与更新)统筹唯一主线。按[产品、工程与适配原则](DEVELOPMENT_CENTER.md#产品宪法)核对用户收益、维护成本和环境变化时的连续读写。[桌面适配目标](DEVELOPMENT_CENTER.md#裁决与设计裁量)与[同包实测范围](TASK_CENTER.md#当前基线)分列。[完整问答](src/archive.ts)与[独立存储](extension/history.js)已接入，[加载与保存](TASK_CENTER.md#问答加载与保存)仍未通过。
 
-**按改动取证。** 文档用 `npm run center:check`。日常与候选按[开发规范](DEVELOPMENT_CENTER.md#开发规范)选取检查。完整集成不含全部[实机与专项](PERFORMANCE_CENTER.md#如何取得可信结果)。范围选择、随机故障组合和失败序列缩减是工程要求，当前命令的覆盖以实际输出为准。
+文档用 `npm run center:check`，仅换版运行 `npm run center:sync`。日常和候选按[开发规范](DEVELOPMENT_CENTER.md#开发规范)取证。完整集成不含全部[实机与专项](PERFORMANCE_CENTER.md#如何取得可信结果)。范围选择、随机故障与序列缩减以实际执行为准。
 
-完整复验传入上次解压的扩展目录。可另传第二个目录作认可的视觉参考。二者均只读，不可指向本次输出。
+完整复验传上次解压的扩展目录，可加第二个目录作认可的视觉参考。均只读，不指向本次输出。
 
 ```sh
 npm run verify -- /absolute/path/to/previous/extension
