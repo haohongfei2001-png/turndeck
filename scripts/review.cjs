@@ -5,7 +5,7 @@ const {createHash}=require('node:crypto');
 const root=path.resolve(__dirname,'..'),read=n=>fs.readFileSync(path.join(root,n),'utf8');
 const version=require('../extension/manifest.json').version_name;
 const archive='.local/Turndeck-'+version+'.zip';
-const suites=['integration','browser','groups','persistence','options-appearance','daily','reentry','restart','activity','print','upgrade','design','multiline','workflow'];
+const suites=['preferences-storage','preferences-activity','preferences-installed','preferences-design','popup-design','integration','browser','groups','persistence','options-appearance','daily','reentry','restart','activity','print','upgrade','design','multiline','workflow'];
 const proof=path.join(root,'.local/verification.json');
 function records(issues=read('ISSUE_CENTER.md'),tasks=read('TASK_CENTER.md')){
   const cases=[],required=new Set(),p0=new Set(),work=new Map();
@@ -58,7 +58,7 @@ function digest(names){
 function stamp(){
   const inputs=['src','scripts','tests'].flatMap(dir=>fs.readdirSync(path.join(root,dir)).filter(n=>!n.startsWith('.')).map(n=>dir+'/'+n));
   return {version,runtime:digest(require('./runtime.json').map(n=>'extension/'+n)),
-    checks:digest([...inputs,'package.json','package-lock.json','tsconfig.json'])};
+    checks:digest([...inputs,'design/preferences/Turndeck-Preferences.html','package.json','package-lock.json','tsconfig.json'])};
 }
 function packageHash(){return createHash('sha256').update(fs.readFileSync(path.join(root,archive))).digest('hex')}
 function verify(data,beforePackaging=false){

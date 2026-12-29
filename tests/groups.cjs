@@ -97,11 +97,10 @@ async function check(ctx,worker){
   assert.deepEqual(await c.root.locator('textarea').evaluateAll(es=>es.map(e=>e.value)),['after']);
   assert.deepEqual((await stored()).filter(([text])=>text!=='after'),untouched);
   console.log('PASS · I96 toggling does not clear other drafts, backfill protected edits or renew deadlines');
-  options.once('dialog',d=>d.dismiss());
-  await options.locator('#clear').click();
+  await options.click('#clear');await options.check('#eraseDrafts');await options.click('#cancel');
   assert.equal((await stored()).length,2);
-  options.once('dialog',d=>d.accept());
-  await options.locator('#clear').click();await options.waitForFunction(()=>!document.querySelector('#save').disabled);
+  await options.click('#clear');await options.check('#eraseDrafts');await options.check('#eraseReading');
+  await options.click('#confirm');await options.waitForFunction(()=>!document.querySelector('#save').disabled);
   await c.field.fill('stale');
   await c.page.reload();await c.field.waitFor();assert.equal(await c.field.inputValue(),'');
   await toggle(false);

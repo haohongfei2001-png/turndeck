@@ -8,6 +8,7 @@
   }
   if(document.documentElement.hasAttribute('data-td-active')) {
     document.documentElement.removeAttribute('data-td-active');
+    document.documentElement.removeAttribute('data-td-wide');document.documentElement.style.removeProperty('--td-zoom');
     for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper']){
       const attr='data-td-'+name;
       document.querySelectorAll('['+attr+']').forEach(el=>el.removeAttribute(attr));
@@ -17,8 +18,13 @@
   type Turn = TurndeckTranscript.Turn;
   type Draft = {originalOnly?:boolean;storageId:string;pageOnly?:boolean;awaitingDelivery?:string;expires:number; quote?:Quote|null; source?:QuoteSource; files?:File[]|null; filesMissing?:number; order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
   type Policy={epoch:string;prior?:string;enabled:boolean;erased?:string;localOnly?:boolean;clear?:boolean};
-  type ReaderOptions={draftLimit:number;rememberReading:boolean};
-  type PolicyListener=(message:Policy&Partial<ReaderOptions>&{op:string;from?:string;token?:string},
+  type Appearance={mode:'single'|'continuous';width:'standard'|'wide';scale:number};
+  type ConversationPrefs=Partial<Appearance>&{noStore?:boolean;revision?:string};
+  type ReaderOptions=Appearance&{draftLimit:number;rememberReading:boolean;enter:'send'|'newline';position:'last'|'latest'};
+  type ReaderMessage={op:string;from?:string;token?:string;scope?:string;category?:string;conversation?:ConversationPrefs;
+    patch?:ConversationPrefs&{reset?:boolean;clear?:string};nonce?:string;action?:string;prompt?:string;reply?:string;state?:string;
+    available?:boolean;title?:string;uid?:string;seen?:boolean;deferred?:boolean};
+  type PolicyListener=(message:Policy&Partial<ReaderOptions>&ReaderMessage,
     sender:{id?:string;tab?:unknown;url?:string},respond:(reply:unknown)=>void)=>void;
   type Session = {id?:string; onMessage?:{addListener(fn:PolicyListener):void;removeListener(fn:PolicyListener):void}; sendMessage(message: unknown): Promise<unknown>};
   const runtime = (globalThis as typeof globalThis & {chrome?: {runtime?: Session}}).chrome?.runtime;
@@ -107,6 +113,39 @@
   };
   newest.hidden=true;
   let draftLimit=3,rememberReading=true;
+  let defaults:Appearance={mode:'single',width:'standard',scale:100},appearance={...defaults};
+  let localPrefs:ConversationPrefs={},enterSends=!runtime,startLatest=false,globalSave=true;
+  const continuous=()=>appearance.mode==='continuous';
+  function resetReading(){
+    bookmarks=[];clearTimeout(placeTimer);placeTimer=0;
+    if(pendingTarget&&'bookmark' in pendingTarget){pendingTarget=undefined;publishReading()}
+  }
+  function paintReading(){
+    if(!active)return;
+    html.toggleAttribute('data-td-wide',appearance.width==='wide');
+    if(appearance.scale===100)html.style.removeProperty('--td-zoom');
+    else html.style.setProperty('--td-zoom',String(appearance.scale/100));
+  }
+  function adapt(prefs:ConversationPrefs){
+    localPrefs=prefs;
+    persistDrafts=globalSave&&!prefs.noStore;
+    if(prefs.noStore)resetReading();
+    for(const d of drafts)describeRetention(d.input,d.pageOnly);
+    const next={mode:prefs.mode??defaults.mode,width:prefs.width??defaults.width,scale:prefs.scale??defaults.scale};
+    if(next.mode===appearance.mode&&next.width===appearance.width&&next.scale===appearance.scale)return;
+    if(active&&scroller){
+      rememberPosition();
+      const view=turns.find(t=>t.id===selected);
+      if(view){
+        const point=positions.get(selected)??{y:scroller.scrollTop,left:scroller.scrollLeft};
+        point.anchor=textAnchor(scroller.getBoundingClientRect(),node=>view.answers.some(a=>a.contains(node)))??point.anchor;
+        if(!point.anchor&&next.mode!==appearance.mode)point.y=0;
+        rememberFor(view,point);
+      }
+    }
+    appearance=next;
+    if(active){paintReading();show();restorePosition();keepLine()}
+  }
   let editing:Draft|undefined;
   const currentDraft=()=>editing&&drafts.includes(editing)&&editing!==pending?editing:
     drafts.slice().reverse().find(d=>d!==pending)??drafts.at(-1);
@@ -379,7 +418,7 @@
   more.classList.add('more');
   more.querySelector('svg')!.style.strokeWidth='3';
   function menu(visible:boolean){
-    if(visible&&choices.hidden)void offerGroups();
+    if(visible&&choices.hidden){showLater();void offerGroups()}
     choices.hidden=!visible;more.setAttribute('aria-expanded',String(visible));
   }
   utility.addEventListener('keydown',event=>{
@@ -678,7 +717,7 @@
   // from its ordinal in the original answer, never from stored reply text.
   type Bookmark=TurndeckReading.Bookmark;
   let bookmarks:Bookmark[]=[],placeTimer=0;
-  type RecoveryContext=Policy&{slot:string;token?:string;places?:Bookmark[]};
+  type RecoveryContext=Policy&{slot:string;token?:string;places?:Bookmark[];conversation?:ConversationPrefs};
   type StoredDrafts={epoch?:string;ids?:string[];items?:unknown;expires?:number[];pending?:number[];receipts?:number[];quotes?:number[];sources?:(QuoteSource|null)[];files?:number[]};
   let draftSlot='',previewToken='',recoveryEpoch='',persistDrafts=true,switching=false;
   // A confirmed clear invalidates this tab's writer until it reads a
@@ -687,7 +726,7 @@
   let clearedLease=false;
   let lateContext:Promise<void>|undefined;
   const detachedGroups=new Map<string,Draft[]>();
-  function recoveryId(){return {scope,key,slot:draftSlot,epoch:recoveryEpoch}}
+  function recoveryId(){return {scope,key,slot:draftSlot,epoch:recoveryEpoch,revision:localPrefs.revision}}
   function useContext(data:RecoveryContext){
     if(recoveryEpoch!==data.epoch){
       clearedLease=false;
@@ -695,7 +734,8 @@
       // Never let a pre-clear in-memory cache repopulate the new storage.
       known.clear();draftIds.clear();originalRows.clear();deadlines.clear();quotedRows.clear();sourceRows.clear();fileRows.clear();detachedGroups.clear();pendingRows.clear();
     }
-    draftSlot=data.slot;previewToken=data.token||'';recoveryEpoch=data.epoch;persistDrafts=data.enabled;
+    if(data.slot)clearedLease=false;
+    draftSlot=data.slot;previewToken=data.token||'';recoveryEpoch=data.epoch;globalSave=data.enabled;adapt(data.conversation||{});
     if(data.places&&rememberReading)bookmarks=data.places;
   }
   async function offerGroups(){
@@ -752,7 +792,7 @@
   function storePlace(){
     clearTimeout(placeTimer);placeTimer=0;
     const turn=turns.find(t=>t.id===selected);
-    if(!rememberReading||clearedLease||!active||!turn||!scope||!draftSlot||!runtime?.sendMessage||!turn.replyId||!turn.promptId||key===route()&&identity(key)!==account)return;
+    if(!rememberReading||localPrefs.noStore||!active||!turn||!scope||!draftSlot||!runtime?.sendMessage||!turn.replyId||!turn.promptId||key===route()&&identity(key)!==account)return;
     const place=positions.get(selected),a=place?.anchor;
     // A provisional selection must not replace a saved line with zero.
     if(!place&&bookmarks.some(b=>matches(turn,b)))return;
@@ -769,7 +809,7 @@
   }
   let lastReadAt=0;
   function saveLater(){
-    if(!scope||!rememberReading||pendingTarget&&'bookmark' in pendingTarget)return;
+    if(!scope||!rememberReading||localPrefs.noStore||pendingTarget&&'bookmark' in pendingTarget)return;
     lastReadAt=performance.timeOrigin+performance.now();
     clearTimeout(placeTimer);placeTimer=window.setTimeout(storePlace,220);
   }
@@ -816,6 +856,20 @@
     if(viewportRepair||resuming)return;
     // Detached / emptied scroll hosts report zero during a site remount.
     if(!main?.isConnected||!scroller?.isConnected||!selected||!active)return;
+    if(continuous()&&appliedScroll!==scroller.scrollTop&&(!settling||settling.intent!==readingIntent||
+        !settling.painting&&performance.now()>=settling.until)){
+      // Derive the visible question from a native answer under the reading
+      // line, without rescanning layout for every turn on every scroll.
+      const rect=scroller.getBoundingClientRect();
+      const hit=document.elementFromPoint(rect.left+rect.width/2,rect.top+Math.min(72,rect.height/4))?.closest('[data-td-answer]');
+      const item=hit&&turns.find(turn=>turn.answers.includes(hit as El));
+      if(item&&!reading(item)&&rows.has(item.id)){
+        const old=rows.get(selected),next=rows.get(item.id)!;
+        old?.card.classList.remove('selected');old?.row.setAttribute('aria-current','false');
+        next.card.classList.add('selected');next.row.setAttribute('aria-current','true');next.card.append(source);
+        selected=item.id;pickText.textContent=item.question;updateReadingState(item);
+      }
+    }
     const selectedTurn=turns[rows.get(selected)?.index??-1];
     if(selectedTurn?.id===selected&&!selectedTurn.user.isConnected)return;
     trackEnd();
@@ -898,6 +952,10 @@
     }
     const anchor=place?.anchor;
     let y=place?.y??0;
+    if(continuous()&&!anchor){
+      const first=turns[rows.get(selected)?.index??-1]?.answers[0];
+      if(first)y=Math.max(0,scroller.scrollTop+first.getBoundingClientRect().top-scroller.getBoundingClientRect().top-10);
+    }
     if(anchor&&anchor.node.parentElement?.closest('[data-td-answer]')){
       const line=lineTop(anchor);
       if(line!==undefined){
@@ -1135,13 +1193,19 @@
   const scopeKeys=new Map<string,string>();
   let preferenceRequest=0;
   function applyOptions(value?:Partial<ReaderOptions>){
-    if(disposed||!value?.draftLimit||![1,2,3,4].includes(value.draftLimit)||typeof value.rememberReading!=='boolean')return;
+    // Until the installed worker confirms Enter means Send, preserve the
+    // keystroke as input. The explicit arrow remains available.
+    if(disposed)return;
+    if(!value?.draftLimit||![1,2,3,4].includes(value.draftLimit)||typeof value.rememberReading!=='boolean'){
+      if(runtime)enterSends=false;
+      return;
+    }
     draftLimit=value.draftLimit;
     rememberReading=value.rememberReading;
-    if(!rememberReading){
-      bookmarks=[];clearTimeout(placeTimer);placeTimer=0;
-      if(pendingTarget&&'bookmark' in pendingTarget){pendingTarget=undefined;publishReading()}
-    }
+    if(!rememberReading)resetReading();
+    enterSends=value.enter==='send';startLatest=value.position==='latest';
+    defaults={mode:value.mode??'single',width:value.width??'standard',scale:value.scale??100};
+    adapt(localPrefs);
     refreshAdd(drafts.filter(d=>!d.row.hidden));
   }
   async function readOptions(){
@@ -1149,12 +1213,18 @@
     try{
       const value=await runtime?.sendMessage({op:'reader-options'}) as ReaderOptions|undefined;
       if(request===preferenceRequest)applyOptions(value);
-    }catch{/* Retain the last confirmed choices during worker restart. */}
+    }catch{if(request===preferenceRequest)enterSends=false}
   }
   const retentionChanged:PolicyListener=(msg,sender)=>{
     if(disposed||sender.tab||sender.id!==extensionId)return;
-    if(msg?.op==='reader-options'){preferenceRequest++;applyOptions(msg);return}
+    if(msg?.op==='reader-options'){
+      if('pauseUntil' in msg&&(msg.pauseUntil===-1||Number(msg.pauseUntil)>Date.now()))noticeBox.hidden=true;
+      preferenceRequest++;applyOptions(msg);return;
+    }
+    if(msg?.op==='conversation'&&msg.scope===scope&&msg.conversation){adapt(msg.conversation);return}
     if(msg?.op!=='retention')return;
+    if((msg.clear||msg.erased===scope&&msg.erased)&&msg.category!=='drafts')resetReading();
+    if(msg.erased&&msg.category==='reading')return;
     if(msg.erased){
       for(const [id,item] of parked)if(item.scope===msg.erased)parked.delete(id);
       for(const id of detachedGroups.keys())if(id.startsWith('draft.'+msg.erased+'.'))detachedGroups.delete(id);
@@ -1168,7 +1238,8 @@
       if(scope!==msg.erased)return;
       if(msg.localOnly){
         // Revoking a local copy cannot discard the sibling tab's live input.
-        draftSlot='';bookmarks=[];
+        if(msg.category!=='drafts')draftSlot='';
+        clearedLease=true;
         for(const d of [...drafts,...removed.map(item=>item.draft)]){d.pageOnly=true;showStorage(d)}
         return;
       }
@@ -1176,10 +1247,10 @@
       closeReader(false);drafts=[];group.replaceChildren();draftSlot='';bookmarks=[];pending=null;receipt=null;
       scope=undefined;writerAudience='';return;
     }
-    if(msg.clear){
+    if(msg.clear&&msg.category!=='reading'){
       localOffer?.();
       if(msg.epoch===recoveryEpoch)return;
-      clearedLease=true;
+      clearedLease=true;recoveryEpoch=msg.epoch;
       // Page-only editors never entered recovery storage. They may be
       // the sole copy of unsent text in a different chat in this document.
       parked.clear();detachedGroups.clear();known.clear();
@@ -1189,7 +1260,7 @@
     if(msg.prior!==recoveryEpoch)return;
     // A policy change does not invalidate untouched local File objects.
     for(const held of parked.values())if(held.epoch===msg.prior)held.epoch=msg.epoch;
-    recoveryEpoch=msg.epoch;persistDrafts=msg.enabled;
+    recoveryEpoch=msg.epoch;globalSave=msg.enabled;persistDrafts=globalSave&&!localPrefs.noStore;
     for(const d of drafts)describeRetention(d.input,d.pageOnly);
   };
   // Only the installed toolbar can ask this frame to use its existing controls.
@@ -1211,7 +1282,11 @@
     if(msg.from===undefined){
       const state=toolbarState();
       ticket={state,revision:scopeEpoch,token:crypto.randomUUID()};
-      respond({state,token:ticket.token});return;
+      const canSave=!!scope&&!privateTab&&!!(draftSlot||previewToken)&&!identifying;
+      respond({state,token:ticket.token,...appearance,canSave,canWide:(scroller?.clientWidth??0)>800,
+        custom:localPrefs.mode!==undefined||localPrefs.width!==undefined||localPrefs.scale!==undefined,
+        draftCount:drafts.filter(d=>!d.row.hidden&&(d.input.value.trim()||d.quote||hasFiles(d))).length,
+        noStore:!!localPrefs.noStore});return;
     }
     const intent=ticket;
     ticket=undefined;
@@ -1219,6 +1294,23 @@
     if(!intent||intent.token!==msg.token||intent.revision!==scopeEpoch||
        intent.state!==state||state!==msg.from||!['split','ready'].includes(state)){
       respond({changed:false});return;
+    }
+    if(msg.patch){
+      const {clear,...patch}=msg.patch;
+      const same=()=>!disposed&&intent.revision===scopeEpoch&&key===route()&&identity(key)===account;
+      if(!scope||privateTab||!(draftSlot||previewToken)){
+        if(clear||'noStore' in patch||!same()){respond({changed:false});return}
+        adapt(patch.reset?{}:{...localPrefs,...patch});respond({changed:true});return;
+      }
+      const context={...recoveryId(),previewToken};
+      const operation=clear?{op:'clear-local-copy',...context,category:clear,confirmed:true}:
+        {op:'conversation',...context,patch};
+      runtime!.sendMessage(operation).then(value=>{
+        if(!same()||!value){respond({changed:false});return}
+        if(!clear)adapt(value as ConversationPrefs);
+        respond({changed:true});
+      },()=>respond({changed:false}));
+      return true;
     }
     if(state==='split')closeReader(true);
     else open();
@@ -1692,7 +1784,7 @@
         return;
       }
       if(e.key==='Enter')e.stopPropagation();
-      if(e.isTrusted && e.key==='Enter' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && e.keyCode!==229) {
+      if(enterSends && e.isTrusted && e.key==='Enter' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && e.keyCode!==229) {
         e.preventDefault();
         if(!e.repeat && !send.disabled) void submit(draft);
       }
@@ -2019,7 +2111,7 @@
     const field=continuation;
     if(!field||event.target!==field.input)return;
     if(event instanceof KeyboardEvent){
-      if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){
+      if(enterSends&&event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){
         event.preventDefault();event.stopPropagation();return;
       }
       if(event.metaKey||event.ctrlKey||event.altKey||
@@ -3722,8 +3814,8 @@
       if(turn.user.hasAttribute('data-td-answer'))tag(turn.user,'answer',false);
       tag(turn.user,'hidden');
       for (const answer of turn.answers) {
-        tag(answer,'hidden',turn.answers!==showing);
-        tag(answer,'answer',turn.answers===showing);
+        tag(answer,'hidden',!continuous()&&turn.answers!==showing);
+        tag(answer,'answer',continuous()||turn.answers===showing);
       }
     }
     updateReadingState();
@@ -3805,12 +3897,12 @@
   // The virtualizer can supply a provisional suffix before the saved pair,
   // and then an empty box before the answer. Publish selection and text in
   // one layout. A missing prefix must never block a readable fallback.
-  let resuming:{box:El;until:number;timer:number;frame:number;heads:Set<string>}|undefined;
+  let resuming:{box:El;until:number;timer:number;layout?:ResizeObserver;heads:Set<string>}|undefined;
   function publishReading(){
     if(!resuming)return;
-    const {box,timer,frame}=resuming;
+    const {box,timer,layout}=resuming;
     resuming=undefined;
-    cancelAnimationFrame(frame);clearTimeout(timer);
+    layout?.disconnect();clearTimeout(timer);
     box.removeAttribute('data-td-resuming');
     const target=rows.get(selected);
     if(target){
@@ -3827,11 +3919,20 @@
     target?.card.classList.remove('selected');
     // A busy renderer may deliver the deadline before the queued frame.
     // Reconcile an already mounted target before revealing the fallback.
-    const finish=()=>{
+    const finish=(allowLayout=true)=>{
       if(resuming?.box!==box)return;
       if(refreshFrame&&!viewportRepair){cancelAnimationFrame(refreshFrame);refresh()}
       if(resuming?.box!==box)return;
-      if(!pendingTarget&&!viewportRepair&&active)restorePosition();
+      if(!pendingTarget&&!viewportRepair&&active){
+        const view=turns[rows.get(selected)?.index??-1];
+        // The exact message is mounted, but its body can still be an empty
+        // shell. Give only that confirmed pair a single bounded layout wait.
+        if(allowLayout&&view?.id===selected&&view.replyId&&settling?.bookmark&&
+           (!view.assistant?.offsetHeight||responseOf(view)!=='ready')){
+          resuming.timer=window.setTimeout(()=>finish(false),180);return;
+        }
+        restorePosition();
+      }
       // A late page must not replace an answer already handed to the reader.
       if(pendingTarget&&'bookmark' in pendingTarget)pendingTarget=undefined;
       publishReading();
@@ -3839,9 +3940,9 @@
     // The signed-in shell may deliver its first history page several
     // hundred milliseconds after the scroll. This is a single deadline
     // for missing content, never restarted by a mutation or by progress.
-    const limit=main?.hasAttribute('data-app-shell-main-surface')?1500:260;
+    const limit=main?.hasAttribute('data-app-shell-main-surface')?1500:220;
     resuming={box,until:performance.now()+limit,timer:window.setTimeout(finish,limit),
-      frame:0,heads:new Set([turns[0].promptId??''])};
+      heads:new Set([turns[0].promptId??''])};
   }
   function advancePrefix(){
     const wait=resuming,head=turns[0];
@@ -3854,29 +3955,31 @@
     // A native resize callback may still be pinning the previous offset.
     // Let that layout commit before moving the boundary. A gesture, new
     // document or a different front page invalidates the pending probe.
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      if(resuming!==wait||!pendingTarget||!('bookmark' in pendingTarget)||pending||viewportRepair||
-         !active||key!==route()||!validReader()||head.promptId!==turns[0]?.promptId||
-         !head.user.isConnected||below(turns)||performance.now()>=wait.until)return;
-      requestBoundary(turns,'start');
-    }));
+    wait.layout?.disconnect();
+    const observer=wait.layout=new ResizeObserver(()=>{
+      observer.disconnect();
+      // Run after the host's own resize delivery. A later page must still
+      // have the same head and belong to this uninterrupted restoration.
+      window.setTimeout(()=>{
+        if(resuming!==wait||!pendingTarget||!('bookmark' in pendingTarget)||pending||viewportRepair||
+           !active||key!==route()||!validReader()||head.promptId!==turns[0]?.promptId||
+           !head.user.isConnected||below(turns)||performance.now()>=wait.until)return;
+        requestBoundary(turns,'start');
+      },0);
+    });
+    observer.observe(head.user.closest('[data-virtualized-turn]')||head.user.parentElement||head.user);
   }
   function publishWhenReady(){
     const wait=resuming;
-    if(!wait||wait.frame||!active||viewportRepair||pendingTarget)return;
+    if(!wait||!active||viewportRepair||pendingTarget)return;
     const turn=turns[rows.get(selected)?.index??-1];
-    if(!turn||turn.id!==selected||!turn.assistant?.offsetHeight)return;
+    if(!turn||turn.id!==selected||!turn.assistant?.offsetHeight||responseOf(turn)!=='ready')return;
     restorePosition();
     const place=positions.get(selected);
     if(place&&place.y>appliedScroll+1&&performance.now()<wait.until)return;
-    // One paint lets the shell finish its own scroll adjustment. The
-    // ResizeObserver will recheck an incomplete or clamped layout.
-    wait.frame=requestAnimationFrame(()=>{
-      if(wait!==resuming)return;
-      wait.frame=0;
-      if(!active||viewportRepair||turn.id!==selected||!turn.assistant?.offsetHeight)return;
-      restorePosition();publishReading();
-    });
+    // The selected row, actual answer and its first scroll position become
+    // visible together. keepLine still protects against a late site scroll.
+    publishReading();
   }
   const linkedId=()=>location.hash.slice(1)||new URLSearchParams(location.search).get('message_id')||'';
   function resolveTarget(){
@@ -3910,7 +4013,7 @@
     viewportRepair?.();
     pendingTarget=undefined;
     if(!active||!scroller)return;
-    pauseFollow();
+    pauseFollow();queueSeen();
     const previous=selected;
     // A different answer has its own native range even at the same window
     // size. Allow one fresh materialization for that explicit selection.
@@ -3918,7 +4021,7 @@
       probedViewport=undefined;attemptedTail=undefined;
       if(below(turns))schedule();
     }
-    const atOrigin=!!previous&&previous!==id&&appliedScroll===0&&
+    const atOrigin=!continuous()&&!!previous&&previous!==id&&appliedScroll===0&&
       scroller.scrollTop===0&&scroller.scrollLeft===0;
     // A quick switch can beat the deferred scroll write. Flush only an
     // actual reading position, without persisting every card on the way.
@@ -3935,7 +4038,7 @@
     const from=turns[rows.get(previous)?.index??-1],to=turns[rows.get(id)?.index??-1];
     if(from?.id===previous&&to?.id===id){
       for(const turn of [from,to]){
-        if(from.answers!==to.answers)for(const answer of turn.answers){
+        if(!continuous()&&from.answers!==to.answers)for(const answer of turn.answers){
           tag(answer,'hidden',turn.id!==id);
           tag(answer,'answer',turn.id===id);
         }
@@ -4353,6 +4456,12 @@
       scope=Array.from(digest,x=>x.toString(16).padStart(2,'0')).join('');
       if(privateTab)return;
       scopeKeys.set(scope,path);
+      const ownerBytes=new TextEncoder().encode(user);
+      void crypto.subtle.digest('SHA-256',ownerBytes).then(hash=>{
+        if(disposed||epoch!==scopeEpoch||key!==route()||identity(key)!==account)return;
+        activityOwner=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+        activityNonce=crypto.randomUUID();scanActivity(true);
+      }).catch(()=>{});
       const intent=readingIntent;
       const request=runtime?.sendMessage({op:'context',scope,key:path,preview:true}) as Promise<RecoveryContext>|undefined;
       const records=await readMetadata(request);
@@ -4366,7 +4475,7 @@
           useContext(data);
           if(!active)return;
           for(const d of drafts)describeRetention(d.input,d.pageOnly);
-          const last=bookmarks[0];
+          const last=startLatest?undefined:bookmarks[0];
           const resume=last&&intent===readingIntent&&!location.hash&&!new URLSearchParams(location.search).has('message_id')
             &&turns.find(t=>t.promptId===last[0]&&version(t)===last[1]);
           if(resume){
@@ -4420,14 +4529,14 @@
     const moved=followOriginal&&(Math.abs(beforeScroll-originalOffset)>1||Math.abs(window.scrollY-originalWindow)>1);
     const direct=linkedId();
     const explicit=direct&&linkedTurn(direct);
-    const last=bookmarks[0];
+    const last=startLatest?undefined:bookmarks[0];
     const resumed=!direct&&!selected&&last&&turns.find(t=>t.promptId===last[0]&&version(t)===last[1]);
     if(resumed)rememberFor(resumed,bookmarkPlace(resumed,last));
     // A partial native window can start several questions after the
     // saved reply. Its provisional selection must never become a new read.
     const omitted=!direct&&!selected&&!pendingTarget&&last&&!resumed&&turns[0].virtualized&&
       !turns.some(t=>t.promptId===last[0]);
-    const selectedBefore=explicit||resumed||(!moved&&turns.find(turn=>turn.id===selected));
+    const selectedBefore=explicit||resumed||(!moved&&turns.find(turn=>turn.id===selected))||(!direct&&!selected&&startLatest&&turns.at(-1));
     const viewport=oldScroll?.getBoundingClientRect()??
       new DOMRect(savedX,layout(main)?.top??0,innerWidth-savedX,innerHeight);
     const visibleStart=Math.max(0,viewport.top,layout(main)?.top??0);
@@ -4449,6 +4558,7 @@
     if(!automatic)void view(true);
     trackSidebar();
     html.dataset.tdActive=useDoc?'document':'classic';
+    paintReading();
     tag(main,useDoc?'document':'classic');
     tag(scroller,'scroll');
     composer=nativeContainer(e);
@@ -4536,7 +4646,7 @@
     active=false;streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
     watchedSidebar?.removeAttribute('data-td-edge');watchedSidebar=null;
     clearTimeout(answerTimer);waitingForAnswer=false;waitingId='';awaiting.hidden=true;
-    delete html.dataset.tdActive;
+    delete html.dataset.tdActive;delete html.dataset.tdWide;html.style.removeProperty('--td-zoom');
     for(const el of tagged) for(const name of ['document','classic','scroll','form','native','hidden','answer','shared'])el.removeAttribute('data-td-'+name);
     tagged.clear();
     for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper']){
@@ -4669,7 +4779,7 @@
       const user=identity(path);
       dismissStaleOffer?.();
       if(key!==path || account!==user) {
-        cancelResumeFocus();parkPrivateEditors();
+        detachActivity();cancelResumeFocus();parkPrivateEditors();
         const switched=account!==user;
         const changing=key!==path;
         const reopen=active&&!changing&&!pending;
@@ -4689,6 +4799,7 @@
         receipt=null;pressedQuote=undefined;closeReader(false);sendNotice.textContent='';
         forgetRemoval();editing=undefined;followOriginal=false;
         lostTail=attemptedTail=undefined;pendingTarget=undefined;
+        localPrefs={};appearance={...defaults};persistDrafts=globalSave;clearedLease=false;
         key=path;readEpoch++;selected='';waitingId='';waitingForAnswer=false;stoppedId='';
         turns=[];drafts=[];rows.clear();unseen.clear();positions.clear();
         newest.hidden=empty.hidden=true;
@@ -4745,6 +4856,7 @@
         entry.hidden=!layout(m)||!$(receivedFile+',[data-user-message-bubble],[data-message-author-role="user"],[data-message-role="user"],[data-turn="user"]',m);
         if(!entry.hidden){
           const snapshot=collect(m);
+          observeReplies(snapshot);
           if(!snapshot.length||lostTail&&!snapshot.some(t=>t.promptId===lostTail)){entry.hidden=true;return}
           lostTail=undefined;
         }
@@ -4817,6 +4929,7 @@
         if(x.excluded?.length!==y.excluded?.length||x.excluded?.some((el,n)=>y.excluded?.[n]!==el))return true;
         return x.virtualized!==y.virtualized||x.response!==y.response||x.ambiguous!==y.ambiguous||x.assistant!==y.assistant||x.user!==y.user||x.id!==y.id||x.question!==y.question||x.promptId!==y.promptId||x.replyId!==y.replyId||x.answers.length!==y.answers.length||x.answers.some((a,j)=>a!==y.answers[j]);
       });
+      observeReplies(next);
       const generation=streaming(next.at(-1));
       const stateChanged=busy!==generation;
       if(stateChanged&&!generation)waitingId='';
@@ -4856,7 +4969,24 @@
     } catch {closeReader(false);entry.hidden=true}
     finally {checkRelease()}
   }
-  function schedule(){if(!refreshFrame&&!disposed)refreshFrame=requestAnimationFrame(refresh)}
+  let settlingPrefix=false;
+  function schedule(){
+    if(resuming&&!viewportRepair&&!disposed){
+      // Only during a pending restoration, consume a newly mounted page
+      // before the next paint. Ordinary streaming still uses one frame.
+      if(!settlingPrefix){
+        settlingPrefix=true;
+        queueMicrotask(()=>{
+          settlingPrefix=false;
+          if(!resuming||viewportRepair||disposed)return;
+          cancelAnimationFrame(refreshFrame);refresh();
+        });
+      }
+      return;
+    }
+    if(document.hidden&&!disposed)scheduleActivity();
+    if(!refreshFrame&&!disposed)refreshFrame=requestAnimationFrame(refresh);
+  }
   // Observe just the live response. Loading an existing image, changing a
   // signed URL or rewrapping the same text does not produce another result.
   type ReplySnapshot={id:string;prompt?:string;reply?:string;text:string;materials:number;slots:number};
@@ -4940,6 +5070,12 @@
       const node=record.target instanceof Element?record.target:record.target.parentElement;
       if(!node)continue;
       const attr=record.attributeName;
+      // A host may reveal an already mounted body without inserting
+      // nodes. Re-establish the line *before* that body's first paint.
+      if(resuming&&!pendingTarget&&attr&&['hidden','aria-hidden','style','class'].includes(attr)&&node.closest('[data-td-answer]')){
+        schedule();continue;
+      }
+      if(attr==='class'&&node.classList.contains('result-streaming')!==(record.oldValue||'').split(/\s+/).includes('result-streaming'))schedule();
       if(active&&attr&&audienceKeys.includes(attr)&&scopeTarget(node)){
         if(priorExposure(attr,record.oldValue)){
           writerAudience='';waitingProject=undefined;stagedUpload=undefined;
@@ -5066,6 +5202,277 @@
       schedule();
     }
   }
+  // Only a verified ordinary conversation can join the browser session.
+  // Keep volatile editor state here, in its original renderer. The worker
+  // receives a one-use reference, never the selected text or an upload.
+  let activityOwner='',activityNonce='',activityClock=0,seenClock=0;
+  type AnswerRef={prompt:string;reply:string;state:string;ordinal:number};
+  let observedTail:AnswerRef|undefined;
+  const watching=new Map<string,AnswerRef>();
+  const checkpoints=new Map<string,(apply:boolean)=>boolean>();
+  function signal(action:string,data:object={}){
+    try{
+      return runtime?.sendMessage({op:'activity',action,nonce:activityNonce,scope,owner:activityOwner,...data})
+        .catch(()=>null) as Promise<{ok:boolean;deferred?:boolean}|null>|undefined;
+    }catch{return}
+  }
+  function inScope(){
+    return !!(activityOwner&&activityNonce&&scope&&!privateTab&&!disposed&&route()===key&&identity(key)===account);
+  }
+  function detachActivity(){
+    if(activityNonce)void signal('detach');
+    activityNonce=activityOwner='';observedTail=undefined;watching.clear();checkpoints.clear();
+    clearTimeout(activityClock);clearTimeout(seenClock);activityClock=seenClock=0;
+    later.hidden=previousPlace.hidden=true;noticeBox.hidden=true;
+  }
+  function stateFor(view:Turn,tail:boolean){
+    if(view.answers.some(a=>a.matches(needs)&&!a.closest(inactive)||all(needs,a).some(n=>!n.closest(inactive))))return 'ask';
+    const result=view.response||responseOf(view);
+    if(result==='failed')return 'failed';
+    if(tail&&(streaming(view)||result==='waiting'))return 'running';
+    return result==='ready'&&view.replyId?'done':'lost';
+  }
+  function actuallyReading(view:Turn){
+    if(document.hidden||!document.hasFocus()||host.hasAttribute('data-covered')||navigationActive()||
+      $('dialog[open],[aria-modal="true"]')||active&&(narrow&&panelOpen||!continuous()&&!reading(view)||!choices.hidden)||
+      (shadow.activeElement instanceof HTMLTextAreaElement)||document.activeElement?.matches('textarea,input,[contenteditable="true"]'))return false;
+    const body=view.assistant||view.answers.at(-1);
+    if(!body||!body.isConnected)return false;
+    const rect=body.getBoundingClientRect(),box=(active?scroller:findScroll(body))?.getBoundingClientRect();
+    const top=Math.max(0,box?.top??0),bottom=Math.min(innerHeight,box?.bottom??innerHeight);
+    return rect.height>0&&bottom>top&&Math.min(rect.bottom,bottom)-Math.max(rect.top,top)>=Math.min(118,(bottom-top)*.38,rect.height*.68);
+  }
+  function queueSeen(){
+    clearTimeout(seenClock);seenClock=0;
+    if(document.hidden||!watching.size||!activityNonce||!document.hasFocus())return;
+    const nonce=activityNonce;
+    seenClock=window.setTimeout(()=>{
+      if(nonce!==activityNonce||!inScope()||!watching.size)return;
+      const m=conversation();if(!m)return;
+      const snapshot=active?turns:collect(m);
+      const eligible=[...watching.values()].filter(r=>{
+        const v=snapshot.find(x=>x.promptId===r.prompt&&x.replyId===r.reply);
+        return v&&!v.ambiguous&&actuallyReading(v);
+      });
+      if(!eligible.length)return;
+      seenClock=window.setTimeout(()=>{
+        if(nonce!==activityNonce||!inScope())return;
+        for(const r of eligible){
+          const v=snapshot.find(x=>x.promptId===r.prompt&&x.replyId===r.reply);
+          if(!v||!actuallyReading(v)||watching.get(r.prompt)!==r)continue;
+          void signal('read',r)?.then(result=>{
+            if(result?.ok&&watching.get(r.prompt)===r)watching.delete(r.prompt);
+          });
+        }
+      },950);
+    },60);
+  }
+  function observeReplies(snapshot:Turn[],force=false){
+    if(!activityNonce||!scope||privateTab||!snapshot.length||below(snapshot))return;
+    const tail=snapshot.at(-1)!;
+    if(!tail.promptId||tail.ambiguous)return;
+    const state=stateFor(tail,true),prior=observedTail;
+    const event={prompt:tail.promptId,reply:tail.replyId||'',state,ordinal:snapshot.length};
+    if(!force&&prior&&prior.prompt===event.prompt&&prior.reply===event.reply&&prior.state===state)return;
+    const appended=!!prior&&snapshot.at(-2)?.promptId===prior.prompt;
+    const observed=appended||!!prior&&prior.prompt===event.prompt&&
+      (prior.state==='running'||prior.state==='ask'||prior.reply!==event.reply);
+    observedTail=event;
+    if((observed||force)&&['done','failed'].includes(state)){
+      watching.set(event.prompt,event);queueSeen();
+    }
+    const nonce=activityNonce;
+    void signal('update',{...event,observed,stopped:tail.id===stoppedId})?.then(result=>{
+      if(!result?.ok&&nonce===activityNonce&&observedTail===event)observedTail=undefined;
+    });
+  }
+  // requestAnimationFrame is suspended in hidden tabs. Coalesce structural
+  // changes, never sample on a timer while the conversation is idle.
+  function scanActivity(force=false){
+    if(!inScope()){
+      if(activityNonce&&(key!==route()||identity(key)!==account))detachActivity();
+      return;
+    }
+    const m=conversation(),e=editor();
+    if(!m||!e||!surface(m,e,key,false))return;
+    observeReplies(collect(m),force);
+  }
+  function scheduleActivity(){
+    if(activityClock||!activityNonce)return;
+    activityClock=window.setTimeout(()=>{activityClock=0;scanActivity()},document.hidden?240:70);
+  }
+  function checkpoint(){
+    if(voice||switching||navigationActive()||$('dialog[open],[aria-modal="true"]'))return;
+    const token=crypto.randomUUID(),epoch=scopeEpoch,split=active;
+    const view=turns.find(x=>x.id===selected);
+    const prompt=view?.promptId,reply=view?.replyId;
+    const field=shadow.activeElement||document.activeElement;
+    const text=field instanceof HTMLTextAreaElement?field:null;
+    const draft=text&&drafts.find(d=>d.input===text);
+    const selection=text&&{start:text.selectionStart,end:text.selectionEnd,direction:text.selectionDirection,
+      top:text.scrollTop,left:text.scrollLeft,value:text.value};
+    const range=!text&&getSelection()?.rangeCount?getSelection()!.getRangeAt(0).cloneRange():undefined;
+    const rail=nav.scrollTop,editScroll=group.scrollTop,panel=panelOpen,writing=compactWriting;
+    const native=editor(),original=native&&conversation()?.querySelector<El>(selector);
+    const scroll=original&&findScroll(original),y=scroll?.scrollTop,x=scroll?.scrollLeft,wy=window.scrollY;
+    if(active)rememberPosition();
+    const anchor=positions.get(selected);
+    const saved=anchor&&{...anchor,anchor:anchor.anchor&&{...anchor.anchor},inner:anchor.inner?.slice()};
+    checkpoints.set(token,apply=>{
+      if(epoch!==scopeEpoch||!inScope()||switching||voice||navigationActive()||$('dialog[open],[aria-modal="true"]'))return false;
+      const target=split&&turns.find(item=>item.promptId===prompt&&item.replyId===reply&&!item.ambiguous);
+      if(split&&(!active||!target||!target.user.isConnected||main!==conversation()))return false;
+      if(!split&&(native!==editor()||!original?.isConnected))return false;
+      if(!apply)return true;
+      checkpoints.delete(token);
+      if(split&&target){
+        rememberPosition();
+        if(saved)rememberFor(target,saved);
+        else positions.delete(target.id);
+        if(narrow&&compactWriting!==writing)setWriter(writing);
+        if(panelOpen!==panel)setPanel(panel);
+        choose(target.id);nav.scrollTop=rail;group.scrollTop=editScroll;
+      }else{
+        if(active)closeReader(false);
+        if(scroll){scroll.scrollTop=y||0;scroll.scrollLeft=x||0}
+        window.scrollTo({top:wy,behavior:'instant'});
+      }
+      // Keep the actual textarea and its undo history. Never write the
+      // captured value back or replace a newer selection on changed text.
+      if(text&&selection&&draft){
+        if(drafts.includes(draft)&&draft.input===text&&text.isConnected&&!text.readOnly&&text.value===selection.value){
+          editing=draft;text.focus({preventScroll:true});
+          text.setSelectionRange(selection.start,selection.end,selection.direction);
+          text.scrollTop=selection.top;text.scrollLeft=selection.left;
+        }
+      }else if(field instanceof HTMLElement&&field.isConnected&&field!==document.body){
+        field.focus({preventScroll:true});
+        if(range?.startContainer.isConnected&&range.endContainer.isConnected&&native?.contains(range.commonAncestorContainer)){
+          getSelection()?.removeAllRanges();getSelection()?.addRange(range);
+        }
+      }
+      queueSeen();return true;
+    });
+    if(checkpoints.size>8)checkpoints.delete(checkpoints.keys().next().value!);
+    return token;
+  }
+  const noticeBox=create('div','activity-notice');
+  const followNotice=create('button'),hideNotice=button(['关闭提醒','Dismiss notification'],'M6 6l12 12M18 6 6 18',()=>{noticeBox.hidden=true});
+  noticeBox.hidden=true;noticeBox.setAttribute('role','status');noticeBox.append(followNotice,hideNotice);shadow.append(noticeBox);
+  let noticeClock=0;
+  const previousPlace=action('previous-place',['返回上次阅读位置','Back to previous position'],
+    'M9 5l-6 6 6 6M3 11h11a6 6 0 0 1 6 6v2',()=>{
+      void signal('return')?.then(r=>{if(!r?.ok){previousPlace.hidden=true;notify(['上次的位置已不可用','Previous position unavailable'])}});
+    });
+  const later=action('later',['稍后再读','Read later'],'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',()=>{
+    const item=turns.find(x=>x.id===selected);
+    if(!item||!inScope()||!item.promptId||!item.replyId||item.ambiguous||stateFor(item,item===turns.at(-1))!=='done')return;
+    const data={prompt:item.promptId,reply:item.replyId,state:'done',ordinal:turns.indexOf(item)+1};
+    void signal('later',data)?.then(r=>{
+      if(!r?.ok||!inScope()||!turns.includes(item))return;
+      if(r.deferred)watching.delete(data.prompt!);
+      notify(r.deferred?['已标记为稍后再读','Saved for later']:['已取消稍后再读','Removed from read later']);
+    });
+  });
+  previousPlace.hidden=later.hidden=true;choices.insertBefore(previousPlace,close);choices.insertBefore(later,close);
+  function showLater(){
+    const item=turns.find(x=>x.id===selected);
+    later.hidden=!inScope()||!item?.promptId||!item.replyId||!!item.ambiguous||stateFor(item,item===turns.at(-1))!=='done';
+    if(later.hidden||!item)return;
+    const display=(marked:boolean)=>{
+      const name=marked?t('取消稍后再读','Remove from read later'):t('稍后再读','Read later');
+      later.lastChild!.nodeValue=name;label(later,name);later.setAttribute('aria-pressed',String(marked));
+    };
+    display(false);
+    void signal('probe',{prompt:item.promptId,reply:item.replyId})?.then(result=>{
+      if(result?.ok&&selected===item.id)display(!!result.deferred);
+    });
+  }
+  const activityListener:PolicyListener=(msg,sender,respond)=>{
+    if(sender.id!==extensionId||sender.tab||msg?.op!=='activity-target'||!inScope()||
+        msg.scope!==scope||msg.nonce!==activityNonce)return;
+    const ok=(value=true)=>respond({ok:value});
+    if(msg.action==='hold'){respond({token:checkpoint()});return}
+    if(msg.action==='check'||msg.action==='restore'){
+      ok(!!checkpoints.get(msg.token||'')?.(msg.action==='restore'));return;
+    }
+    if(msg.action==='back-state'){previousPlace.hidden=!msg.available;ok();return}
+    if(msg.action==='mark'){
+      const view=turns.find(q=>!q.ambiguous&&q.promptId===msg.prompt&&q.replyId===msg.reply);
+      if(view&&active){unread(view,!msg.seen&&!msg.deferred&&!reading(view));updateUnread(true)}
+      if(msg.prompt){
+        if(msg.seen||msg.deferred)watching.delete(msg.prompt);
+        else {watching.set(msg.prompt,{prompt:msg.prompt,reply:msg.reply||'',state:'done',ordinal:0});queueSeen()}
+      }
+      ok();return;
+    }
+    if(msg.action==='rescan'){scanActivity(true);ok();return}
+    if(msg.action==='notice'){
+      if(document.hidden||!document.hasFocus()){ok(false);return}
+      followNotice.textContent=msg.title||'Turndeck';noticeBox.hidden=false;
+      followNotice.onclick=e=>{
+        if(!e.isTrusted)return;
+        noticeBox.hidden=true;void signal(msg.uid?'open':'panel',{uid:msg.uid});
+      };
+      clearTimeout(noticeClock);noticeClock=window.setTimeout(()=>{noticeBox.hidden=true},6500);
+      ok();return;
+    }
+    const m=conversation(),e=editor();
+    if(!m||!e||!surface(m,e,key,false)){ok(false);return}
+    const snapshot=collect(m);
+    const item=snapshot.find(q=>q.promptId===msg.prompt&&(q.replyId||'')===msg.reply&&!q.ambiguous);
+    if(!item){ok(false);return}
+    const state=stateFor(item,item===snapshot.at(-1));
+    const blocked=navigationActive()||!!$('dialog[open],[aria-modal="true"]')||!!voice||switching||!!dictating(e);
+    if(msg.action==='inspect'){
+      const title=document.title.replace(/^(ChatGPT|OpenAI)\s*[-·|–—]\s*/i,'').trim();
+      // Only the local popup may use the first question as a fallback
+      // label. A system banner never inherits that text.
+      const notificationTitle=/^(ChatGPT|OpenAI|New chat|新对话|新聊天)$/i.test(title)?'':title.slice(0,110);
+      respond({ok:true,blocked,state,ordinal:snapshot.indexOf(item)+1,visible:actuallyReading(item),
+        notificationTitle,title:notificationTitle||snapshot[0].question.slice(0,110),question:item.question.slice(0,220)});
+      return;
+    }
+    if(msg.action!=='open'||blocked||msg.state!==state){ok(false);return}
+    if(active){
+      const match=turns.find(q=>q.promptId===item.promptId&&q.replyId===item.replyId&&q.user===item.user&&q.assistant===item.assistant);
+      if(!match||m!==main||!scroller?.isConnected){ok(false);return}
+      rememberPosition();if(narrow&&panelOpen)setPanel(false);
+      if(narrow&&compactWriting)setWriter(false);
+      choose(match.id);revealSelected();
+      rows.get(match.id)?.row.focus({preventScroll:true});
+      if(continuous()||state==='ask'||state==='failed'){
+        const target=item.answers.flatMap(a=>all(needs+','+failure,a))[0]||item.assistant;
+        target?.scrollIntoView({block:'start',behavior:'instant'});
+      }
+    }else{
+      const target=item.assistant||item.answers[0]||item.user;
+      if(document.activeElement===e)e.blur();
+      target.scrollIntoView({block:'start',behavior:'instant'});
+    }
+    previousPlace.hidden=false;
+    if(state==='done'||state==='failed'){
+      watching.set(msg.prompt!,{prompt:msg.prompt!,reply:msg.reply!,state,ordinal:snapshot.indexOf(item)+1});
+      queueSeen();
+    }
+    ok();
+  };
+  runtime?.onMessage?.addListener(activityListener);
+  live.signal.addEventListener('abort',()=>runtime?.onMessage?.removeListener(activityListener));
+  document.addEventListener('click',event=>{
+    const b=event.target instanceof Element&&event.target.closest('button');
+    if(event.isTrusted&&b&&isStop(b)&&observedTail?.state==='running'&&b===stopButton()){
+      stoppedId=turns.at(-1)?.id||'';
+      if(!active&&conversation())stoppedId=collect(conversation()!).at(-1)?.id||'';
+    }
+  },{...listen,capture:true});
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden){scanActivity(true);queueSeen()}
+    else {noticeBox.hidden=true;clearTimeout(seenClock)}
+  },listen);
+  for(const action of ['focus','blur','focusin','focusout','scroll','resize'])window.addEventListener(action,queueSeen,{...listen,capture:true,passive:true});
+  window.addEventListener('pagehide',event=>{if(!event.persisted)detachActivity()},listen);
+
   void readOptions();
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void readOptions()},listen);
   window.addEventListener('pageshow',onReturn,listen);
@@ -5149,7 +5556,7 @@
   }
   function dispose(){
     if(disposed)return;
-    closeReader(false);disposed=true;checkRelease();readEpoch++;forgetRemoval();clearTimeout(sendNoticeTimer);
+    detachActivity();clearTimeout(noticeClock);closeReader(false);disposed=true;checkRelease();readEpoch++;forgetRemoval();clearTimeout(sendNoticeTimer);
     clearTimeout(resizeTimer);observer.disconnect();workspaceSize.disconnect();composerSize.disconnect();panelSize.disconnect();writerSize.disconnect();live.abort();cancelAnimationFrame(refreshFrame);host.remove();
   }
   host.addEventListener('turndeck:dispose',dispose,{once:true});

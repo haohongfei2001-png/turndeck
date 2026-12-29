@@ -106,9 +106,7 @@ async function check(ctx,worker,phase){
   const switcher=options.locator('#save');
   const ready=()=>options.waitForFunction(()=>!document.querySelector('#save').disabled);
   await ready();
-  await options.selectOption('#draftLimit','4');await ready();
-  const dialogs=[];let consent=false;
-  options.on('dialog',d=>{dialogs.push(d.message());return consent?d.accept():d.dismiss()});
+  await options.check('input[name=draftLimit][value="4"]');await ready();
   // At exactly the quota, the privacy setting must still be changeable.
   const remaining=await worker.evaluate(async()=>{
     const area=chrome.storage.local;
@@ -126,7 +124,7 @@ async function check(ctx,worker,phase){
   await waitFor(async()=>!await includes('A-old'),'Old version was retained');
   assert.equal(await deadline(),before);
   await switcher.check();await ready();
-  assert.deepEqual(dialogs,[]);
+  assert.ok(await options.locator('dialog').isHidden());
   await waitFor(async()=>/7/.test(await drafts.nth(1).getAttribute('title')),'Recovery did not resume');
   await drafts.first().fill('A-private!');await drafts.last().fill('B-private!');await add('D-new');
   await waitFor(()=>includes('D-new'),'New ordinary draft missing');
@@ -174,9 +172,14 @@ async function check(ctx,worker,phase){
   assert.equal(await includes('local-while-policy-pending'),false);
   await other.reload();
   await waitFor(async()=>JSON.stringify(await other.values())==='["other-account"]','Isolated account lost its saved draft');
-  await options.locator('#clear').click();assert.equal(dialogs.length,1);
+  await options.click('#clear');
+  assert.ok(await options.locator('#confirm').isDisabled());
+  await options.check('#eraseDrafts');await options.click('#cancel');
   assert.ok(await includes('D-new!')&&await includes('other-account'));
-  consent=true;await options.locator('#clear').click();await ready();
+  await options.click('#clear');
+  assert.ok(await options.locator('#confirm').isDisabled());
+  await options.check('#eraseDrafts');await options.check('#eraseReading');
+  await options.click('#confirm');await ready();
   await other.drafts.first().fill('stale-writer');await other.reload();
   assert.deepEqual(await other.values(),['']);assert.equal((await groups()).length,0);
   await options.close();await page.close();await other.page.close();

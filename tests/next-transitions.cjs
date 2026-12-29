@@ -3,6 +3,10 @@
 const assert=require('node:assert/strict'),enter=require('./enter.cjs');
 const worker=p=>p.context().serviceWorkers().find(w=>w.url().endsWith('/session.js'));
 const active=p=>p.locator('#turndeck-root .turn').evaluateAll(ns=>ns.findIndex(n=>n.getAttribute('aria-current')==='true'));
+async function clearAll(options){
+  await options.click('#clear');await options.check('#eraseDrafts');await options.check('#eraseReading');
+  await options.click('#confirm');
+}
 module.exports=check=>{
   for(const field of ['userId','workspaceId'])check('I138-conflict-'+field,async({p,d,open,sent})=>{
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
@@ -141,7 +145,7 @@ module.exports=check=>{
     try{
       await opts.route('chrome-extension://**/*',route=>route.continue());
       await opts.goto(new URL('options.html',w.url()).href);
-      opts.once('dialog',dialog=>dialog.accept());await opts.locator('#clear').click();
+      await clearAll(opts);
       await opts.waitForFunction(()=>document.querySelector('output').textContent.includes('已清除'));
       await p.waitForTimeout(450);
       assert.equal(await d.inputValue(),'保留当前输入');
@@ -172,7 +176,7 @@ module.exports=check=>{
       await opts.route("chrome-extension://**/*",route=>route.continue());
       await opts.goto(new URL('options.html',w.url()).href);
       await r.locator('.draft .remove').click();
-      opts.once('dialog',dlg=>dlg.accept());await opts.locator('#clear').click();
+      await clearAll(opts);
       await opts.locator('[data-cleared]').waitFor();
       await r.locator('.undo').first().click();
       assert.equal(await d.inputValue(),'撤销后只能留在本页');
@@ -196,7 +200,7 @@ module.exports=check=>{
       await opts.locator('#save').uncheck();await opts.waitForSelector('#save:enabled');
       const first=p.url();
       await d.fill('私稿甲');await jump('/c/private-second-chat');await d.fill('私稿乙');
-      opts.once('dialog',dlg=>dlg.accept());await opts.locator('#clear').click();
+      await clearAll(opts);
       await opts.locator('[data-cleared]').waitFor();
       await jump(first);assert.equal(await d.inputValue(),'私稿甲');
       await jump('/c/private-second-chat');assert.equal(await d.inputValue(),'私稿乙');

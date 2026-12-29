@@ -191,3 +191,16 @@ html[data-td-active] button[data-td-mic]:popover-open {
 }
 html[data-td-active] button[data-td-mic]:popover-open svg { width:20px !important; height:20px !important }
 @media print { button[data-td-mic] { display:none!important } }
+/* Reader preferences leave the question rail, native editor and print alone. */
+@media screen {
+  html[data-td-active] [data-td-answer] :is(.markdown,[data-dil-response]):not(.markdown *,[data-dil-response] *) {
+    zoom: var(--td-zoom, 1);
+    overflow-wrap: anywhere;
+  }
+  html[data-td-active][data-td-wide] [data-td-answer],
+  html[data-td-active][data-td-wide] [data-td-answer] :is([class*="thread-content-max-width"],.mx-auto),
+  html[data-td-active][data-td-wide] [data-td-document] :is([data-mobile-thread],[data-mobile-thread-content],[data-web-mobile-conversation],[data-conversation-transcript]) {
+    max-width: none !important;
+    --thread-content-max-width: 100% !important;
+  }
+}

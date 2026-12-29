@@ -107,15 +107,14 @@ async function cleaned(key,record){
 async function cleanup() {
   // A confirmed, interrupted wipe takes precedence over expiration and recovery.
   const pending=(await local.get(settingsKey))[settingsKey];
-  if(pending?.wipe===1)await finishClear(pending);
+  if(wipeKind[pending?.wipe])await finishClear(pending);
   const keys=await keysOf(storage);
   const all=await keysOf(local);
   const fences=keys.filter(k=>k.startsWith('erased.'));
   if(fences.length){
     const pending=await storage.get(fences);
     for(const [marker,value] of Object.entries(pending)){
-      if(value==='local'||value==='site')
-        await finishRemoval(marker.slice(7),value==='local',keys,all);
+      if(removalKind(value))await finishRemoval(marker.slice(7),value,keys,all);
     }
   }
   const localMarkers=all.filter(k=>k.startsWith(blockPrefix));
@@ -149,18 +148,25 @@ if (local) {
 const lifetime=30*86400000;
 const settingsKey='recovery';
 const defaults={enabled:true,epoch:''};
+// Keep the on-disk barrier as small as the original wipe:1 at quota.
+const wipeKind=[null,'all','drafts','reading'];
+const validCategory=category=>category===undefined||['all','drafts','reading'].includes(category);
+const removalKind=value=>['local','site','drafts','reading'].includes(value);
 // Reserve a constant-size preference slot before accepting normal drafts.
 // Disabling persistence must not itself need additional free storage.
 let settings,reserved=false;
-async function storePolicy(next){
+function policyRecord(next){
   const pad=' '.repeat(36-next.epoch.length+Number(next.enabled));
-  await local.set({[settingsKey]:{...next,pad}});
+  return {...next,pad};
+}
+async function storePolicy(next){
+  await local.set({[settingsKey]:policyRecord(next)});
   settings=next;reserved=true;
 }
 async function policy(reserve=false){
   if(!settings){
     const row=(await local.get(settingsKey))[settingsKey];
-    if(row?.wipe===1)return finishClear(row);
+    if(wipeKind[row?.wipe])return finishClear(row);
     settings=row?{enabled:row.enabled,epoch:row.epoch}:defaults;
     reserved=typeof row?.pad==='string';
   }
@@ -180,33 +186,66 @@ async function available(scope){
   }
   return groups.sort((a,b)=>b.record.until-a.record.until);
 }
-async function finishRemoval(scope,localOnly,leases,keys){
-  const draft=prefix+scope+'.',withdraw=blockPrefix+draft,marker='erased.'+scope;
-  const related=k=>k.startsWith(draft)||k.startsWith(withdraw)||k==='reading.'+scope||k==='activity.'+scope;
-  const owners=leases.filter(k=>k.startsWith('tab.')&&k.endsWith('.lease.'+scope));
-  const views=leases.filter(k=>k.endsWith('.preview'));
-  if(views.length){
-    const records=await storage.get(views);
-    owners.push(...views.filter(k=>records[k]?.scope===scope));
+async function ownersOf(scope,keys){
+  const owners=keys.filter(k=>k.startsWith('tab.')&&k.endsWith('.lease.'+scope));
+  const previews=keys.filter(k=>k.endsWith('.preview'));
+  if(previews.length){
+    const views=await storage.get(previews);
+    owners.push(...previews.filter(k=>views[k]?.scope===scope));
   }
-  await local.remove(keys.filter(related));
-  const revoked=[...owners,...leases.filter(k=>related(k)||!localOnly&&k==='flight.'+scope)];
+  return owners;
+}
+// Existing editors lose their draft lease on a drafts-only clear, but keep
+// permission to record a new reading position. Never promote one implicitly.
+async function readersOnly(keys){
+  const leases=keys.filter(k=>/^tab\.\d+\.lease\./.test(k));
+  if(!leases.length)return;
+  const changes={};
+  for(const [key,slot] of Object.entries(await storage.get(leases))){
+    if(typeof slot==='string')changes[key]={reader:slot};
+  }
+  if(Object.keys(changes).length)await storage.set(changes);
+}
+async function finishRemoval(scope,kind,leases,keys){
+  const localOnly=kind!=='site',category=kind==='site'||kind==='local'?'all':kind;
+  const drafts=category!=='reading',reading=category!=='drafts';
+  const draft=prefix+scope+'.',withdraw=blockPrefix+draft,marker='erased.'+scope;
+  const related=k=>drafts&&(k.startsWith(draft)||k.startsWith(withdraw))||
+    reading&&(k==='reading.'+scope||k==='activity.'+scope);
+  const owners=await ownersOf(scope,leases);
+  // A pending reading timer carries the original gesture time. Reject it
+  // even if a frozen renderer missed the notice and still owns the drafts.
+  if(category==='reading')await storage.set({['readAfter.'+scope]:Date.now()});
+  if(category==='drafts')await readersOnly(owners);
+  await local.remove(keys.filter(k=>related(k)||!localOnly&&k==='conversation.'+scope));
+  const revoked=leases.filter(k=>related(k)||!localOnly&&k==='flight.'+scope);
+  if(category==='all')revoked.push(...owners,'readAfter.'+scope);
   // Retire the manual-clear fence and all old leases in one storage call.
   // Site deletion stays fenced until the browser session ends.
   if(localOnly)revoked.push(marker);
   await storage.remove(revoked);
-  if(!localOnly)await storage.set({[marker]:true});
-  for(const k of blocked.keys())if(k.startsWith(draft))blocked.delete(k);
-  await notifyTabs(owners,{op:'retention',erased:scope,localOnly});
+  if(!localOnly){
+    await storage.set({[marker]:true});
+    conversations.delete(scope);
+  }
+  if(drafts)for(const k of blocked.keys())if(k.startsWith(draft))blocked.delete(k);
+  await notifyTabs(owners,{op:'retention',erased:scope,localOnly,category});
 }
-async function leaseFor(tab,scope,preview=false){
+async function checkRemoval(scope){
   const erased='erased.'+scope;
   const fence=(await storage.get(erased))[erased];
-  if(fence==='local'||fence==='site')
-    await finishRemoval(scope,fence==='local',await keysOf(storage),await keysOf(local));
-  if(fence&&fence!=='local')throw Error('Conversation removed');
+  if(removalKind(fence))await finishRemoval(scope,fence,await keysOf(storage),await keysOf(local));
+  if(fence===true||fence==='site')throw Error('Conversation removed');
+}
+async function leaseFor(tab,scope,preview=false,requested){
+  await checkRemoval(scope);
   const lease=tabKey(tab)+'lease.'+scope;
   let slot=(await storage.get(lease))[lease];
+  if(slot?.reader){
+    if(requested)return {lease,slot:slot.reader,readingOnly:true};
+    slot=undefined;
+  }
+  if(!slot&&requested)return {lease,slot:''};
   if(!slot&&preview){
     // One deletion receipt per browsing tab, never an editing lease.
     const token=crypto.randomUUID();
@@ -221,27 +260,110 @@ async function leaseFor(tab,scope,preview=false){
 }
 // Reading follows the conversation. A draft lease controls edits only.
 const validLimit=n=>Number.isInteger(n)&&n>=1&&n<=4;
+const boolean=value=>typeof value==='boolean';
+const appearance={
+  mode:value=>value==='single'||value==='continuous',
+  width:value=>value==='standard'||value==='wide',
+  scale:value=>Number.isInteger(value)&&value>=80&&value<=150
+};
+const readerDefaults={
+  draftLimit:3,rememberReading:true,startMode:'last',position:'last',mode:'single',
+  width:'standard',scale:100,enter:'send',autoNotify:false,attention:true,titles:false,pauseUntil:0
+};
+const optionFields={
+  ...appearance,draftLimit:validLimit,rememberReading:boolean,
+  startMode:value=>['last','native','split'].includes(value),
+  position:value=>value==='last'||value==='latest',
+  enter:value=>value==='send'||value==='newline',
+  autoNotify:boolean,attention:boolean,titles:boolean,
+  pauseUntil:value=>Number.isSafeInteger(value)&&value>=-1&&value<=8640000000000000
+};
+const globalFields={...optionFields,enabled:boolean,split:boolean};
+const conversationFields={...appearance,noStore:boolean,reset:value=>value===true};
+function validPatch(patch,fields){
+  return !!patch&&typeof patch==='object'&&!Array.isArray(patch)&&Object.keys(patch).length>0&&
+    Object.entries(patch).every(([key,value])=>Object.hasOwn(fields,key)&&fields[key](value));
+}
 async function readerOptions(){
   const {readerOptions:stored}=await local.get('readerOptions');
-  if(stored===undefined)return {draftLimit:3,rememberReading:true};
-  if(!validLimit(stored?.draftLimit)||typeof stored.rememberReading!=='boolean')throw Error('Invalid reader preferences');
-  return {draftLimit:stored.draftLimit,rememberReading:stored.rememberReading};
+  if(stored===undefined)return {...readerDefaults};
+  const next={...readerDefaults};
+  for(const [key,validate] of Object.entries(optionFields)){
+    if(stored?.[key]===undefined&&key!=='rememberReading'&&key!=='draftLimit')continue;
+    if(!validate(stored?.[key]))throw Error('Invalid reader preferences');
+    next[key]=stored[key];
+  }
+  return next;
 }
-async function context(scope,slot){
-  if(!(await readerOptions()).rememberReading)return {slot,...await policy(),places:[]};
+async function globalPreferences(area=local){
+  const [prefs,options,layout]=await Promise.all([policy(),readerOptions(),area.get(preferences)]);
+  return {...prefs,...options,split:layout[preferences]===true};
+}
+// No titles, route strings, prompt IDs or editor contents are part of either
+// preferences object. Cache only worker-owned overrides on the typing path.
+const conversations=new Map();
+async function conversationOptions(scope){
+  if(conversations.has(scope))return conversations.get(scope);
+  const key='conversation.'+scope;
+  const row=(await local.get(key))[key];
+  const next={noStore:false};
+  if(row!==undefined){
+    if(!boolean(row?.noStore)||row.revision!==undefined&&
+      (typeof row.revision!=='string'||row.revision.length!==36))throw Error('Invalid conversation preferences');
+    next.noStore=row.noStore;
+    if(row.revision)next.revision=row.revision;
+    for(const [name,validate] of Object.entries(appearance))if(validate(row[name]))next[name]=row[name];
+  }
+  if(conversations.size>=256)conversations.delete(conversations.keys().next().value);
+  conversations.set(scope,next);
+  return next;
+}
+async function ownsContext(tab,message){
+  const {scope,epoch,slot,previewToken}=message;
+  if(epoch!==(await policy()).epoch)return false;
+  await checkRemoval(scope);
+  if(slot){
+    const key=tabKey(tab)+'lease.'+scope;
+    const lease=(await storage.get(key))[key];
+    return typeof slot==='string'&&(lease===slot||lease?.reader===slot);
+  }
+  const key=tabKey(tab)+'preview',view=(await storage.get(key))[key];
+  return !!view&&view.scope===scope&&view.token===previewToken;
+}
+async function changeConversation(tab,message){
+  if(!await ownsContext(tab,message))return null;
+  const {scope,patch}=message,key='conversation.'+scope;
+  const old=await conversationOptions(scope);
+  if(message.revision!==old.revision)return null;
+  const next={...old};
+  if(patch.reset)for(const name of Object.keys(appearance))delete next[name];
+  for(const name of [...Object.keys(appearance),'noStore'])if(name in patch)next[name]=patch[name];
+  // A write queued before pausing or resuming must never acquire the new
+  // permission merely because the original tab still owns its draft lease.
+  if(next.noStore!==old.noStore)next.revision=crypto.randomUUID();
+  if(!next.noStore&&Object.keys(next).length===1)await local.remove(key);
+  else await local.set({[key]:next});
+  conversations.set(scope,next);
+  await notifyTabs(await ownersOf(scope,await keysOf(storage)),{op:'conversation',scope,conversation:next});
+  return next;
+}
+async function context(scope,slot,conversation){
+  const state={slot,...await policy(),conversation};
+  if(conversation.noStore||!(await readerOptions()).rememberReading)return {...state,places:[]};
   const key='reading.'+scope;
   const row=(await local.get(key))[key];
   const places=row?.until>Date.now()?row.list:[];
   const last=row?.until>Date.now()?row.last:undefined;
-  return {slot,...await policy(),places:last?[last,...places.filter(p=>p[0]!==last[0]||p[1]!==last[1])]:places};
+  return {...state,places:last?[last,...places.filter(p=>p[0]!==last[0]||p[1]!==last[1])]:places};
 }
 async function metadata(tab,message){
   const {scope,op,place,target}=message;
   const prefs=await policy(op==='context');
   if(op!=='context'&&(message.epoch||'')!==prefs.epoch)return false;
-  const {lease,slot,token}=await leaseFor(tab,scope,op==='context'&&message.preview===true);
-  if(op==='context')return {...await context(scope,slot),token};
-  if(message.slot&&message.slot!==slot)return false;
+  const {lease,slot,token,readingOnly}=await leaseFor(tab,scope,op==='context'&&message.preview===true,message.slot);
+  const conversation=await conversationOptions(scope);
+  if(op==='context')return {...await context(scope,slot,conversation),token};
+  if(message.slot&&message.slot!==slot||readingOnly&&op!=='place'||message.revision!==conversation.revision)return false;
   if(op==='groups'){
     return (await available(scope)).map(({slot,record})=>{
       const group=original(record);
@@ -253,12 +375,17 @@ async function metadata(tab,message){
     if(message.slot!==slot)return;
     const next=(await available(scope)).find(g=>g.slot===target);
     if(!next)return;
-    const data={...prefs,slot:target};
+    const data={...prefs,slot:target,conversation};
     if(!(message.deadline>Date.now()))return;
     await storage.set({[lease]:target});
     return {...data,drafts:original(next.record)};
   }
-  if(!(await readerOptions()).rememberReading)return place?false:[];
+  if(conversation.noStore||!(await readerOptions()).rememberReading)return place?false:[];
+  if(place){
+    const barrier='readAfter.'+scope;
+    const after=(await storage.get(barrier))[barrier];
+    if(after!==undefined&&!(Number.isFinite(message.at)&&message.at>after))return false;
+  }
   const key='reading.'+scope;
   const row=(await local.get(key))[key];
   const list=row?.until>Date.now()?row.list:[];
@@ -278,32 +405,44 @@ async function metadata(tab,message){
 }
 async function manage(message){
   const prefs=await policy(true);
-  if(message.op==='draft-limit'||message.op==='reading'){
-    const next=await readerOptions();
-    if(message.op==='draft-limit')next.draftLimit=message.draftLimit;
-    else next.rememberReading=message.rememberReading;
-    await local.set({readerOptions:next});
-    await notifyTabs(await keysOf(storage),{op:'reader-options',...next});
-    return {...prefs,...next};
-  }
-  if(message.op==='status')return {...prefs,...await readerOptions(),split:(await local.get(preferences))[preferences]===true};
-  // Changing the next layout is independent of retention, leases and live editors.
-  if(message.op==='layout'){
-    await local.set({[preferences]:message.split});
-    return {...prefs,split:message.split};
-  }
-  if(message.epoch!==prefs.epoch)return;
-  const clear=message.op==='clear';
-  const next={enabled:clear?prefs.enabled:message.enabled,epoch:crypto.randomUUID()};
-  if(clear){
-    // Install a durable write barrier *before* either store changes. wipe:1
-    // fits the reserved pad even at quota. Repeating the wipe is idempotent.
-    await local.set({[settingsKey]:{...next,wipe:1}});
+  const {op,epoch}=message;
+  if(op==='status')return globalPreferences();
+  if(op==='clear'){
+    if(epoch!==prefs.epoch||!validCategory(message.category))return null;
+    const marker={enabled:prefs.enabled,epoch:crypto.randomUUID(),wipe:wipeKind.indexOf(message.category??'all')};
+    // Install a durable write barrier before either store changes. Replaying
+    // a partial wipe after worker suspension must keep exactly the same scope.
+    await local.set({[settingsKey]:marker});
     settings=undefined;reserved=false;
-    return finishClear(next,prefs.epoch);
+    await finishClear(marker,prefs.epoch);
+    return globalPreferences();
   }
-  await storePolicy(next);
-  await notifyTabs(await keysOf(storage),{op:'retention',prior:prefs.epoch,...next});
+  if((op==='retention'||epoch!==undefined)&&epoch!==prefs.epoch)return null;
+  const patch=op==='preferences'?message.patch:op==='layout'?{split:message.split}:
+    op==='draft-limit'?{draftLimit:message.draftLimit}:op==='reading'?{rememberReading:message.rememberReading}:
+    {enabled:message.enabled};
+  if(!validPatch(patch,globalFields))return null;
+  const state=await globalPreferences();
+  const next={...state,...patch},changes={};
+  if(next.split!==state.split)changes[preferences]=next.split;
+  const keys=Object.keys(optionFields);
+  if(keys.some(key=>next[key]!==state[key]))changes.readerOptions=Object.fromEntries(keys.map(key=>[key,next[key]]));
+  if(next.enabled!==prefs.enabled){
+    next.epoch=crypto.randomUUID();
+    changes[settingsKey]=policyRecord({enabled:next.enabled,epoch:next.epoch});
+  }
+  if(!Object.keys(changes).length)return next;
+  // One atomic local write, including retention, so a failed composite
+  // preference change never leaves the settings surface half applied.
+  await local.set(changes);
+  const prior=prefs.epoch;
+  if(next.epoch!==prior){
+    settings={enabled:next.enabled,epoch:next.epoch};
+    reserved=true;
+  }
+  const subscribers=await keysOf(storage);
+  if(next.epoch!==prior)await notifyTabs(subscribers,{op:'retention',prior,...settings});
+  await notifyTabs(subscribers,{op:'reader-options',...next});
   return next;
 }
 async function notifyTabs(keys,message){
@@ -315,17 +454,23 @@ async function notifyTabs(keys,message){
     try{Promise.resolve(chrome.tabs.sendMessage(Number(tab),message)).catch(()=>{})}catch{}
   }
 }
-async function finishClear({enabled,epoch},prior){
-  const next={enabled,epoch};
+async function finishClear({enabled,epoch,wipe},prior){
+  const next={enabled,epoch},category=wipeKind[wipe];
+  const drafts=category!=='reading',reading=category!=='drafts';
   const keys=await keysOf(local),sessionKeys=await keysOf(storage);
-  const remove=keys.filter(k=>k.startsWith(prefix)||k.startsWith(blockPrefix)||/^(reading|activity)\./.test(k));
+  const remove=keys.filter(k=>drafts&&(k.startsWith(prefix)||k.startsWith(blockPrefix))||
+    reading&&/^(reading|activity)\./.test(k));
   if(remove.length)await local.remove(remove);
-  // In-flight generation barriers are not drafts and must survive this action.
-  const temporary=sessionKeys.filter(k=>/^tab\.\d+\./.test(k)&&!k.endsWith('.options')||k.startsWith(blockPrefix));
+  // Keep open subscriptions, conversation overrides and generation barriers.
+  // Reading-only clears must leave every editor and its lease untouched.
+  if(category==='drafts')await readersOnly(sessionKeys);
+  const temporary=sessionKeys.filter(k=>
+    drafts&&(k.startsWith(blockPrefix)||/^tab\.\d+\.(?:\/|[0-9a-f]{64}$)/.test(k))||
+    category==='all'&&(/^tab\.\d+\.(?:lease\.|preview$)/.test(k)||k.startsWith('readAfter.')));
   if(temporary.length)await storage.remove(temporary);
-  blocked.clear();
+  if(drafts)blocked.clear();
   await storePolicy(next);
-  await notifyTabs(sessionKeys,{op:'retention',prior,clear:true,...next});
+  await notifyTabs(sessionKeys,{op:'retention',prior,clear:true,category,...next});
   return next;
 }
 function compact(record){
@@ -387,8 +532,10 @@ async function recoverSpace(slot,record,staged,originalIds){
 async function durable(tab, scope, op, value, sender, resume, message) {
   const prefs=await policy();
   if((message.epoch||'')!==prefs.epoch)return op==='read'?null:false;
-  const {slot}=await leaseFor(tab,scope);
-  if(message.slot&&message.slot!==slot)return op==='read'?null:false;
+  const {slot,readingOnly}=await leaseFor(tab,scope,false,message.slot);
+  const conversation=await conversationOptions(scope);
+  if(readingOnly||message.slot&&message.slot!==slot||message.revision!==conversation.revision)
+    return op==='read'?null:false;
   if (op === 'read') {
     const record=await cleaned(slot,(await local.get(slot))[slot]);
     return original(record, resume ? sender.documentId : null);
@@ -406,7 +553,7 @@ async function durable(tab, scope, op, value, sender, resume, message) {
     value = {...base,until:Math.max(value.until,...(base.expires||[])), staged:{...value,from:sender.documentId}};
   }
   value=prune(value);
-  if(!prefs.enabled){
+  if(!prefs.enabled||conversation.noStore){
     // The document sends only unmodified draft identities when disabled.
     // Also enforce the boundary here, even for a delayed or malformed sender.
     const prior=prune((await local.get(slot))[slot]);
@@ -454,9 +601,11 @@ function validIds(items,ids){
     ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=80);
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if(message?.op==='activity')return;
   if(sender.id===chrome.runtime.id&&local&&chrome.runtime.getURL&&
-     sender.url===chrome.runtime.getURL('options.html')&&!sender.tab?.incognito&&
-     (message?.op==='draft-limit'&&validLimit(message.draftLimit)||
+     (sender.url===chrome.runtime.getURL('options.html')||sender.url===chrome.runtime.getURL('popup.html'))&&
+     !sender.tab?.incognito&&(sender.frameId===undefined||sender.frameId===0)&&
+     (message?.op==='preferences'||message?.op==='draft-limit'&&validLimit(message.draftLimit)||
       message?.op==='reading'&&typeof message.rememberReading==='boolean'||
       ['clear','status'].includes(message?.op)||message?.op==='layout'&&typeof message.split==='boolean'||message?.op==='retention'&&typeof message.enabled==='boolean')){
     run(serial,()=>manage(message)).then(respond,()=>respond(null));
@@ -472,7 +621,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       // Independent of draft reads. A full session store must not prevent
       // this page from learning its limit or its reading preference.
       try{await storage.set({[subscription]:true})}catch{}
-      return readerOptions();
+      return globalPreferences(privateTab?storage:local);
     }).then(respond,()=>respond(null));
     return true;
   }
@@ -480,8 +629,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const area=privateTab?storage:local;
     if (message.split!==undefined && typeof message.split!=='boolean')return;
     run(serial,async()=>{
-      if (message.split!==undefined) await area.set({[preferences]:message.split});
-      return (await area.get(preferences))[preferences]===true;
+      if(message.split!==undefined){
+        await area.set({[preferences]:message.split});
+        return message.split;
+      }
+      const {startMode}=await readerOptions();
+      return startMode==='split'||startMode==='last'&&(await area.get(preferences))[preferences]===true;
     }).then(respond,()=>respond(null));
     return true;
   }
@@ -490,26 +643,29 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const {scope,op}=message;
   if (scope!==undefined && (!/^[0-9a-f]{64}$/.test(scope) || typeof scope!=='string' ||
       !message.key.startsWith('/c/') || !local))return;
+  const currentRoute=()=>!sender.url||sender.url.split(/[?#]/)[0].replace(/\/+$/,'').endsWith(message.key);
+  if(scope&&!privateTab&&op==='conversation'){
+    if(!currentRoute()||!validPatch(message.patch,conversationFields))return;
+    run(serial,()=>changeConversation(id,message)).then(respond,()=>respond(null));
+    return true;
+  }
   if(scope&&!privateTab&&['erase-conversation','has-local-copy','clear-local-copy'].includes(op)){
     run(serial,async()=>{
-      if(message.confirmed!==message.key.slice(3)||message.epoch!==(await policy()).epoch)return false;
-      if(message.slot){
-        const lease=tabKey(id)+'lease.'+scope;
-        if((await storage.get(lease))[lease]!==message.slot)return false;
-      }else{
-        const key=tabKey(id)+'preview',view=(await storage.get(key))[key];
-        if(!view||view.scope!==scope||view.token!==message.previewToken)return false;
-      }
+      const localOnly=op==='clear-local-copy';
+      const explicit=localOnly&&message.confirmed===true&&currentRoute();
+      if(!explicit&&message.confirmed!==message.key.slice(3))return false;
+      if(!validCategory(message.category)||!localOnly&&message.category!==undefined)return false;
+      if(!await ownsContext(id,message))return false;
       const leases=await keysOf(storage);
       const draft=prefix+scope+'.',withdraw=blockPrefix+draft;
       const related=k=>k.startsWith(draft)||k.startsWith(withdraw)||k==='reading.'+scope||k==='activity.'+scope;
       const keys=await keysOf(local);
       if(op==='has-local-copy')return keys.some(related)||leases.some(related);
-      const localOnly=op==='clear-local-copy';
       // A stopped worker must not leave an old editor authorised to restore
       // data already removed from disk. The session holds no message content.
-      await storage.set({['erased.'+scope]:localOnly?'local':'site'});
-      await finishRemoval(scope,localOnly,leases,keys);
+      const kind=!localOnly?'site':message.category==='drafts'||message.category==='reading'?message.category:'local';
+      await storage.set({['erased.'+scope]:kind});
+      await finishRemoval(scope,kind,leases,keys);
       return true;
     }).then(respond,()=>respond(false));
     return true;
@@ -572,3 +728,6 @@ chrome.tabs.onRemoved.addListener(id => {
   // A read from a newly opened tab must queue behind lease release, too.
   run(serial,()=>release).catch(()=>{});
 });
+
+// The standalone storage tests run the same worker without a browser loader.
+if(typeof importScripts==='function')importScripts('activity.js');

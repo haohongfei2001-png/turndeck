@@ -21,6 +21,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const manifest=JSON.parse(fs.readFileSync(path.join(live,'manifest.json')));
     assert.equal(manifest.action?.default_popup,'popup.html','A first click must open the product');
     assert.deepEqual(manifest.permissions,['storage']);
+    assert.deepEqual(manifest.optional_permissions,['notifications']);
     assert.equal(manifest.host_permissions,undefined);
     assert.deepEqual(manifest.content_scripts.map(c=>c.matches),[['https://chatgpt.com/*']]);
     for(const file of [manifest.action.default_popup,manifest.options_ui.page,...[16,32,48,128].map(n=>manifest.icons[n])])
@@ -36,11 +37,13 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const settings=ctx.pages()[0],url=new URL('options.html',worker.url()).href;
     const id=new URL(url).hostname;
     await settings.goto(url);
-    const ready=()=>settings.waitForSelector('[data-ready] select:enabled');
+    const ready=()=>settings.waitForSelector('[data-ready] #save:enabled');
+    const checked=name=>settings.inputValue('input[name='+name+']:checked');
+    const pick=async(name,value)=>{await settings.locator('input[name='+name+'][value="'+value+'"]').evaluate(n=>n.labels[0].click());await ready()};
     await ready();
-    assert.equal(await settings.locator('#layout').inputValue(),'original');
+    assert.equal(await checked('startMode'),'last');
     assert.equal(await settings.locator('#save').isChecked(),true);
-    assert.equal(await settings.inputValue('#draftLimit'),'3');
+    assert.equal(await checked('draftLimit'),'3');
     assert.equal(await settings.isChecked('#reading'),true);
     assert.equal(ctx.pages().length,1,'No surprise onboarding tabs');
     const p=await ctx.newPage(),root=p.locator('#turndeck-root'),entry=root.locator('.entry');
@@ -98,7 +101,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     // Options can stay open behind a chat for hours. Check refresh on return,
     // without subscribing a hidden settings page to every draft body.
     await settings.bringToFront();
-    await settings.waitForFunction(()=>document.querySelector('#layout').value==='split');
+    await settings.waitForFunction(async()=>!!(await chrome.runtime.sendMessage({op:'status'}))?.split);
     await p.bringToFront();
     await popup('split');await click('#next');await entry.waitFor();
     assert.equal(await native.innerText(),'正文样本');
@@ -107,23 +110,23 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await popup('split');await click('#settings');
     await settings.waitForFunction(()=>!document.hidden);
     assert.equal(ctx.pages().filter(p=>p.url()===url).length,1);
-    const limit=async n=>{await settings.selectOption('#draftLimit',String(n));await ready()};
+    const limit=async n=>{await pick('draftLimit',String(n))};
     const add=root.locator('[data-td-add]');
     await limit(2);await add.waitFor({state:'hidden'});
     await limit(4);await add.waitFor();
     assert.equal(await root.locator('.draft').count(),2);
     await settings.uncheck('#reading');await ready();
-    await settings.selectOption('#layout','original');await ready();
+    await pick('startMode','native');
     assert.equal(await draft.inputValue(),'尚未发送');
-    await settings.reload();await ready();assert.equal(await settings.inputValue('#layout'),'original');
-    assert.equal(await settings.inputValue('#draftLimit'),'4');
+    await settings.reload();await ready();assert.equal(await checked('startMode'),'native');
+    assert.equal(await checked('draftLimit'),'4');
     assert.equal(await settings.isChecked('#reading'),false);
     assert.equal(await settings.isChecked('#save'),true);
     await limit(1);await add.waitFor({state:'hidden'});
     await p.bringToFront();await p.reload();await entry.waitFor();
     assert.equal(await draft.isVisible(),false);
     await settings.bringToFront();await ready();
-    await settings.selectOption('#layout','split');await ready();
+    await pick('startMode','split');
     await p.bringToFront();await p.reload();await draft.waitFor();
     await add.waitFor({state:'hidden'});
     assert.deepEqual(await root.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),['尚未发送','第二稿']);

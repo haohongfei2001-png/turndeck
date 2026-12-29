@@ -10,7 +10,7 @@ function fixture(t){
   const file=n=>path.join(dir,n),read=n=>fs.readFileSync(file(n),'utf8');
   const write=(n,s)=>fs.writeFileSync(file(n),s);
   for(const name of fs.readdirSync(source)){
-    if(!name.endsWith('.md')&&!name.endsWith('.json')&&!['src','tests','scripts','extension','preview.command'].includes(name))continue;
+    if(!name.endsWith('.md')&&!name.endsWith('.json')&&!['src','tests','scripts','extension','design','preview.command'].includes(name))continue;
     fs.cpSync(path.join(source,name),file(name),{recursive:true});
   }
   const run=(cmd,args,pass=true)=>{
@@ -114,7 +114,7 @@ test('changing tests or runtime invalidates evidence, and an unexecuted P0 canno
   assert.throws(()=>review.verify({...data,integration:data.integration.filter(n=>!n.startsWith('I124-'))}),/I124/);
   assert.throws(()=>review.verify({...data,integration:data.integration.slice(1)}),/case in integration/);
   assert.throws(()=>review.verify({...data,browser:[...data.browser,data.browser[0]]}),/case in browser/);
-  for(const n of ['extension/content.js','extension/popup.js','extension/product.css','tests/next-input.cjs']){
+  for(const n of ['extension/content.js','extension/popup.js','extension/activity.js','extension/popup.css','extension/options.css','design/preferences/Turndeck-Preferences.html','tests/next-input.cjs']){
     const old=read(n);write(n,old+'\n');assert.throws(()=>review.verify(data),/changed/);write(n,old);
   }
 });

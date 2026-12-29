@@ -3,6 +3,8 @@
   "scripts": {
     "center:sync": "node scripts/center.cjs --write",
     "center:check": "node scripts/center.cjs",
+    "test:preferences": "npm run build && node tests/preferences-storage.cjs && node tests/preferences-activity.cjs && node tests/options-appearance.cjs && node tests/popup-design.cjs && node tests/preferences-installed.cjs",
+    "test:preferences-design": "node tests/preferences-design.cjs",
     "test:center": "node --test tests/center.test.cjs",
     "build": "node scripts/center.cjs && tsc -p .",
     "verify": "node scripts/verify.cjs",

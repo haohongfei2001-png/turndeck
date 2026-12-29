@@ -25,7 +25,11 @@ module.exports = async (page,url,worker,assert,eventually) => {
   await eventually(async()=>(await values()).join()==='草稿乙,草稿甲','Both drafts should survive recovery');
   await worker.evaluate(()=>{
     const storage=chrome.storage.session,get=storage.get.bind(storage);
-    storage.get=key=>{storage.get=get;return Promise.reject(new Error('test-once'))};
+    // Fail the draft read itself, never a simultaneous badge / activity lookup.
+    storage.get=key=>{
+      if(!/^tab\.\d+\.\//.test(key))return get(key);
+      storage.get=get;return Promise.reject(new Error('test-once'));
+    };
   });
   await page.reload();await require('./enter.cjs')(entry);
   await root.locator('.retry-read').waitFor();
@@ -40,6 +44,7 @@ module.exports = async (page,url,worker,assert,eventually) => {
       const storage=chrome.storage.session,get=storage.get.bind(storage);
       globalThis.restoreRead=()=>{storage.get=get};
       storage.get=key=>{
+        if(!/^tab\.\d+\.\//.test(key))return get(key);
         storage.get=get;
         return new Promise(resolve=>{
           globalThis.finishRead=()=>resolve(get(key).then(data=>{

@@ -313,6 +313,11 @@ namespace TurndeckTheme {
       background:var(--surface); border:1px solid var(--edge); border-radius:14px; box-shadow:var(--float) }
     .choices button { display:flex; width:100%; height:auto; min-height:40px; text-align:start; overflow-wrap:anywhere; justify-content:flex-start; gap:11px;
       padding:10px; color:var(--ink); align-items:center; border-radius:9px }
+    .activity-notice { position:fixed; z-index:40; top:calc(var(--td-top,0px) + 12px); right:calc(12px + var(--td-right,0px));
+      display:flex; align-items:center; gap:3px; background:var(--surface); border:1px solid var(--rule); box-shadow:var(--float);
+      border-radius:14px; padding:4px; font-size:13px; max-width:calc(100vw - 24px) }
+    .activity-notice button:first-child { padding:7px 12px }
+    .choices .later[aria-pressed=true] svg { fill:currentColor }
     .choices svg { color:var(--muted) }
     .choices button:is(:hover,:focus-visible) svg { color:var(--ink) }
     .choices button:last-child { margin-top:7px; position:relative }

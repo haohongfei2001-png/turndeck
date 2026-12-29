@@ -1,0 +1,169 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fff,#242426);
+  --ink: light-dark(#1d1d1f,#f2f2f4);
+  --sub: light-dark(#56565b,#c4c4ca);
+  --muted: light-dark(#6a6a70,#acacb2);
+  --rule: light-dark(#ededee,#39393b);
+  --edge: light-dark(#e7e7ea,#454548);
+  --track: light-dark(#f3f3f3,#353537);
+  --selected: light-dark(#fff,#535356);
+  --green: light-dark(#087c6b,#65d5b6);
+  --amber: light-dark(#985f1b,#ebbf84);
+  --red: light-dark(#b74837,#f09783);
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {
+  margin:0; width:368px; max-height:600px; padding:16px 19px 12px 22px;
+  display:flex; flex-direction:column; overflow-y:auto; scrollbar-width:thin;
+}
+body>* {flex:none}
+h1,p {margin:0; overflow-wrap:anywhere; text-wrap:pretty}
+h1 {font-size:16px; font-weight:610; letter-spacing:-.015em}
+p {color:var(--sub); font-size:13px; line-height:1.65}
+strong {font-size:15.5px; font-weight:600; letter-spacing:-.018em}
+svg {display:block; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round}
+svg:not(.symbols) {width:18px; height:18px; flex:none}
+.symbols {position:absolute}
+button,input,label {cursor:pointer; margin:0}
+button {
+  font:inherit; display:flex; align-items:center; justify-content:center; gap:7px;
+  color:inherit; background:transparent; min-height:34px; border-radius:10px;
+  padding:0 7px; border:0; transition:background .14s,color .14s; overflow-wrap:anywhere;
+}
+button[data-icon],#more,.action {flex:none; width:34px; color:var(--sub)}
+button:enabled:hover,.segment label:hover {background:var(--track); color:var(--ink)}
+button:active {background:var(--edge)}
+button:disabled {opacity:.42; cursor:default}
+:focus-visible,.segment label:has(:focus-visible) {outline:2px solid var(--ink); outline-offset:-2px}
+input[type=checkbox]:focus-visible {outline-offset:2px}
+header,footer,.row,.brand,.advice,.event {display:flex; align-items:center; gap:8px}
+header,.row {justify-content:space-between}
+header {min-height:34px}
+header strong {margin-right:auto}
+header:not(#home) button:first-child {margin-left:-7px}
+.brand {gap:9px; font-size:17px; letter-spacing:-.04em; font-weight:650}
+#settings svg,#readAll svg {width:19px; height:19px}
+#topic,.caption,bdi {white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+
+#activity {
+  margin:10px 0 0 -4px; padding-bottom:12px; border-bottom:1px solid var(--rule);
+  overflow-y:auto; scrollbar-width:thin; overscroll-behavior:contain;
+  flex:0 1 auto; min-height:57px; max-height:175px;
+}
+#detail:not([hidden])+#activity {
+  max-height:465px; padding:8px 0 1px; border:0; border-top:1px solid var(--rule);
+}
+.event {gap:4px; min-height:45px}
+#detail:not([hidden])+#activity .event {min-height:50px}
+.task {justify-content:flex-start; flex:1; min-width:0; min-height:39px; gap:11px; padding:0 5px}
+.task:last-child {padding-right:10px}
+.caption {font-size:14.5px; font-weight:460}
+.meta,.status {font-size:12.5px; color:var(--muted); white-space:nowrap; font-variant-numeric:tabular-nums}
+.status {margin-left:auto}
+.status:empty {display:none}
+.task svg:last-child {color:var(--muted); width:15px; height:15px}
+.task svg:first-child {stroke-width:1.8}
+.ask .task :is(svg:first-child,.status) {color:var(--amber)}
+.failed .task :is(svg:first-child,.status) {color:var(--red)}
+.done .task svg:first-child,.action[data-seen]:hover {color:var(--green)}
+.lost .task svg:first-child,.later .task svg:first-child {color:var(--sub)}
+.running .task svg:first-child {stroke-width:2.4; animation:wait 1.55s linear infinite}
+.action[aria-pressed=true] {color:var(--ink)}
+.action[aria-pressed=true] svg {fill:currentColor}
+[data-quiet] .action[data-ring] {color:var(--muted)}
+@media (hover:hover) and (pointer:fine) {
+  .event:not(:hover,:focus-within) .action[data-seen] {opacity:0}
+}
+.empty {padding:16px 4px}
+.advice {
+  font-size:12.5px; color:var(--sub); min-height:38px; justify-content:space-between;
+  border-bottom:1px solid var(--rule); padding:4px 0; overflow-wrap:anywhere;
+}
+.advice button {color:var(--ink); flex:none; font-weight:550}
+#message.error span {color:var(--red)}
+#return {margin:6px 0 0 -6px; justify-content:flex-start; color:var(--sub); font-size:13px}
+#return span {flex:none}
+#return bdi {font-weight:560; color:var(--ink)}
+#return svg {width:16px; height:16px}
+
+#screen {padding:16px 0 12px}
+#screen p {margin-top:5px}
+#controls {padding:11px 3px 12px 0; margin-bottom:8px; border-bottom:1px solid var(--rule)}
+.row {min-height:46px}
+.segment,.steps {display:flex; flex:none; align-items:center; width:188px; height:34px; border-radius:11px; font-size:13px}
+.segment {padding:3px; background:var(--track)}
+.segment label {position:relative; border-radius:8px; color:var(--sub); text-align:center; flex:1; line-height:28px}
+.segment label:has(:checked) {
+  color:var(--ink); background:var(--selected); font-weight:530;
+  box-shadow:0 1px 3px #0001,0 0 0 .5px #0000000a;
+}
+.segment input {position:absolute; inset:0; opacity:0; width:100%; height:100%}
+.steps {border:1px solid var(--edge)}
+.steps button {flex:1; min-height:32px; color:var(--ink)}
+.steps button svg {width:16px; height:16px}
+#percent {flex:1.7; font-variant-numeric:tabular-nums; position:relative}
+#percent::before,#percent::after {content:""; position:absolute; inset:9px 0 9px auto; width:1px; background:var(--edge)}
+#percent::before {left:0}
+footer:has(>button:not([hidden])) {min-height:38px}
+footer {gap:3px}
+#next {flex:1; font-size:13.5px}
+body[data-state=split] #next {margin-left:-7px; color:var(--sub); flex:none}
+#scope {margin-left:auto; color:var(--muted); font-size:12px; text-align:right}
+body:not([data-state=split]) #next,#clear {
+  min-height:38px; color:var(--paper); background:var(--ink); font-weight:550;
+}
+body:not([data-state=split]) #next:hover,#clear:enabled:hover {opacity:.85}
+#more.text {width:auto; flex:1; justify-content:space-between; font-size:13px; margin:5px 0 0 -6px}
+#more.text svg {width:15px; height:15px}
+#menu,#confirm {padding-top:9px}
+#quiet {display:flex; margin:8px 0 6px; gap:5px}
+#quiet button {flex:1 0 auto; background:var(--track); font-size:13px; padding:0 5px}
+#quiet button:hover {background:var(--edge)}
+#privacy {margin-top:12px; padding-top:5px; border-top:1px solid var(--rule)}
+#quiet[hidden]+#privacy {margin:0; border:0}
+#noStore {
+  appearance:none; flex:none; width:36px; height:22px; border-radius:14px;
+  padding:2px; background:light-dark(#dadade,#545459);
+}
+#noStore::after {
+  display:block; content:""; width:18px; height:18px; background:white; box-shadow:0 1px 3px #0002;
+  border-radius:50%; transition:transform .15s;
+}
+#noStore:checked {background:var(--ink)}
+#noStore:checked::after {transform:translateX(14px); background:var(--paper)}
+#retained {margin-top:-5px; color:var(--muted); font-size:12.5px}
+#eraseChat {margin:9px 0 0 -7px; color:var(--sub); font-size:13px; text-align:left}
+#eraseChat:hover {color:var(--red)}
+#confirm p {margin:8px 0}
+#confirm input {width:18px; height:18px; accent-color:var(--ink)}
+#clear {width:100%; background:var(--red); margin-top:7px}
+@keyframes wait {to {transform:rotate(360deg)}}
+@keyframes arrive {from {opacity:.4; transform:scale(.75)}}
+@keyframes reveal {from {opacity:.6; transform:translateX(5px)}}
+.arrived {animation:arrive .26s ease-out}
+#menu,#confirm,#detail:not([hidden])+#activity {animation:reveal .17s ease-out}
+@media (prefers-reduced-motion:reduce) {
+  *,*::after {animation:none!important; transition:none!important}
+}
+@media (forced-colors:active) {
+  .segment label:has(:checked),button[aria-pressed=true],#noStore:checked {outline:1px solid Highlight}
+  #noStore {appearance:auto}
+  #noStore::after {display:none}
+}
+@media (min-width:180px) and (max-width:367px) {
+  body {width:100vw; padding:13px 13px 10px 15px}
+}
+@media (min-width:180px) and (max-width:309px) {
+  #controls .row {flex-direction:column; align-items:stretch; padding:5px 0; gap:3px}
+  .segment,.steps {width:100%}
+  .task {gap:5px}
+  #quiet {flex-wrap:wrap}
+  #scope:not(:empty) {display:none}
+  footer {flex-wrap:wrap}
+  body[data-state=split] #next {margin-right:auto}
+}

@@ -3,62 +3,165 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Turndeck · 设置</title>
-<link rel="stylesheet" href="product.css">
-<body class="settings">
+<link rel="stylesheet" href="options.css">
+<body>
 <main>
   <header>
-    <div class="brand"><img src="icon-48.png" alt="" width="24" height="24">Turndeck</div>
-    <span id="version"></span>
+    <img src="icon-48.png" alt="" width="25" height="25">
+    <strong>Turndeck</strong><h1 data-en="Settings">设置</h1>
   </header>
-  <h1 id="title">设置</h1>
   <section>
-    <div class="row">
-      <label for="layout" id="layoutLabel">下次打开对话</label>
-      <select id="layout" disabled aria-describedby="layoutHelp">
-        <option value="original" id="original">原对话</option>
-        <option value="split" id="split">分栏阅读</option>
-      </select>
+    <h2 id="open" data-en="When opening an existing chat">打开已有对话时</h2>
+    <div class="seg" id="layout" role="radiogroup" aria-labelledby="open" aria-describedby="layoutHelp">
+      <label>
+        <input type="radio" name="startMode" value="last" disabled>
+        <svg aria-hidden="true" viewBox="0 0 42 29"><rect x="5" y="3" width="32" height="23" rx="4.5"/><circle cx="21" cy="14.5" r="6.2"/><path d="M21 11v3.6l2.3 1.5"/></svg>
+        <span data-en="Last view">沿用上次</span>
+      </label>
+      <label>
+        <input type="radio" name="startMode" value="native" disabled>
+        <svg aria-hidden="true" viewBox="0 0 42 29"><rect x="5" y="3" width="32" height="23" rx="4.5"/><rect x="21" y="8.8" width="10.5" height="3.5" rx="1.75" fill="currentColor" stroke="none"/><path d="M10.8 16.6h16m-16 3.8h10"/></svg>
+        <span data-en="Original">原对话</span>
+      </label>
+      <label>
+        <input type="radio" name="startMode" value="split" disabled>
+        <svg aria-hidden="true" viewBox="0 0 42 29"><rect x="5" y="3" width="32" height="23" rx="4.5"/><path d="M17.6 3.8v21.4m5.2-14.7h9m-9 4.1h9m-9 4.1h5.6"/><rect x="8.6" y="9.2" width="6" height="3" rx="1.5" fill="currentColor" stroke="none"/><rect x="8.6" y="15.4" width="6" height="3" rx="1.5" fill="currentColor" stroke="none" opacity=".45"/></svg>
+        <span data-en="Split view">分栏阅读</span>
+      </label>
     </div>
-    <p id="layoutHelp">记住你最近选择的视图。这里的改动不切换当前页面，新对话仍在 ChatGPT 写第一问。分栏跟随网页明暗，可拖动分隔线调宽。</p>
-  </section>
-  <section>
     <div class="row">
-      <label for="draftLimit" id="limitLabel">草稿上限</label>
-      <select id="draftLimit" disabled aria-describedby="limitHelp">
-        <option>1</option><option>2</option><option>3</option><option>4</option>
-      </select>
+      <span id="startPoint" data-en="Start split view at">分栏阅读起点</span>
+      <div class="seg" role="radiogroup" aria-labelledby="startPoint">
+        <label><input type="radio" name="position" value="last" disabled><span data-en="Last position">上次位置</span></label>
+        <label><input type="radio" name="position" value="latest" disabled><span data-en="Latest answer">最新回答</span></label>
+      </div>
     </div>
-    <p id="limitHelp">从一稿开始。调低上限保留已有草稿，调高后可以手动新建。</p>
+    <p hidden id="positionHint" data-en="Your position lasts only while this page stays open.">仅在此页面中续读，关闭后不保留位置。</p>
+    <button id="adjust" class="row" aria-controls="defaults" aria-expanded="false" disabled>
+      <span data-en="Default layout">默认排版</span><span id="digest"></span>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    <div id="defaults" hidden>
+      <p data-en="Applies when reopening chats. Individual adjustments are kept.">下次打开时生效，保留各对话的单独调整。</p>
+      <div class="row">
+        <span id="mode" data-en="Reading mode">阅读方式</span>
+        <div class="seg" role="radiogroup" aria-labelledby="mode">
+          <label><input type="radio" name="mode" value="single" disabled><span data-en="Single">单篇</span></label>
+          <label><input type="radio" name="mode" value="continuous" disabled><span data-en="Continuous">连续</span></label>
+        </div>
+      </div>
+      <div class="row">
+        <span id="width" data-en="Text width">正文宽度</span>
+        <div class="seg" role="radiogroup" aria-labelledby="width">
+          <label><input type="radio" name="width" value="standard" disabled><span data-en="Standard">标准</span></label>
+          <label><input type="radio" name="width" value="wide" disabled><span data-en="Wide">铺满</span></label>
+        </div>
+      </div>
+      <div class="row">
+        <span id="size" data-en="Text size">文字大小</span>
+        <div class="steps" role="group" aria-labelledby="size">
+          <button data-step="-10" aria-label="减小字号" disabled>−</button>
+          <button id="percent" data-step="0" aria-label="恢复至 100%" disabled></button>
+          <button data-step="10" aria-label="增大字号" disabled>+</button>
+        </div>
+      </div>
+    </div>
   </section>
   <section>
-    <label class="row" for="save"><span id="saveLabel">在此浏览器保留未发草稿</span><input id="save" type="checkbox" role="switch" aria-describedby="retention policy" disabled></label>
-    <p id="retention">普通对话中的草稿从上次编辑起保留 7 天。附件只记数量，重新打开后需补选。</p>
-    <p id="policy">关闭后，新稿和修改后的草稿只留在本页。修改旧稿会移除旧副本，其余按原期限保留。重新开启只保存之后新建的稿。</p>
+    <h2 data-en="Input and drafts">输入与草稿</h2>
+    <div class="row">
+      <span id="enter" data-en="Enter key">回车键</span>
+      <div class="seg" role="radiogroup" aria-labelledby="enter">
+        <label><input type="radio" name="enter" value="send" disabled><span data-en="Send">发送</span></label>
+        <label><input type="radio" name="enter" value="newline" disabled><span data-en="New line">换行</span></label>
+      </div>
+    </div>
+    <div class="row">
+      <span id="limit" data-en="Draft limit">草稿上限</span>
+      <div id="draftLimit" class="seg" role="radiogroup" aria-labelledby="limit" aria-describedby="limitHelp">
+        <label><input type="radio" name="draftLimit" value="1" disabled>1</label>
+        <label><input type="radio" name="draftLimit" value="2" disabled>2</label>
+        <label><input type="radio" name="draftLimit" value="3" disabled>3</label>
+        <label><input type="radio" name="draftLimit" value="4" disabled>4</label>
+      </div>
+    </div>
+    <p id="limitHelp" hidden data-en="Existing drafts stay. You can add more when below the limit.">已有草稿都会保留，低于上限后可继续新建。</p>
   </section>
   <section>
-    <label class="row" for="reading"><span id="readingLabel">记住阅读位置</span><input id="reading" type="checkbox" role="switch" aria-describedby="readingHelp" disabled></label>
-    <p id="readingHelp">普通对话的阅读位置保留 30 天。关闭后停止保存与恢复，已有记录按原期限过期。</p>
+    <div class="heading">
+      <h2 data-en="Answer alerts">回答提醒</h2>
+      <button id="testAlert" disabled data-en="Test notification">测试通知</button>
+    </div>
+    <div class="advice" id="pauseState" hidden>
+      <p id="pauseMessage"></p><button id="resume" disabled data-en="Resume">恢复提醒</button>
+    </div>
+    <div class="advice" id="permissionState" hidden>
+      <p id="permissionHint" data-en="Desktop notifications are off. In-page alerts still work.">桌面通知未开启，仍可在对话页内提醒。</p>
+      <button id="allow" disabled data-en="Enable notifications">开启桌面通知</button>
+    </div>
+    <label class="row"><span data-en="Automatically alert me when answers finish">回答完成时自动提醒</span><input id="autoNotify" name="autoNotify" type="checkbox" role="switch" aria-describedby="notificationHelp" disabled></label>
+    <label class="row"><span data-en="Alert me about approvals or interruptions">需要确认或中断时提醒</span><input id="attention" name="attention" type="checkbox" role="switch" disabled></label>
+    <label class="row"><span data-en="Show chat titles in notifications">通知中显示对话标题</span><input id="titles" name="titles" type="checkbox" role="switch" disabled></label>
   </section>
   <section>
-    <h2 id="data">本机恢复数据</h2>
-    <p id="scope">在 ChatGPT 删除对话后，本机副本可能仍在。这里可清除此浏览器配置中所有账号的草稿副本和阅读位置，不影响网页对话和扩展偏好。</p>
-    <p id="warning">清除后，已打开的页面会暂停保存。刷新前，请先复制要保留的草稿。</p>
-    <button id="clear" aria-describedby="scope warning" disabled>清除恢复数据…</button>
+    <div class="heading">
+      <h2 data-en="Local storage">本机保存</h2>
+      <button id="clear" aria-haspopup="dialog" disabled data-en="Clear data…">清除数据…</button>
+    </div>
+    <label class="row"><span data-en="Unsent drafts">未发草稿</span><small id="saveHint"></small><input id="save" name="enabled" type="checkbox" role="switch" aria-describedby="retention policy" disabled></label>
+    <label class="row"><span data-en="Reading positions">阅读位置</span><small id="readingHint"></small><input id="reading" name="rememberReading" type="checkbox" role="switch" aria-describedby="readingHelp" disabled></label>
+    <p hidden id="retained" data-en="Existing copies expire as scheduled. You can clear them separately.">关闭保存后，已有副本仍按原期限保留，可单独清除。</p>
   </section>
-  <div class="feedback">
+  <footer>
+    <div class="heading">
+      <button id="guide" aria-controls="info" aria-expanded="false">
+        <span data-en="Help and privacy">使用与隐私</span>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <button id="reset" disabled aria-haspopup="dialog" data-en="Restore defaults">恢复初始设置</button>
+    </div>
+    <div id="info" hidden>
+      <h3 data-en="Getting started">如何开始</h3>
+      <p id="layoutHelp">打开已有对话，点「按问题阅读」或从扩展图标进入分栏。点选问题看对应回答，拖动分隔线调宽。点「…」里的「返回原对话」退出。打开方式不切换当前页面，新对话仍在 ChatGPT 写第一问。</p>
+      <p id="inputHelp">从一稿开始，空稿也计入上限，一次只发一稿。回车键选择「换行」时，点发送箭头提问。</p>
+      <h3 data-en="Answer alerts">回答提醒</h3>
+      <p id="notificationHelp">没在看这条回答时才提醒。点铃铛可以单独调整这一答的提醒。暂停期间仍可查看状态，恢复后不会补发。仅在你选择开启桌面通知时，才会请求浏览器权限。</p>
+      <h3 data-en="What stays on this device">数据存在哪里</h3>
+      <p id="local">仅在 chatgpt.com 工作，使用浏览器本机存储。临时对话、访客和隐私窗口不按普通对话长期保存。提问沿用 ChatGPT 的发送通道。删除当前聊天后，如出现「清除此条」，可只移除这条聊天的本机副本。</p>
+      <p id="retention">普通对话的草稿可含文字和引文，从上次编辑起保留 7 天。附件只记数量，重新打开后需补选。</p>
+      <p id="policy">关闭后，新稿和修改后的草稿只留在本页。修改旧稿会移除旧副本，其余按原期限保留。重新开启只保存之后新建的稿。</p>
+      <p id="readingHelp">普通对话的阅读位置保留 30 天。关闭后停止保存与恢复，已有记录按原期限过期。</p>
+      <h3 data-en="Reconnecting, updating or removing">接不上网页、更新或卸载</h3>
+      <p id="recover">先另存重要草稿、引文和附件。确认扩展已启用并可在 chatgpt.com 运行，再刷新原页面。更新时在原目录替换文件，重新加载同一扩展。停用或卸载请到浏览器的扩展管理页，卸载后本机副本将无法取回。</p>
+      <p id="version"></p>
+      <button id="feedback" aria-haspopup="dialog" data-en="Report a problem">反馈问题</button>
+    </div>
+  </footer>
+  <div class="notice">
     <output role="status" id="status"></output>
-    <button id="retry" type="button" aria-describedby="status" hidden>重新读取</button>
+    <button id="retry" aria-describedby="status" hidden data-en="Read again">重新读取</button>
   </div>
-  <details>
-    <summary id="guide">使用与隐私</summary>
-    <h3 id="begin">如何开始</h3>
-    <p id="start">打开已有对话或照常提问。点「按问题阅读」或从扩展图标进入分栏。点选问题看对应回答，写好几稿后一次只发一稿。点「…」里的「返回原对话」退出。</p>
-    <h3 id="privacy">数据存在哪里</h3>
-    <p id="local">仅在 chatgpt.com 工作，使用浏览器本机存储。普通草稿副本可含文字和引文，开启时阅读位置另存 30 天。临时对话、访客和隐私窗口不按普通对话长期保存。提问沿用 ChatGPT 的发送通道。删除当前聊天后，如出现「清除此条」，可只移除这条聊天的本机副本。</p>
-    <h3 id="update">接不上网页、更新或卸载</h3>
-    <p id="recover">先另存重要草稿、引文和附件。确认扩展已启用并可在 chatgpt.com 运行，再刷新原页面。更新时在原目录替换文件，重新加载同一扩展。停用或卸载请到浏览器的扩展管理页，卸载后本机副本将无法取回。</p>
-  </details>
 </main>
+<dialog id="dialog" aria-labelledby="dialogTitle" aria-describedby="description">
+  <h2 id="dialogTitle"></h2>
+  <div id="description">
+    <div id="erase" hidden>
+      <p id="scope">在 ChatGPT 删除对话后，本机副本可能仍在。清除范围包括此浏览器配置中所有账号，网页对话、当前打开的草稿和扩展偏好都会保留。</p>
+      <label><input id="eraseDrafts" type="checkbox"><span data-en="Unsent draft copies">未发草稿副本</span></label>
+      <label><input id="eraseReading" type="checkbox"><span data-en="Saved reading positions">阅读位置记录</span></label>
+      <p id="warning">清除后无法撤销。已打开页面会暂停保存已清除的内容，刷新前请另存重要草稿。</p>
+    </div>
+    <p id="restore" hidden>重置打开方式、默认排版和草稿上限，回车键改为发送。提醒、本机保存、各对话的单独调整和已有草稿都会保留。</p>
+    <div id="report" hidden>
+      <p id="feedbackHelp">仅复制你填写的内容，不会附带对话、草稿或账号信息。请勿填写私人内容。</p>
+      <textarea rows="4" id="issue" aria-labelledby="feedbackHelp"></textarea>
+    </div>
+  </div>
+  <div class="actions">
+    <button id="cancel" autofocus data-en="Cancel">取消</button>
+    <button id="confirm" disabled></button>
+  </div>
+</dialog>
 <script src="options.js"></script>
 </body>
 </html>
