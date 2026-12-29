@@ -27,7 +27,7 @@
 
 网页提供可识别的听写按钮时，点目标稿的麦克风即可听写。转写文字插在开始听写时的光标处，选过文字就替换选区。可以撤销，确认后自己发送。若网页里另有输入或无法确认归属，请在原对话核对。
 
-长对话有时只加载一部分。想看更早的问题，在问题栏向上滚动即可请求上一批，右侧回答很短时也能用。连续阅读时也可以在右侧上翻。网页暂时没有补入内容时，可以稍后再试。分栏和查找只使用网页当前提供的内容。若提示末轮尚未加载，可以继续写，等网页补齐后再手动发送。必要时返回原对话核对最后一问。停止按钮的用途不明确时，请在原对话确认。
+长对话可以直接在问题栏上翻，右侧回答很短也能用。连续阅读时也可以在右侧上翻。分栏根据滚动方向和速度提前向网页请求更早的内容。网页限流、暂时没有补入或无法辨明入口时，会停下来保留现有内容。可稍后再试。开启本机保存后，已核实属于当前对话和分支的连续旧问答可以直接点读。网页仍会补取并更新内容。查找覆盖已加载的问题和回答。若提示末轮尚未加载，可以继续写，等网页补齐后再手动发送。必要时返回原对话核对最后一问。停止按钮的用途不明确时，请在原对话确认。
 
 网页临时重建时，分栏会在确认同一对话和原生输入状态后尝试恢复。同名等长、修改时间也相同的图片先比对内容。若内容不同，交给网页的临时副本使用不同的修改时间，保留原名、原始字节和顺序。再用网页保留的本地原图逐件核对。无法核实则保留原稿，不自动重发。
 
@@ -39,7 +39,11 @@
 
 普通对话的阅读位置默认在本机保留 30 天。关闭「记住阅读位置」后停止保存与跨页恢复，旧记录按原期限过期。能确认归属的未发稿默认保留 7 天，从每稿最后一次编辑算起。副本可含正文和引用选段，附件只记待补数量，不保存名称和内容。刷新后逐稿补齐，或明确移除待补提示。第三版的旧稿只记录是否附过文件，升级后请自行核对原有件数。临时稿仅留在本页，访客与隐私窗口不按普通对话持久保存。
 
-在 ChatGPT 删除对话后，若网页没有提供可核实的删除回执，本机恢复副本可能仍在。删除当前聊天回到首页时，如果看到「清除此条…」，确认后只清该对话的本机草稿副本和阅读位置。其他标签中还打开的稿件只留在原页，关页前请先复制。没有这个入口时，设置里的「清除数据」会影响所有账号，操作前请核对范围。
+**已发问答默认仅本次使用。** 在设置的「本机保存 → 已发问答」中单独选择「限额保存」或「长期保留」。限额按扩展记账的用量计算，优先腾出久未读取的副本。长期保留不设应用容量上限，仍受设备空间和浏览器数据管理影响。缩减容量前会说明影响。清理浏览器数据或卸载扩展可能移除副本。
+
+仅为能够核实归属的私人对话保存已完成的问答及必要格式。不会下载附件原件。无法随文字保留的媒体或链接会标明需要在原对话中查看。更换账号、处于访客或临时对话、隐私窗口、共享范围或无法核实分支时，不展示私人副本。副本用于阅读，发送、停止、引用、附件与交互控件仍需网页确认。已发问答、未发稿和阅读位置可分别清除。工具栏只处理当前对话，设置页处理此浏览器配置内的全部账号。
+
+在 ChatGPT 删除对话后，若网页没有提供可核实的删除回执，本机恢复副本可能仍在。删除当前聊天回到首页时，如果看到「清除此条…」，确认后只清该对话的本机草稿副本、阅读位置和已发问答。其他标签中还打开的稿件只留在原页，关页前请先复制。没有这个入口时，设置里的「清除数据」会影响所有账号，操作前请核对范围。
 
 关闭未发稿保存后，未改的旧稿按原期限保留，新建或改动的稿只留在当前页，重开保存也不会追存，包括关闭期间新建的空框。需要保存时请在开启后新建稿。某稿标记「未保存」时请先复制该稿。原生已接收但回显丢失缩进等格式时，保留只读原文供复制或移除，不能直接重发。
 
@@ -67,7 +71,7 @@ npm run package
 
 [日用品质](DEVELOPMENT_CENTER.md#日用品质)涵盖视觉精度、操作步数、空间利用、内容保真、资源占用、故障恢复、首次理解和实际生产力。各项目标按[现有任务](TASK_CENTER.md#日用品质复验)复验，实测范围与待验项见[问题中心](ISSUE_CENTER.md#日用品质证据)。
 
-**开发目标与现状。** [产品定义](DEVELOPMENT_CENTER.md#加载与本机保存)要求新旧问答提前加载，支持本机保存与跨次直读，命中后网页仍须全速更新。按[连续阅读](PERFORMANCE_CENTER.md#无等待阅读验收)验从重开、快翻到点读和续写的整段体验。现有读点和草稿不能恢复整答，[问答加载与保存](TASK_CENTER.md#问答加载与保存)尚未完成。
+**开发目标与现状。** [产品定义](DEVELOPMENT_CENTER.md#加载与本机保存)要求新旧问答提前加载，支持本机保存与跨次直读，命中后网页仍须全速更新。按[连续阅读](PERFORMANCE_CENTER.md#无等待阅读验收)验从重开、快翻到点读和续写的整段体验。本分支已接入[完整问答](src/archive.ts)和[独立存储](extension/history.js)，[问答加载与保存](TASK_CENTER.md#问答加载与保存)尚未完成。
 
 由 [开发中心](DEVELOPMENT_CENTER.md#版本顶替与更新)统筹版本顶替、归档和升级。[当前任务](TASK_CENTER.md#当前任务)按共同原因统筹。[产品完工](DEVELOPMENT_CENTER.md#产品完工标准)另验实际使用、同包现场证据和设计体验，构建及脚本成功只证明各自覆盖的范围。仅换版时运行 `npm run center:sync` 更新版号。
 
@@ -91,6 +95,23 @@ npm run verify -- /absolute/path/to/previous/extension
 npm test
 npm run test:integration
 node tests/groups.cjs
+node tests/integration.cjs --history-scroll
+node tests/history-store.cjs
+node tests/history-options.cjs
+node tests/history-archive.cjs --samples
+node tests/history-archive.cjs --slow
+node tests/history-resume.cjs race clear warm cold parallel --raw
+node tests/history-scale.cjs --raw
+node tests/history-scale.cjs 10000 --slow --raw
+node tests/history-scale.cjs 10000 --stress --raw
+node tests/history-capacity.cjs --million --raw
+node tests/history-burst.cjs --raw
+node tests/history-burst.cjs --fast-site --raw
+node tests/history-timing.cjs --raw
+node tests/history-pace.cjs --raw
+node tests/history-pace.cjs --long --raw
+node tests/history-pace.cjs --click-cadence --raw
+node tests/history-pace.cjs --click-cadence --long --raw
 node tests/persistence.cjs
 node tests/options-appearance.cjs
 node tests/installed.cjs .local/Turndeck-11.zip
@@ -106,6 +127,10 @@ node tests/multiline.cjs
 ```
 
 `npm test` 包含原有浏览器回归及新增的网页兼容测试。单独复验兼容性可用 `npm run test:integration`。
+
+历史测试使用临时配置和合成问答。`--samples` 比较首次与重复点读，按点击处理结束时正文是否已经可用分组。`--slow` 在测试后台为每次正文读取另加 36 ms，仍走原存储事务。`history-timing` 对照无扩展、已装未开和分栏的分批供给。`history-pace` 先记录全部就绪时的实际输入时间，再固定轨迹回放。默认轮动到点击间隔为 92 ms，另测 `--click-cadence` 的 120 ms。两倍时分别为 46 和 60 ms。保留首轮、两倍和首次超速失败，漏点或供给迟到会单列。帧采样不能证明真实屏幕呈现或线上等待。
+
+[历史复验](ISSUE_CENTER.md#11-版独立分支复验)另列本机重开、万轮点读和百万轮资料库。`history-resume` 可按名称单独运行。`history-scale` 默认按固定种子分别测五档，`--stress` 将每类目标增至 1,000 次。`history-capacity` 默认只建 1,000 轮，`--million` 增加临时百万轮库，须预留额外磁盘空间和时间。`history-burst` 验骤停和反向，默认每批等 80 ms，`--fast-site` 等 30 ms。任一轨迹未满足完整条件时返回非零，保留每次输入、改选与未完成的记录。
 
 按[测试环境与窗口](DEVELOPMENT_CENTER.md#测试环境与窗口)优先在云端复验。常规测试默认无窗口。访客、工作流与计时脚本显式设置 `TD_HEADFUL=1`、安装脚本设置 `TD_VISIBLE=1` 才开窗。Mac 上的可见测试启动前检查副屏可用区域，启动后核对窗口边界。放不下就停止该项，保留规定视口。只有确需主屏且可以短时使用时，才为单次命令指定 `TD_SCREEN=primary`，不设为全局默认。
 
