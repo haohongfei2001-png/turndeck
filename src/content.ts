@@ -5807,9 +5807,26 @@
     return !active&&!pending&&!voice&&focused instanceof HTMLElement&&focused.isContentEditable&&
       focused.matches(TurndeckPage.editorSelector)?focused:null;
   }
+  // A pure prefix insert cannot change the observed tail. While the
+  // reader is closed only the first-message binding needs updating.
+  // Opening still validates the whole live transcript at that instant.
+  function nativePrefix(records:MutationRecord[]){
+    if(active||entry.hidden||pending||voice||lostTail||mayResume&&preferSplit||
+       records.length!==1||!binding||binding.path!==key)return false;
+    const r=records[0],head=binding.first.deref();
+    if(r.type!=='childList'||r.removedNodes.length||!r.addedNodes.length||!head||
+       !r.nextSibling?.contains(head)||!head.isConnected)return false;
+    for(const n of r.addedNodes){
+      if(!(n instanceof HTMLElement)||!n.hasAttribute('data-virtualized-turn')||
+         !n.querySelector(selector)||n.querySelector('form,[contenteditable=true],[aria-modal=true]'))return false;
+    }
+    const root=conversation(),field=editor();
+    return !!root&&!!field&&root.contains(r.target)&&identity(key)===account&&surface(root,field,key,true);
+  }
   const observer = new MutationObserver(records=>{
     if(disposed||!validReader())return;
     if(key!==route()){archive.reset();schedule();return}
+    if(nativePrefix(records))return;
     // A reused, initially unlabelled form can receive its owner just before
     // navigation. Bind that evidence now, while the old URL still applies.
     // Otherwise both the old question and its form look new on the next frame.

@@ -117,6 +117,12 @@ async function run(mode,round){
         toMount:s.mount-s.start,host:s.mount-s.request,layout:s.frame-s.mount,usable:s.frame-s.start});
     }
     assert.equal(await p.evaluate(()=>timing.requests),rows.length);
+    // Opening after the last native prepend must include the whole range.
+    if(mode==='installed'){
+      await require('./enter.cjs')(root.locator('.entry'));
+      const labels=await root.locator('nav .turn').allTextContents();
+      assert.deepEqual(labels,Array.from({length:setup.total},(_,i)=>'问题 '+(i+1)));
+    }
     assert.deepEqual(errors,[]);return rows;
   }finally{await ctx.close()}
 }
