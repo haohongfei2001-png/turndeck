@@ -69,27 +69,25 @@ npm run package
 
 ### 唯一开发线
 
-按[产品宪法](DEVELOPMENT_CENTER.md#产品宪法)同时衡量收益和负担。从只问一句到长时间交替读写，[日用品质](DEVELOPMENT_CENTER.md#日用品质)要求操作自然、结果可预期，不必分心、补救或日常维护，未用的功能不添负担。沿用[现有任务](TASK_CENTER.md#日用品质复验)复验，实测范围与待验项见[问题中心](ISSUE_CENTER.md#日用品质证据)。
+[开发中心](DEVELOPMENT_CENTER.md#版本顶替与更新)管理唯一主线。按[产品与工程原则](DEVELOPMENT_CENTER.md#产品宪法)核对用户收益、同类故障和后续维护成本。[完整问答](src/archive.ts)与[独立存储](extension/history.js)已接入，[加载与保存](TASK_CENTER.md#问答加载与保存)仍未通过。[同包判定](TASK_CENTER.md#当前基线)保留实测范围与缺口。只在换版时运行 `npm run center:sync`。
 
-**开发目标与现状。** [产品定义](DEVELOPMENT_CENTER.md#加载与本机保存)要求新旧问答提前加载，支持本机保存与跨次直读，命中后网页仍须全速更新。按[连续阅读](PERFORMANCE_CENTER.md#无等待阅读验收)验从重开、快翻到点读和续写的整段体验。本分支已接入[完整问答](src/archive.ts)和[独立存储](extension/history.js)，[问答加载与保存](TASK_CENTER.md#问答加载与保存)尚未完成。
+**按改动取证。** 文档用 `npm run center:check`。日常与候选按[开发规范](DEVELOPMENT_CENTER.md#开发规范)选取检查。完整集成不含全部[实机与专项](PERFORMANCE_CENTER.md#如何取得可信结果)。范围选择、随机故障组合和失败序列缩减是工程要求，当前命令的覆盖以实际输出为准。
 
-由 [开发中心](DEVELOPMENT_CENTER.md#版本顶替与更新)统筹版本顶替、归档和升级。[当前任务](TASK_CENTER.md#当前任务)按共同原因统筹。[产品完工](DEVELOPMENT_CENTER.md#产品完工标准)另验实际使用、同包现场证据和设计体验，构建及脚本成功只证明各自覆盖的范围。仅换版时运行 `npm run center:sync` 更新版号。
-
-集成复验只需提供上一次解压后的扩展目录。默认沿用它作视觉参考，也可传入第二个独立的认可界面目录。两个目录都只读。
+完整复验传入上次解压的扩展目录。可另传第二个目录作认可的视觉参考。二者均只读，不可指向本次输出。
 
 ```sh
 npm run verify -- /absolute/path/to/previous/extension
 ```
 
-用 `CHROMIUM_PATH` 指定本机支持加载扩展的浏览器。未指定且 Mac 上缺少所需的 Playwright 浏览器时，完整复验会查找已安装的 Chrome for Testing。
+可用 `CHROMIUM_PATH` 指定支持加载扩展的 Chromium。Mac 缺 Playwright 浏览器且未指定时查找 Chrome for Testing。完整复验按[执行脚本](scripts/verify.cjs)和[用例登记](scripts/review.cjs)运行，打包后按[清单](scripts/runtime.json)核对字节，在独立配置实开工具栏、设置和网页，停用、启用并移除测试副本。失败返回非零，不产生通过凭据。
 
-检查当前版本、构建、计时判定、网页兼容、主流程、分组、存储、选项、连续使用、重启、活动、打印、升级、界面及多行提交。打包后按[文件清单](scripts/runtime.json)核对全部字节，解压到独立配置，实开工具栏、设置和网页，停用、启用并移除该测试副本。任一失败均返回非零状态，本轮不产生通过凭据。详细计时、现场操作和真实网页另验。传入目录应来自需要对照的构建，不能指向本次输出目录。
+`node scripts/review.cjs` 用 `.local/verification.json` 核实实际执行及源码、测试、运行文件和包。输入变化旧凭据失效。按[账号实测](DEVELOPMENT_CENTER.md#账号实测)另取现场证据。「现场 I编号」写通过、部分或待验及范围，仅本包通过项移出待验清单。当前工具仍解析中心表格，须保留编号、优先级、链接和记录格式。工具演进时只依赖稳定字段，让文案或排版调整不影响无关测试，避免重复登记。
 
-用 `node tests/integration.cjs --continuation` 复验[连续操作](TASK_CENTER.md#第十版连续操作)。检查其他交接时可按[登记顺序](tests/focused.cjs)选择起点，`--next-input`、`--next-transitions`、`--web-recovery`、`--durability` 会同时执行后续各组。完整复验通过后，`node scripts/review.cjs` 按 `.local/verification.json` 核对实际执行、源码、测试、运行文件和包，列出仍需复验的编号。源码、测试或包发生变化时旧记录失效。现场体验由 AI 另行核实，登录实测前先按[账号实测](DEVELOPMENT_CENTER.md#账号实测)核对模式、额度和对话复用范围。当前构建的复验行以「现场 I编号」起头，注明通过、部分或待验和具体范围。只有与本包对应的通过项才从待验清单移出。
+按[登记顺序](tests/focused.cjs)选择局部复验起点，如 `node tests/integration.cjs --continuation`。`--next-input`、`--next-transitions`、`--web-recovery`、`--durability` 也会执行后续各组。
 
 运行 `node tests/workflow.cjs` 对照单题、短对话和长对话中的回看路径。用 `TD_ROUNDS=240 TD_DAILY_MINUTES=120 node tests/daily.cjs` 在隔离浏览器做两小时读写，使用本机合成内容。
 
-局部改动可按范围单独复验。
+下列命令按需选用，共用样本和断言。以用户可见结果和实际交付为准，内部计数只用于核实特定约束或定位。
 
 ```sh
 npm test
@@ -126,7 +124,7 @@ node tests/design.cjs /absolute/path/to/visual-baseline/extension
 node tests/multiline.cjs
 ```
 
-`npm test` 包含原有浏览器回归及新增的网页兼容测试。单独复验兼容性可用 `npm run test:integration`。
+`npm test` 含浏览器与集成回归，后者可单跑。`npm run perf` 先核对[计时判定](tests/performance.test.cjs)，再用[合成对照](tests/performance.cjs)测打开、切题、输入和拖宽。
 
 历史测试使用临时配置和合成问答。`--samples` 比较首次与重复点读，按点击处理结束时正文是否已经可用分组。`--slow` 在测试后台为每次正文读取另加 36 ms，仍走原存储事务。`history-timing` 对照无扩展、已装未开和分栏的分批供给。`history-pace` 先记录全部就绪时的实际输入时间，再固定轨迹回放。默认轮动到点击间隔为 92 ms，另测 `--click-cadence` 的 120 ms。两倍时分别为 46 和 60 ms。保留首轮、两倍和首次超速失败，漏点或供给迟到会单列。帧采样不能证明真实屏幕呈现或线上等待。
 
@@ -138,7 +136,9 @@ Mac 实屏计时专用的 `npm run perf:mac` 会请求后台启动临时启动�
 
 可选的 `npm run test:site` 会联网，在临时浏览器配置打开真实访客首页，核对两种宽度下原输入框是否可点、可编辑，分栏是否错误接管。若原生侧边栏遮住输入框，检查程序只在临时窗口关闭该侧栏。它不会登录、提交、上传或录音。默认无窗口运行。无窗口访问可能被网站拒绝，访问受阻和结构不匹配都会报告未验证。
 
-打印回归在 macOS 使用 Swift 和 PDFKit，在其他系统使用 pdftotext。回归使用临时浏览器配置、本地合成对话和请求拦截。可用 `CHROMIUM_PATH` 指定支持加载解压扩展的 Chromium 或 Chrome for Testing。升级测试使用旧版和当前构建的临时副本，两者都要有编译产物。在同一目录替换开发包时，检查扩展身份、分栏偏好、选题与读点、原生未发文字、两份草稿及附件标记的归属。允许对比同一版本号下的两次不同构建，无需为测试升版。视觉对照使用同机已编译的参考目录，只在该项测试的两个临时窗口使用软件光栅化。两边分别等到连续两帧相同，逐张比较七个场景的双倍分辨率截图，单独核对长问文字边界与其余区域的像素。设置 `TD_SHOTS` 为临时目录可保留未遮盖的前后截图，检查省略处、展开和相邻问题。反复进出检查在同一配置的 120 轮对话上往返 30 次，核对原生还原和两稿，并记录垃圾回收后的节点、事件监听器和堆用量。多行提交复验交错测量等长单行和 500 行稿件。可用 `TD_HEADFUL=1 node tests/multiline.cjs` 和 `TD_HEADFUL=1 npm run perf` 打开前台测试窗口。性能测试对照原生布局与分栏下的打开、切题、输入和拖宽。线上能力和实机体验的验证范围见[任务中心](TASK_CENTER.md)。
+局部回归默认用临时配置、合成数据与请求拦截。打印在 macOS 用 Swift 和 PDFKit，其他系统用 pdftotext。升级对照两个已编译的临时副本，允许同版不同构建。同目录替换后核对扩展身份、偏好、选题与读点、原生未发文字、两稿和附件归属。
+
+视觉对照仅在同机两个测试窗口用软件光栅化，等各自连续两帧相同，比较七个场景的双倍截图，分查长问边界和其余像素。`TD_SHOTS` 指向临时目录可留原图核对省略、展开与相邻问题。120 轮对话往返 30 次核对原生还原、两稿及回收后的节点、监听器和堆。等长单行与 500 行提交交错测量。前台用 `TD_HEADFUL=1 node tests/multiline.cjs` 或 `TD_HEADFUL=1 npm run perf`。实测范围见[当前基线](TASK_CENTER.md#当前基线)。
 
 ## 开发与设计
 

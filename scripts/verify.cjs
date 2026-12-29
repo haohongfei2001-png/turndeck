@@ -37,7 +37,7 @@ data.build=review.stamp();
 run('center',node,'--test','tests/center.test.cjs');
 run('timing',node,'--test','tests/performance.test.cjs');
 for(const suite of review.suites){
-  run(suite,node,'tests/'+suite+'.cjs',...(suite==='upgrade'?[previous]:suite==='design'?[visual]:[]));
+  run(suite,node,'tests/'+suite+'.cjs',...(suite==='upgrade'||suite==='draft-writes'?[previous]:suite==='design'?[visual]:[]));
   assert.deepEqual(review.stamp(),data.build,'Inputs changed during '+suite);
 }
 review.verify(data,true);

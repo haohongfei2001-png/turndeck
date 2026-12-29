@@ -1,6 +1,14 @@
 // Each editor owns its history. Storage and delivery each get a different
 // projection. Neither may infer ownership from a row index or active field.
 namespace TurndeckDrafts {
+  // The focused draft and the pre-receipt continuation share the same key.
+  // Leave native editing and IME commands alone, including Shift+Return.
+  export function returnAction(e:KeyboardEvent,enterSends:boolean){
+    if(e.key!=='Enter'||!e.isTrusted||!e.cancelable||e.defaultPrevented||
+       e.isComposing||e.keyCode===229||e.metaKey||e.ctrlKey||e.shiftKey)return;
+    if(e.altKey)return navigator.platform.startsWith('Mac')?'option-break':undefined;
+    if(enterSends)return 'send';
+  }
   type Item={input:HTMLTextAreaElement;storageId:string;expires:number;pageOnly?:boolean;
     files?:File[]|null;filesMissing?:number;originalOnly?:boolean;quote?:unknown};
   export function project<S,D extends Item & {source?:S}>(rows:D[],review:(d:D)=>boolean){

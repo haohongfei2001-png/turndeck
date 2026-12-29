@@ -19,6 +19,15 @@ async function hold({p,d,r,open,wait},trigger,count){
   await wait(()=>!!fixture.confirm);
 }
 module.exports=check=>{
+  check('I150-option-first',async env=>{
+    const {p,d,sent,wait}=env;
+    await require('./mac-input.cjs')(p);await hold(env,'enter',1);
+    await p.keyboard.press('Alt+Enter');await p.keyboard.insertText('下一句');
+    assert.deepEqual(await values(d),['只发甲','\n下一句']);
+    await p.evaluate(()=>fixture.confirm());await wait(()=>fixture.pending);
+    await d.nth(1).waitFor({state:'detached'});
+    assert.deepEqual(await values(d),['\n下一句']);assert.deepEqual(await sent(),['只发甲']);
+  });
   check('I150-independent-empty-drafts',async({r,d,open,sent})=>{
     await open();
     const add=r.locator('[data-td-add]');

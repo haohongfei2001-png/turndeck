@@ -1387,7 +1387,7 @@
   live.signal.addEventListener('abort',()=>runtime?.onMessage?.removeListener(toolbar));
   runtime?.onMessage?.addListener(retentionChanged);
   live.signal.addEventListener('abort',()=>runtime?.onMessage?.removeListener(retentionChanged));
-  function save() {
+  function save(required?:Draft) {
     if (!key||key!==route()||identity(key)!==account) return;
     // Do not send writes with a guessed storage policy or an old lease.
     if(clearedLease||scope&&!privateTab&&!draftSlot)return;
@@ -1423,7 +1423,7 @@
         if(!ok)return fail();
         const missing=(ok as {missing?:number[]}).missing;
         report(missing??[]);
-        return !missing?.length;
+        return required?!missing?.some(i=>ids[i]===required.storageId):!missing?.length;
       },fail);
     } catch { fail() }
   }
@@ -1851,7 +1851,13 @@
         return;
       }
       if(e.key==='Enter')e.stopPropagation();
-      if(enterSends && e.isTrusted && e.key==='Enter' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && e.keyCode!==229) {
+      const action=TurndeckDrafts.returnAction(e,enterSends);
+      if(action==='option-break'){
+        e.preventDefault();
+        if(input.readOnly||input.disabled||shadow.activeElement!==input||!draftInView(draft))return;
+        replaceSelection(input,'\n',input.selectionStart,input.selectionEnd,'insertLineBreak');
+        revealCaret(input);
+      }else if(action==='send'){
         e.preventDefault();
         if(!e.repeat && !send.disabled) void submit(draft);
       }
@@ -2456,11 +2462,12 @@
     const field=continuation;
     if(!field||event.target!==field.input)return;
     if(event instanceof KeyboardEvent){
-      if(enterSends&&event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){
+      const action=TurndeckDrafts.returnAction(event,enterSends);
+      if(action==='send'){
         event.preventDefault();event.stopPropagation();return;
       }
-      if(event.metaKey||event.ctrlKey||event.altKey||
-        event.key.length!==1&&event.keyCode!==229&&event.key!=='Process')return;
+      if(action!=='option-break'&&(event.metaKey||event.ctrlKey||event.altKey||
+        event.key.length!==1&&event.keyCode!==229&&event.key!=='Process'))return;
     }
     if(event.type==='input'&&!field.input.value)return;
     if(event.type==='beforeinput'&&event instanceof InputEvent&&!event.inputType.startsWith('insert')){
@@ -3270,12 +3277,15 @@
   type Stamp=Pick<Turn,'id'|'promptId'|'question'|'replyId'>;
   const stamp=({id,promptId,question,replyId}:Turn):Stamp=>({id,promptId,question,replyId});
   let wakeSubmission:(()=>void)|undefined;
-  let receipt:{draft:Draft;names?:string[];text:string;from:string;before:Stamp[];native:El;echo?:Stamp;wake?:()=>void}|null=null;
+  let receipt:{flight?:Flight;draft:Draft;names?:string[];text:string;from:string;before:Stamp[];native:El;echo?:Stamp;wake?:()=>void}|null=null;
   // A text echo alone is not a receipt for mixed text and attachments.
+  function noReceivedFiles(turn:Turn){
+    return !all(receivedFile+',[data-file-name],[data-testid="file-name"],[data-composer-attachment]',turn.user)
+      .some(p=>!p.closest(quoteMarker)&&!p.closest('[aria-hidden=true],[role=presentation]'));
+  }
   function filesReceived(turn:Turn,draft:Draft){
     const files=draft.files;
-    if(!files?.length)return !all(receivedFile+',[data-file-name],[data-testid="file-name"],[data-composer-attachment]',turn.user)
-      .some(p=>!p.closest(quoteMarker)&&!p.closest('[aria-hidden=true],[role=presentation]'));
+    if(!files?.length)return noReceivedFiles(turn);
     const marker=receivedFile+',[data-file-name],[data-testid="file-name"],a[download],img[alt]';
     const actual=all(marker,turn.user).filter(p=>!p.closest(quoteMarker)&&!p.parentElement?.closest(marker));
     const names=receipt?.draft===draft?receipt.names:undefined;
@@ -3325,6 +3335,8 @@
       }
       return;
     }
+    // A matching prompt can precede both the first token and the stop control.
+    if(pending===draft&&receipt.flight)rememberFlight(receipt.flight,last);
     // Wake the existing owner. Removing the editor here would expose an enabled
     // next submit before the first submit has released its Web Lock.
     if(pending===draft&&last.response==='ready')receipt.wake?.();
@@ -3359,7 +3371,7 @@
   document.addEventListener('submit',nativeAction,{...listen,capture:true});
   // This control only opens the native record. An ambiguous click can
   // never authorize a second request, even after a reload.
-  let deliveryReview:{owner:Draft;button:HTMLButtonElement;configuration:string}|undefined;
+  let deliveryReview:{owner:Draft;button:HTMLButtonElement;configuration:string;label:Copy}|undefined;
   function dismissReview(){
     if(!deliveryReview)return;
     deliveryReview.button.onclick=null;
@@ -3458,12 +3470,13 @@
     }
   }
   const tailVersion=(snapshot=main&&main===conversation()?collect(main):[])=>TurndeckTranscript.tailVersion(snapshot);
-  function offerReview(d:Draft,from:string,text:string,reveal=true){
-    const button=create('button','check-delivery',t('核对原对话','Check original chat'));
+  function offerReview(d:Draft,from:string,text:string,reveal=true,release?:()=>void){
+    const label:Copy=release?['已核对，解除占用','Verified idle · Unlock']:['核对原对话','Check original chat'];
+    const button=create('button','check-delivery',t(...label));
     button.type='button';
     const quote=d.quote, files=d.files, user=account, attempt=sendAttempt, previous=receipt;
     const loading=unreadable.has(from), revision=readEpoch;
-    const token={owner:d,button,configuration:configState()};
+    const token={owner:d,button,configuration:configState(),label};
     deliveryReview=token;
     button.onclick=event=>{
       if(!event.isTrusted||deliveryReview!==token)return;
@@ -3471,9 +3484,10 @@
         d.row.contains(shadow.activeElement)&&key===from&&route()===from&&account===user&&identity(from)===user&&
         d.input.value===text&&d.quote===quote&&d.files===files&&!d.filesMissing&&configState()===token.configuration&&
         revision===readEpoch&&loading===unreadable.has(from)&&attempt===sendAttempt&&receipt===previous&&
-        (loading||needsReview(d));
+        (release||loading||needsReview(d));
       dismissReview();
       if(!valid)return;
+      if(release){release();return}
       closeReader(false);
     };
     // Reuse the send slot. Removing an extra row on pointerdown could move
@@ -3489,11 +3503,38 @@
   // cannot retire it until its own transcript includes that completed turn.
   type Flight={key:string;scope:string;token:string;prompt:string};
   let held:{from:string;user:string;release:()=>void;flight?:Flight}|undefined;
-  function finishFlight(flight:Flight|undefined){
-    if(flight)void runtime?.sendMessage({...flight,op:'flight-end'}).catch(()=>{});
+  type Reservation=Pick<Flight,'token'|'prompt'>&{since?:number;after?:string;reply?:string;proof?:string};
+  function finishFlight(flight:Flight){
+    return runtime?.sendMessage({...flight,op:'flight-end'}).then(ok=>ok===true,()=>false);
+  }
+  // Keep a salted comparison in the session, never the text or file names.
+  // It can verify a successor, but cannot remove a draft or retry a click.
+  async function textProof(token:string,text:string){
+    const bytes=new TextEncoder().encode(token+'\n'+text);
+    const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+    return Array.from(digest,n=>n.toString(16).padStart(2,'0')).join('');
+  }
+  function flightEvidence(state:Reservation,items:Turn[],matchesText:boolean){
+    if(state.prompt&&items.some(t=>t.promptId===state.prompt))
+      return completedFlight(state.prompt,items)?'complete':'blocked';
+    const tail=items.at(-1);
+    if(!tail||!state.after||!ended(tail)||below(items)||isEvictedTail(items)||shiftedHistory(items))return 'blocked';
+    const anchor=items.filter(t=>(t.promptId||t.id)===state.after&&(t.replyId||'')===state.reply);
+    if(anchor.length!==1||!ended(anchor[0]))return 'blocked';
+    // Only one new, exact, plain-text turn can substitute for a missing ID.
+    // A replaced ID requires explicit review even when the text still agrees.
+    if(anchor[0]!==tail){
+      if(items.at(-2)!==anchor[0]||!tail.promptId||!tail.replyId)return 'blocked';
+      if(state.proof){
+        if(!matchesText||!noReceivedFiles(tail)||tail.user.querySelector(quoteMarker))return 'blocked';
+        if(!state.prompt)return 'complete';
+      }
+    }
+    // Repeated presses and elapsed time in a stale tab never grant a release.
+    return state.since&&performance.timeOrigin>state.since?'review':'blocked';
   }
   function rememberFlight(flight:Flight,tail?:Turn){
-    if(!tail?.promptId||flight.prompt===tail.promptId)return;
+    if(flight.prompt||!tail?.promptId||tail.ambiguous)return;
     flight.prompt=tail.promptId;
     void runtime?.sendMessage({...flight,op:'flight-start'}).catch(()=>{});
   }
@@ -3501,12 +3542,27 @@
     return !turn.ambiguous&&!streaming(turn)&&
       (TurndeckTranscript.cancelled(turn)||!!turn.replyId&&responseOf(turn)!=='waiting');
   }
+  function completedFlight(prompt:string,items:Turn[]){
+    const matches=items.filter(t=>t.promptId===prompt);
+    return matches.length===1&&ended(matches[0]);
+  }
+  // A closing or hidden tab may never receive another render frame. Check
+  // only the original transcript, without using this signal to remove a draft.
+  function captureFlight(){
+    const flight=receipt?.flight;
+    if(!flight||flight.prompt||pending!==receipt?.draft||!main||main!==conversation()||
+       flight.key!==route()||identity(flight.key)!==account)return;
+    const next=collect(main);
+    const tail=next.at(-1),{draft,text,before,native}=receipt;
+    if(tail&&draft.input.value===text&&editor()===native&&TurndeckPage.history(before,next)?.appended&&
+       echoMatches(tail,draft,text))rememberFlight(flight,tail);
+  }
   function checkRelease(){
     if(!held)return;
     if(!disposed&&held.from===route()&&held.user===identity(held.from)&&
         (pending||streaming()||active&&waitingForAnswer))return;
     if(!disposed&&held.from===route()&&held.user===identity(held.from)&&main===conversation()&&
-       (!held.flight?.prompt||turns.some(t=>t.promptId===held!.flight!.prompt&&ended(t))))
+       held.flight?.prompt&&completedFlight(held.flight.prompt,turns))
       finishFlight(held.flight);
     held.release();held=undefined;
   }
@@ -3594,7 +3650,7 @@
     // Keep a short-lived record of changes even if the site switches back
     // while its disabled native button is being rebuilt.
     let changed=false,interrupted=false;
-    const interrupt=()=>{interrupted=true};
+    const interrupt=()=>{interrupted=true;captureFlight()};
     window.addEventListener('offline',interrupt);
     window.addEventListener('pagehide',interrupt);
     // Keep this cache for one manual attempt only. A mutation invalidates
@@ -3648,7 +3704,8 @@
     };
     const lastId=snapshot.at(-1)?.id;
     const previous=new Set(snapshot.map(x=>x.id));
-    let release:(()=>void)|undefined,clicked=false;
+    const previousDelivery=d.awaitingDelivery;
+    let release:(()=>void)|undefined,clicked=false,armed=false,journaled=false;
     const flight:Flight|undefined=scope&&runtime&&!privateTab?
       {key:from,scope,token:crypto.randomUUID(),prompt:''}:undefined;
     let owns:(()=>boolean)|undefined, gate:ReturnType<typeof TurndeckPage.changes>|undefined;
@@ -3661,17 +3718,30 @@
         return;
       }
       if(flight&&runtime){
-        const barrier=await runtime.sendMessage({...flight,op:'flight-read'}) as Flight|false|null;
+        const barrier=await runtime.sendMessage({...flight,op:'flight-read'}) as Reservation|false|null;
         if(!current())return;
         if(barrier!==false){
-          // The flight owner may have closed before a subsequent completed
-          // question arrived. Check that exact prompt in the current branch.
-          const restored=barrier&&main&&collect(main).find(t=>t.promptId===barrier.prompt);
-          const confirmed=restored&&!streaming()&&ended(restored);
-          if(!barrier||!confirmed){
-            notify(['请刷新原对话，核实上一问已结束后再发送。','Refresh the original chat to verify the previous reply before sending.']);return;
+          if(!barrier||!main||streaming()) {notify(otherBusy);return}
+          const prior={...flight,token:barrier.token,prompt:barrier.prompt};
+          const observed=collect(main),tail=observed.at(-1);
+          const compare=!!barrier.proof&&!!tail&&!observed.some(t=>t.promptId===barrier.prompt);
+          const matches=compare&&await textProof(barrier.token,tail.question)===barrier.proof;
+          if(!current()||!validDestination(true)||streaming())return;
+          const evidence=flightEvidence(barrier,compare?collect(main):observed,matches);
+          if(evidence!=='complete'){
+            if(evidence==='review'){
+              notify(['请核对上一问。仅在确认没有任务进行时解除占用。','Check the previous request. Unlock only if nothing is running.']);
+              offerReview(d,from,text,true,async()=>{
+                if(pending||!main||main!==conversation()||!navigator.onLine||destination!==audience()||
+                   streaming()||version!==tailVersion()||flightEvidence(barrier,collect(main),matches)!=='review')return;
+                const released=await finishFlight(prior);
+                if(active&&key===from&&identity(from)===user&&attempt===sendAttempt)
+                  notify(released?['已解除占用。未发送任何内容。','Unlocked. Nothing sent.']:otherBusy);
+              });
+            }else notify(['请刷新原对话，核实上一问已结束后再发送。','Refresh the original chat to verify the previous reply before sending.']);
+            return;
           }
-          finishFlight({...flight,token:barrier.token});
+          if(!await finishFlight(prior)){if(current())notify(otherBusy);return}
         }
       }
       if(statusCopy===otherBusy){clearTimeout(noticeTimer);status.textContent=''}
@@ -3759,7 +3829,7 @@
       // Files can enable Send before the signed-in editor has committed
       // its text. Wait for the site to retire its empty paragraph marker,
       // then allow the native state change to render before the final checks.
-      let stagedText=false;
+      let stagedText=false,recheck=false;
       const richText=text&&e.matches(shellEditor)&&!!(files?.length||quote);
       for(let first=true;performance.now()<deadline;first=false) {
         if(first){
@@ -3770,7 +3840,8 @@
             if(current())notify(['网页尚未就绪，未发送。','The page is not ready. Nothing sent.']);
             return;
           }
-        }else await gate.wait(stagedText?40:180);
+        }else if(!recheck)await gate.wait(stagedText?40:180);
+        recheck=false;
         if(!current())return;
         if(cancelledText||performance.now()>deadline)break;
         const send=nativeSubmit(e);
@@ -3793,20 +3864,37 @@
           notify(['网页上有多个输入框，未发送。请核对原对话。','More than one composer. Check the chat before sending.']);
           return;
         }
-        if(cancelledText)break;
+        if(cancelledText||document.hidden)break;
+        if(flight&&runtime&&!armed){
+          // The Web Lock is document-scoped. Acknowledge the session marker
+          // and the recoverable draft's pending bit before the native click.
+          // Never let an unrelated sibling's quota failure veto this draft.
+          const proof=text&&!files?.length&&!quote?await textProof(flight.token,text):'';
+          if(!current()||cancelledText||!validDestination())return;
+          armed=await runtime.sendMessage({...flight,op:'flight-arm',after:last.promptId||last.id,
+            reply:last.replyId||'',proof})===true;
+          if(!current())return;
+          if(!armed){notify(['无法确认跨页状态，未发送。','Could not verify other tabs. Nothing sent.']);return}
+          if(!d.pageOnly&&draftSlot&&!clearedLease){
+            d.awaitingDelivery=value;journaled=true;
+            if(!await save(d)){
+              if(current())notify(['未能保存待核对状态，未发送。','Could not save delivery status. Nothing sent.']);
+              return;
+            }
+          }
+          // Read the button, document, audience, materials and editor again
+          // immediately. Never act on the pre-await decision.
+          recheck=true;continue;
+        }
         monitor.disconnect();transcript.disconnect();gate.stop();gate=undefined;
         if(cancelText){cancelText=undefined;cancelUpload.remove()}
         owns?.();owns=undefined;
-        d.awaitingDelivery=value;
-        save(); // A reload after this point must not silently re-enable the same send.
-        receipt={draft:d,text,from,before:snapshot.map(stamp),native:e,names:checkedFiles?.names};
+        if(!journaled){d.awaitingDelivery=value;save()}
+        receipt={flight,draft:d,text,from,before:snapshot.map(stamp),native:e,names:checkedFiles?.names};
         keepLine();
         clicked=true;send.click(); // exactly once, only following a manual draft submission
         if(!current())return;
-        if(flight&&streaming()){
-          const tail=main&&collect(main).at(-1);
-          if(tail&&!previous.has(tail.id))rememberFlight(flight,tail);
-        }
+        captureFlight();
         for(let j=0;j<100;) {
           await new Promise<void>(resolve=>{
             const wake=()=>{
@@ -3825,7 +3913,6 @@
           // A prepended historical question, whitespace-altered code or a
           // local echo without a reply is not confirmation of this send.
           const delivered=turns.at(-1);
-          if(flight&&receipt?.echo&&busy)rememberFlight(flight,delivered);
           const interrupted=delivered&&(delivered.response==='failed'||
             delivered.id===stoppedId&&!busy&&delivered.response!=='ready');
           // A failed answer says nothing about the operation. A newly
@@ -3904,12 +3991,17 @@
           syncComposer();
         }
       }
+      if(!clicked&&journaled&&d.awaitingDelivery===value){
+        d.awaitingDelivery=previousDelivery;
+        if(key===from&&user===account&&drafts.includes(d))save();
+      }
       if(release){
+        if(armed&&!clicked&&flight)void finishFlight(flight);
         if(clicked&&!disposed&&route()===from&&user===account&&(streaming()||active&&waitingForAnswer)){
-          if(flight&&receipt?.echo)rememberFlight(flight,turns.at(-1));
           held={from,user,release,flight};
         }else{
-          if(!disposed&&route()===from&&user===account&&flight?.prompt)finishFlight(flight);
+          if(!disposed&&route()===from&&user===identity(from)&&flight?.prompt&&main&&main===conversation()&&
+             completedFlight(flight.prompt,turns))finishFlight(flight);
           release();
         }
       }
@@ -5225,8 +5317,7 @@
     if(sendNotice.textContent)sendNotice.textContent=t(...noticeCopy);
     if(status.firstChild&&statusCopy){
       status.firstChild.nodeValue=t(...statusCopy);
-      const retry=deliveryReview?.button;
-      if(retry)retry.textContent=t('核对原对话','Check original chat');
+      if(deliveryReview)deliveryReview.button.textContent=t(...deliveryReview.label);
     }
     for(const d of [...drafts,...removed.map(item=>item.draft)]){
       const {input,row,quote,source,filesMissing}=d;
@@ -6167,7 +6258,7 @@
   },{...listen,capture:true});
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden){scanActivity(true);queueSeen()}
-    else {noticeBox.hidden=true;clearTimeout(seenClock)}
+    else {captureFlight();noticeBox.hidden=true;clearTimeout(seenClock)}
   },listen);
   for(const action of ['focus','blur','focusin','focusout','scroll','resize'])window.addEventListener(action,queueSeen,{...listen,capture:true,passive:true});
   window.addEventListener('pagehide',event=>{if(!event.persisted)detachActivity()},listen);
