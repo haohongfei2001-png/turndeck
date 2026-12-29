@@ -181,6 +181,14 @@ module.exports=check=>{
         });
         await p.waitForTimeout(300);await d.press('Enter');await p.waitForTimeout(450);
         assert.deepEqual(await sent(),[],'An unrelated answer must never release this prompt');
+        await p.evaluate(html=>{
+          const copy=document.createElement('template');copy.innerHTML=html;
+          list.querySelector('[data-message-id="different-prompt"]').dataset.messageId=
+            copy.content.querySelector('[data-message-id]').dataset.messageId;
+        },prompt);
+        await p.waitForTimeout(300);await d.press('Enter');await p.waitForTimeout(450);
+        assert.deepEqual(await sent(),[],'An ID reused before the original tail cannot confirm delivery');
+        await p.evaluate(()=>{list.firstElementChild.remove();list.firstElementChild.remove()});
       }
       await p.evaluate(saved=>{
         list.insertAdjacentHTML('beforeend',saved);append('assistant','完成');

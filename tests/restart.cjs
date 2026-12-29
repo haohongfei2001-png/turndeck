@@ -59,7 +59,13 @@ async function visit(user,run,temporary=false){
       await root.locator('.tools').first().hover();
       await root.locator('.remove').first().click();
       await stored(d=>d[0][1].items.join()==='保留乙');
-      await draft.first().press('Enter');await stored(d=>!d.length);
+      await draft.first().press('Enter');await page.waitForFunction(()=>fixture.pending);
+      // The accepted draft must already be gone while its reply is still
+      // streaming. Only the cross-page reservation can remain until idle.
+      await stored(d=>d.length===1&&d[0][0].endsWith('.flight')&&d[0][1].gate?.[3]==='message-7'&&
+        !d[0][1].items.length&&!JSON.stringify(d).includes('保留'));
+      assert.deepEqual(await page.evaluate(()=>fixture.sent),['保留乙']);
+      await page.evaluate(()=>fixture.finish());await stored(d=>!d.length);
     });
     console.log('PASS · browser restart, per-account recovery, temporary chat, confirmed send and deletion');
     await visit('account-one',async({values,draft,stored,worker})=>{
