@@ -67,7 +67,7 @@ function fixture(){
     permissions:{async contains(){return permission.granted},onAdded:event(),onRemoved:event()}
   };
   const context=vm.createContext({
-    chrome,crypto,setTimeout,clearTimeout,Date:{now:()=>clock},
+    chrome,crypto,URL,setTimeout,clearTimeout,Date:{now:()=>clock},
     importScripts:file=>vm.runInContext(script(file),context,{filename:file})
   });
   vm.runInContext(script('session.js'),context,{filename:'session.js'});
