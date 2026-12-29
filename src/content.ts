@@ -640,6 +640,10 @@
   let answerNodes=new WeakSet<El>();
   // A branch can replace the message inside a stable turn element. Reuse
   // positions only when the underlying question and answer still match.
+  function revision(prior:Turn,turn:Turn){
+    if(turn.question!==prior.question||turn.promptId&&prior.promptId&&turn.promptId!==prior.promptId)return 'prompt';
+    if(turn.replyId!==prior.replyId&&(prior.replyId||prior.shared||turn.shared))return 'reply';
+  }
   function replaceTurns(next:Turn[],prefix=0){
     // An old branch can remain mounted and later be reused by the site.
     // A verified prepend preserves every prior node, ID and answer.
@@ -660,8 +664,9 @@
     for(const turn of added){
       const prior=previous?.get(turn.id);
       if(!prior)continue;
-      const edited=turn.question!==prior.question || (turn.promptId && prior.promptId && turn.promptId!==prior.promptId);
-      if(edited || turn.replyId!==prior.replyId&&(!!prior.replyId||!!prior.shared||!!turn.shared)){
+      const change=revision(prior,turn);
+      if(change){
+        const edited=change==='prompt';
         unseen.delete(turn.id);
         positions.delete(turn.id);
         const saved=bookmarks.find(b=>matches(turn,b));
@@ -670,6 +675,7 @@
         // A stable wrapper can acquire a different prompt or reply
         // between down and up, even changing back before the click.
         if(card&&press?.row===card.row)press.cancelled=true;
+        if(card&&keyPress?.row===card.row)keyPress.cancelled=true;
         if(edited && card)setExpanded(card,false);
         if(turn.id===selected)reset=true;
       }
@@ -1637,8 +1643,8 @@
     // site's own keyboard handler from seeing a reader command.
     if(active&&event.isTrusted&&!event.repeat&&(event.key===' '||event.key==='Enter')){
       const row=shadow.activeElement;
-      press=event.key===' '&&row instanceof HTMLButtonElement&&row.matches('.turn,.saved-question')?{row}:undefined;
-      if(press){inputBoundary=Math.max(inputBoundary,event.timeStamp);cancelHistoryIntent()}
+      keyPress=beginPress(keyPress,row);
+      if(keyPress&&event.key===' '){inputBoundary=Math.max(inputBoundary,event.timeStamp);cancelHistoryIntent()}
     }
     if(event.metaKey||event.ctrlKey||event.altKey||
        event.key.length!==1&&event.key!=='Process'&&event.keyCode!==229&&event.key!=='Enter')return;
@@ -2133,8 +2139,9 @@
   // One native request per verified head. Only additional, unconsumed
   // movement can authorize the next request after a prepend.
   type HistoryLine={turn:Turn;top:number};
-  type HistoryMotion={region:El;last:number;wheelAt?:number;speed:number;remaining:number;covered:number;supplied?:number;heads:Set<string>};
-  let earlier:{head:string;retry?:boolean;line?:HistoryLine;timer:number;touched?:boolean;started:number;motion?:HistoryMotion}|undefined;
+  const historyTimeout=2200;
+  type HistoryMotion={region:El;last:number;wheelAt?:number;speed:number;remaining:number;covered:number;supplied?:number;heads:Set<string>;gate?:{button:HTMLButtonElement;head:Turn;started:number}};
+  let earlier:{head:string;control?:HTMLButtonElement;retry?:boolean;line?:HistoryLine;timer:number;touched?:boolean;started:number;motion?:HistoryMotion}|undefined;
   let historyMotion:HistoryMotion|undefined,historyLatency=110;
   let offscreen:{prompt:string;reply:string;question:string;place?:Place}|undefined;
   let tailProbe:{tail:string;until:number}|undefined;
@@ -2191,8 +2198,8 @@
     motion?.heads.add(head.promptId);
     if(motion)motion.remaining+=overrun;
     railIntent=readerIntent=0;
-    earlier={head:head.promptId,retry:!!retry,line,motion,started:performance.now(),
-      timer:window.setTimeout(()=>{endEarlier();cancelHistoryIntent()},2200)};
+    earlier={head:head.promptId,control:normal||undefined,retry:!!retry,line,motion,started:performance.now(),
+      timer:window.setTimeout(()=>{endEarlier();cancelHistoryIntent()},historyTimeout)};
     if(button){
       button.click();
     }else if(origin!=='natural'){
@@ -2277,6 +2284,13 @@
     }
     const head=turns[0];
     if(rail)historyOffset.set(region,region.scrollTop);
+    // A page can arrive a frame before its own load button is unlocked.
+    // Carry only unused input and only across that same disabled button.
+    // Never substitute a scroll probe, a replacement control or a retry.
+    if(rail&&page.control){
+      motion.gate={button:page.control,head,started:page.started};
+      return;
+    }
     // A new upward input during the request can consume the supplied
     // batch before the next one arrives. Reuse that input once, only
     // while the gesture is live and the site confirms another page.
@@ -2299,6 +2313,21 @@
          !region.clientHeight||!head.user.isConnected||(!rail&&!continuous()&&!offscreen))return;
       requestEarlier(rail?'rail':'answer');
     },0);
+  }
+  function resumeHistoryButton(motion:HistoryMotion){
+    const gate=motion.gate;
+    if(!gate)return;
+    const {button,head}=gate,current=turns[0];
+    if(!main||earlier||!panelOpen||performance.now()-gate.started>historyTimeout||!main.contains(button)||
+       current?.user!==head.user||current.ambiguous||current.promptId!==head.promptId||
+       current.replyId!==head.replyId||current.question!==head.question||
+       retryControl||historyBlocked(main,button)){
+      cancelHistoryIntent();return;
+    }
+    if(!historyControl&&button.matches(':disabled,[aria-disabled=true],[aria-busy=true],[data-loading=true]'))return;
+    motion.gate=undefined;
+    if(historyControl!==button)cancelHistoryIntent();
+    else if(motion.remaining+motion.covered>=1)requestEarlier('rail');
   }
   function restoreHistoryLine(line:HistoryLine|undefined){
     const box=scroller;
@@ -2342,7 +2371,8 @@
       if(retryControl){requestEarlier(rail?'rail':'answer',true);return}
     }
     if(historyMotion&&historyMotion.region!==region)cancelHistoryIntent();
-    if(!historyMotion||(!earlier&&now-historyMotion.last>180))
+    const gate=historyMotion?.gate;
+    if(!historyMotion||(!earlier&&(gate?now-gate.started>historyTimeout:now-historyMotion.last>180)))
       historyMotion={region,last:0,speed:0,remaining:0,covered:0,heads:new Set()};
     const motion=historyMotion,delivery=now-motion.last;
     // Layout can bunch wheel callbacks together or stretch them apart.
@@ -2364,6 +2394,11 @@
     if(rail&&distance<y){
       const inSaved=Math.min(y,-delta,Math.max(0,-distance-delta));
       motion.covered+=inSaved;
+    }
+    if(motion.gate){
+      motion.remaining+=Math.max(0,-delta-y);
+      resumeHistoryButton(motion);
+      return;
     }
     if(earlier){
       // The triggering gesture owns its first batch. Additional input
@@ -4189,21 +4224,102 @@
   type Card=TurndeckArchive.QuestionCard;
   // Only the original button owns a click. Scroll events move the rail,
   // never complete a cancelled press or turn blank space into a selection.
-  let press:{row:HTMLButtonElement;pointer?:number;cancelled?:boolean}|undefined;
+  type Press={row:HTMLButtonElement;pointer?:number;dirty:boolean;cancelled?:boolean;text?:MutationObserver};
+  let press:Press|undefined,keyPress:Press|undefined;
+  function pressedTurn(row:HTMLButtonElement){
+    const card=rows.get(row.dataset.tdTurn||'');
+    return card&&card.row===row?turns[card.index]:undefined;
+  }
+  function beginPress(previous:Press|undefined,row:Element|null,pointer?:number){
+    previous?.text?.disconnect();
+    if(!(row instanceof HTMLButtonElement)||!row.matches('.turn,.saved-question'))return;
+    const held:Press={row,pointer,dirty:!!refreshFrame};
+    const turn=pressedTurn(row);
+    if(turn){
+      // Keep old text only for the held prompt, never for streaming output.
+      held.text=new MutationObserver(records=>{
+        for(const r of records){
+          const value=r.target.nodeValue;
+          if(value&&value!==r.oldValue&&turn.question.includes(value)&&
+             !r.target.parentElement?.closest('button,[aria-hidden="true"],[hidden],.hidden'))held.cancelled=true;
+        }
+      });
+      held.text.observe(turn.user,{subtree:true,characterData:true,characterDataOldValue:true});
+    }
+    return held;
+  }
+  function inspectPress(held:Press,node:Element,record:MutationRecord,batch:MutationRecord[]){
+    if(held.cancelled)return;
+    const turn=pressedTurn(held.row);
+    if(!turn)return;
+    const user=turn.user.contains(node),reply=turn.answers.some(el=>el.contains(node));
+    if(!user&&!reply){
+      if(record.type==='attributes'&&node.contains(turn.user))held.dirty=true;
+      return;
+    }
+    held.dirty=true;
+    // A→B→A can finish in one batch. Only invalidate an ID bound to
+    // this question or answer, never an adjacent turn or a new token.
+    const bound=user?turn.promptId:turn.replyId;
+    const item=record.addedNodes[0];
+    if(item&&!item.isConnected&&!record.previousSibling&&!record.nextSibling&&record.addedNodes.length===1){
+      // A whole intermediate replacement may already be detached.
+      if(user&&item instanceof Text&&node.textContent===turn.question&&item.data.trim()&&item.data!==turn.question)
+        held.cancelled=true;
+      if(item instanceof HTMLElement&&bound&&item.dataset.messageId&&item.dataset.messageId!==bound&&
+         (user?node===turn.user&&item.dataset.messageAuthorRole==='user':
+           node===turn.assistant?.parentElement&&item.dataset.messageAuthorRole==='assistant'))held.cancelled=true;
+    }
+    const {attributeName:attr,oldValue:old}=record;
+    if(!attr||!['data-message-id','data-turn-id','data-accepted-prompt-id','data-dil-message-id','data-transcript-key'].includes(attr))return;
+    const id=node.getAttribute(attr);
+    if(id===old)return;
+    const prefix=reply&&(attr==='data-dil-message-id'||attr==='data-transcript-key')?turn.id+'/':'';
+    if(old&&bound===prefix+old||id&&bound===prefix+id&&
+       (old!==null||batch.some(r=>r.target===node&&r.attributeName===attr&&r.oldValue===id)))held.cancelled=true;
+  }
+  function stalePress(row:HTMLButtonElement,held?:Press){
+    if(held?.row!==row)held=undefined;
+    if(held?.cancelled)return true;
+    if(!refreshFrame)return false;
+    // A release can edit the question before the scheduled refresh.
+    // Reuse the native parser only when this binding may have changed.
+    const prior=pressedTurn(row);
+    if(!prior||held&&!held.dirty&&prior.user.isConnected&&prior.answers.every(el=>el.isConnected))return false;
+    const next=main&&collect(main).find(t=>t.id===prior.id);
+    return !next||!!revision(prior,next);
+  }
   function ownedRow(event:Event){
     return event.target instanceof Element?event.target.closest<HTMLButtonElement>('button.turn,button.saved-question'):null;
   }
   nav.addEventListener('pointerdown',e=>{
     if(!e.isTrusted||e.button!==0)return;
-    const row=ownedRow(e);press=row?{row,pointer:e.pointerId}:undefined;
+    press=beginPress(press,ownedRow(e),e.pointerId);
   },true);
   nav.addEventListener('pointercancel',e=>{
-    if(press&&press.pointer===e.pointerId)press.cancelled=true;
+    if(press&&press.pointer===e.pointerId){press.cancelled=true;press.text?.disconnect()}
   },true);
+  // A drag out of a button or a focus change need not generate click.
+  // Let the native activation finish first, then release the old observer.
+  window.addEventListener('pointerup',e=>{
+    const held=press;
+    if(e.isTrusted&&held&&held.pointer===e.pointerId)window.setTimeout(()=>{
+      if(press===held){held.text?.disconnect();press=undefined}
+    },0);
+  },{...listen,capture:true});
+  window.addEventListener('keyup',e=>{
+    const held=keyPress;
+    if(e.isTrusted&&held&&(e.key===' '||e.key==='Enter'))window.setTimeout(()=>{
+      if(keyPress===held){held.text?.disconnect();keyPress=undefined}
+    },0);
+  },{...listen,capture:true});
   nav.addEventListener('click',e=>{
-    if(!e.isTrusted||!press||press.row!==ownedRow(e))return;
-    const held=press;press=undefined;
-    if(held.cancelled&&(held.pointer===undefined?e.detail===0:e.detail>0)){
+    if(!e.isTrusted)return;
+    const row=ownedRow(e),held=e.detail?press:keyPress;
+    if(!row)return;
+    held?.text?.disconnect();
+    if(e.detail)press=undefined;else keyPress=undefined;
+    if(stalePress(row,held)){
       e.preventDefault();e.stopPropagation();
     }
   },true);
@@ -4268,8 +4384,11 @@
       const full=!card.classList.contains('full');
       const box=nav.getBoundingClientRect();
       setExpanded(item,full);
-      paintMatch(item);saved?.resize();
+      paintMatch(item);
       card.classList.toggle('tall',full&&card.offsetHeight>nav.clientHeight-16);
+      // Measure the final padding. Collapsing may expose more rows
+      // without changing scrollTop or triggering a scroll event.
+      if(saved){saved.resize();archive.ensureVisible()}
       const after=card.getBoundingClientRect();
       // Only the chevron animates. Keep both the disclosure and adjacent click targets
       // in their final, non-overlapping boxes from the first frame.
@@ -4416,10 +4535,18 @@
     const ids=prefix?undefined:new Set(turns.map(turn=>turn.id));
     // Older messages may be loaded above the viewport. Anchor to the list the
     // user is browsing, even if the selected answer is now far offscreen.
-    let anchor: {card: El; top: number}|undefined;
+    let anchor: {card: El; top?: number}|undefined;
     if(prefix&&panelOpen&&!archive.prefix){
-      const card=nav.scrollTop?listAnchor()?.card:rows.get(turns[prefix]?.id)?.card;
-      if(card?.parentElement===nav&&!card.hidden)anchor={card,top:card.getBoundingClientRect().top};
+      const first=rows.get(turns[prefix].id)?.card;
+      // With no other leading content the two first-card tops give the
+      // exact inserted height. Read both after the write, never force a
+      // layout of the native batch just to sample the old rail at zero.
+      if(older.hidden&&first&&first===nav.firstElementChild&&!first.hidden&&historyOffset.get(nav)===0)
+        anchor={card:first};
+      else{
+        const card=nav.scrollTop?listAnchor()?.card:first;
+        if(card?.parentElement===nav&&!card.hidden)anchor={card,top:card.getBoundingClientRect().top};
+      }
     }
     if(!anchor&&panelOpen && rows.size && turns[0]?.id!==$('.turn',nav)?.dataset.tdTurn){
       const top=nav.getBoundingClientRect().top;
@@ -4474,13 +4601,16 @@
     if(prepend)nav.insertBefore(prepend,nav.children[archive.prefix]||null);
     const title=turns.find(x=>x.id===selected)?.question??'';
     if(pickText.textContent!==title)pickText.textContent=title;
-    if(remeasure)measureCards();
+    // A verified prepend cannot change the clipping of an old question.
+    // Width changes still invalidate the whole rail via the resize observer.
+    if(remeasure)measureCards(false,prefix?added.map(t=>rows.get(t.id)!):undefined);
     if(query.value.trim())updateSearch();
     if(anchor && !anchor.card.hidden){
-      nav.scrollTop+=anchor.card.getBoundingClientRect().top-anchor.top;
+      const top=anchor.top??nav.firstElementChild!.getBoundingClientRect().top;
+      nav.scrollTop+=anchor.card.getBoundingClientRect().top-top;
       // Removing a native load affordance also changes the top of the rail.
       if(!older.hidden&&!query.value.trim()&&nav.scrollTop>older.offsetHeight+2){
-        syncHistory();nav.scrollTop+=anchor.card.getBoundingClientRect().top-anchor.top;
+        syncHistory();nav.scrollTop+=anchor.card.getBoundingClientRect().top-top;
       }
     }
     if(focus)revealSelected();
@@ -5434,7 +5564,8 @@
 
   function closeReader(focus:boolean) {
     if(archive.showing&&placeTimer)storePlace();
-    archive.reset();press=undefined;lastWheel=-Infinity;
+    press?.text?.disconnect();keyPress?.text?.disconnect();
+    archive.reset();press=keyPress=undefined;lastWheel=-Infinity;
     stopResize?.();
     lastUp=0;lastRetry=-Infinity;retryControl=false;
     endEarlier();cancelHistoryIntent();historyLatency=110;offscreen=tailProbe=undefined;browsingHistory=false;
@@ -5884,6 +6015,7 @@
       }
       resolveTarget();publishWhenReady();syncNative();
       continueHistory(loadedPage);
+      if(historyMotion?.gate)resumeHistoryButton(historyMotion);
       // A resize can suspend and reopen the reader with only a short
       // prefix. No previous tail is available for comparison in that case.
       // Each view gets one probe. A failed probe alone cannot trigger a retry.
@@ -6027,7 +6159,13 @@
       const node=record.target instanceof Element?record.target:record.target.parentElement;
       if(!node)continue;
       if(earlier&&node.closest(selector))earlier.touched=true;
+      if(record.attributeName==='data-rate-limited'&&node===main&&
+         (record.oldValue==='true'||main.dataset.rateLimited==='true'))cancelHistoryIntent();
+      if((record.attributeName==='data-rate-limited'||record.attributeName==='data-loading')&&
+         node!==main&&!node.matches(TurndeckComposer.historySelector))continue;
       const attr=record.attributeName;
+      if(press)inspectPress(press,node,record,records);
+      if(keyPress)inspectPress(keyPress,node,record,records);
       if(active&&(record.type==='characterData'||attr==='hidden'||attr==='aria-hidden')&&
          scroller?.contains(node)&&!node.closest(selector)&&node.parentElement?.querySelector('button')&&
          !node.querySelector(selector)&&turns[0]?.user.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_PRECEDING)
@@ -6203,8 +6341,8 @@
   function observePage(){
     observer.observe(watchedBody,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
       attributeFilter:[...archiveKeys,'contenteditable','readonly','aria-readonly','inert','role','form','aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
-        'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
-        'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','data-virtualized-turns-below','data-talvt-turn-state','hidden','aria-hidden','style','class','data-conversation-id','data-conversation','data-load-earlier']});
+        'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-dil-message-id','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
+        'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','data-virtualized-turns-below','data-talvt-turn-state','hidden','aria-hidden','style','class','data-conversation-id','data-conversation','data-load-earlier','data-rate-limited','data-loading']});
     if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
     observer.observe(html,{childList:true,attributes:true,attributeOldValue:true,attributeFilter:[...archiveKeys,'class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});
   }

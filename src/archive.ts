@@ -9,7 +9,6 @@ namespace TurndeckArchive {
   export type QuestionCard={
     card:HTMLElement;row:HTMLButtonElement;heading:HTMLElement;expand:HTMLButtonElement;
     index:number;question:string;hits:[number,number][];preview?:[number,number];measured:number;
-    neighbor?:(index:number)=>string|undefined;
   };
   type Hooks={
     make:(id:string,index:number,select:()=>void,resize:()=>void)=>QuestionCard;
@@ -214,9 +213,13 @@ namespace TurndeckArchive {
     function paint(selected:string,ahead:number,query?:RegExp){
       if(!box.isConnected||!items.length||!nav.clientWidth)return;
       const view=nav.getBoundingClientRect(),y=view.top-box.getBoundingClientRect().top;
-      const from=Math.max(0,at(y-view.height)-3);
-      const to=Math.min(items.length,at(y+2*view.height)+4);
       const first=Math.max(0,at(y)),end=Math.min(items.length,at(y+view.height)+1);
+      // Keep a covered viewport on the same set of real buttons. Refill
+      // a screen at once as either edge reaches the three-row margin.
+      const covered=first<end&&(!mountedFrom||mountedFrom+3<=first)&&
+        (mountedTo===items.length||end+3<=mountedTo);
+      const from=covered?mountedFrom:Math.max(0,at(y-view.height)-3);
+      const to=covered?mountedTo:Math.min(items.length,at(y+2*view.height)+4);
       // Visible rows first. A fast flick looks further ahead, never
       // through the intervening rows of a jump. Repaint drops old work.
       if(first<=end){
@@ -229,7 +232,17 @@ namespace TurndeckArchive {
         }
       }
       const keep=new Map<string,Cell>(),measure:Cell[]=[],match=query&&new RegExp(query.source,'iu');
-      for(let i=from;i<to;i++){
+      // A quick round trip must not detach the keyboard target. Preserve
+      // at most its own card, never the intervening pages or a stale binding.
+      const active=(nav.getRootNode() as ShadowRoot).activeElement;
+      let pin=-1;
+      if(box.contains(active))for(const {view,item} of buttons.values()){
+        if(view.card.contains(active)&&items[view.index]?.version===item.version){pin=view.index;break}
+      }
+      if(pin>=0&&pin<from)mount(pin);
+      for(let i=from;i<to;i++)mount(i);
+      if(pin>=to)mount(pin);
+      function mount(i:number){
         const item=items[i],pressed=item.prompt===selected;
         let cell=buttons.get(item.prompt);
         if(cell?.item.version!==item.version){
@@ -239,7 +252,6 @@ namespace TurndeckArchive {
             fit([{view,item}]);
           });
           view.question=view.heading.textContent=item.question;
-          view.neighbor=j=>items[j]?.question;
           if(expanded.has(item.version))h.expand(view,true);
           view.row.title=item.question;
           view.row.onfocus=view.row.onpointerenter=()=>focus(item);
@@ -288,6 +300,7 @@ namespace TurndeckArchive {
       const prior=step,w=width,y=nav.getBoundingClientRect().top-box.getBoundingClientRect().top;
       const anchor=Math.max(0,at(y)),before=top(anchor);
       geometry();
+      mountedFrom=mountedTo=0;
       if(width===w&&step===prior)return;
       heights.clear();sums.fill(0);
       for(const {view} of buttons.values())view.measured=0;
@@ -425,6 +438,9 @@ namespace TurndeckArchive {
       if(current)return current;
       const epoch=token;
       const req=request('get',{...ref(m),preview:true}).then(async value=>{
+        // A transient point failure says nothing about the original
+        // viewport read. Leave that verified result eligible for selection.
+        if(epoch===token&&transient(value))return loads.get(m.version);
         const row=await matches(m,value?.item);
         if(!row||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
         putHot(row);return row;

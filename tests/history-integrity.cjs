@@ -218,6 +218,49 @@ async function transient(dir,errors){
   }finally{await ctx.close()}
 }
 
+// The worker has already read the real viewport, but the faster point
+// request fails before that viewport reaches the reader.
+async function interrupted(p,sw){
+  const {root,nav,hit,check}=reader(p);
+  const seen=async field=>assert.ok(await sw.evaluate(async field=>{
+    const end=Date.now()+4000;
+    while(!self.reads[field]&&Date.now()<end)await new Promise(done=>setTimeout(done,20));
+    return self.reads[field];
+  },field),'Missing '+field);
+  for(const [n,mode] of [[252,'storage'],[362,'change'],[126,'denied'],[52,'revoke']]){
+    await sw.evaluate(({id,mode})=>{
+      const read=historyStore.content,log=self.reads={window:0,point:0};
+      const held=new Promise(done=>self.releaseRead=()=>{historyStore.content=read;done()});
+      historyStore.content=async m=>{
+        if(m.action!=='get'||![m,...m.near??[]].some(r=>r.prompt===id))return read(m);
+        if(!m.near){log.point++;return {ok:false,error:mode==='denied'?'denied':'storage'}}
+        const result=await read(m);
+        if(result.rows?.some(r=>r.prompt===id))log.window++;
+        await held;
+        return result;
+      };
+    },{id:'p'+n,mode});
+    await centerShort(nav,n);
+    await seen('window');await hit(n);await seen('point');
+    await p.waitForTimeout(80);
+    assert.equal(await root.locator('.saved-answer[aria-busy=true]').count(),mode==='denied'?0:1,mode);
+    if(mode==='change'){await hit(n+1);await check(n+1)}
+    if(mode==='revoke'){
+      await p.evaluate(()=>document.documentElement.dataset.workspaceId='workspace-2');
+      await nav.locator('.saved-question').first().waitFor({state:'detached'});
+    }
+    const reads=await sw.evaluate(()=>{self.releaseRead();return self.reads});
+    assert.deepEqual(reads,{window:1,point:1});
+    await p.waitForTimeout(120);
+    if(mode==='storage')await check(n);
+    if(mode==='change')await check(n+1);
+    if(mode==='denied')assert.equal(await root.locator('.saved-answer').getAttribute('data-prompt'),'p363');
+    if(mode==='revoke')assert.equal(await root.locator('.saved-answer[data-prompt],.saved-question,.saved-answer[aria-label]').count(),0);
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+  }
+  console.log('PASS · transient point error, later choice, denial and workspace change with a verified window in flight');
+}
+
 async function restart(dir,errors){
   const ctx=await launch(dir);
   try{
@@ -231,6 +274,7 @@ async function restart(dir,errors){
     assert.equal(await p.locator('#thread-list section').count(),2*tail);
     assert.equal(await p.locator('#thread-list [data-message-id="a503"],#thread-list [data-message-id="a504"]').count(),0);
     console.log('PASS · repaired, retried and neighbouring answers and unsent draft survived full browser restart');
+    await interrupted(p,ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js')));
   }finally{await ctx.close()}
 }
 

@@ -27,14 +27,14 @@ async function options(ctx){
   return p;
 }
 const status=p=>p.evaluate(()=>chrome.runtime.sendMessage({op:'history',action:'status'}));
-function install({first,total,resuming=false}){
+function install({first,total,resuming=false,long}){
   document.addEventListener('DOMContentLoaded',()=>{
     const list=document.getElementById('thread-list');
     list.replaceChildren();
     // On the second visit these are the *only* nodes created. The site has
     // neither the other 504 answers nor a pagination callback that could supply them.
     for(let n=first;n<=total;n++){
-      const question=append('user',n<3?'相同的问题':'问题 '+n);
+      const question=append('user',n===long?'长问题展开和收起后仍可连续阅读。'.repeat(180):n<3?'相同的问题':'问题 '+n);
       const answer=append('assistant','');
       question.parentElement.dataset.messageId='p'+n;
       answer.parentElement.dataset.messageId='a'+n;
@@ -112,10 +112,10 @@ function install({first,total,resuming=false}){
     },{capture:true,passive:true});
   },{once:true});
 }
-async function chat(ctx,first,errors){
+async function chat(ctx,first,errors,long){
   const p=await ctx.newPage();
   p.on('pageerror',e=>errors.push(e.message));
-  await p.addInitScript(install,{first,total});
+  await p.addInitScript(install,{first,total,long});
   await p.goto(url);
   await require('./enter.cjs')(p.locator('#turndeck-root .entry'));
   await p.waitForFunction(()=>probe.native>0);
@@ -131,7 +131,7 @@ function centerShort(nav,n,count=total-tail){
     return [probe.clicks.length,at];
   },{n,count});
 }
-async function populate(dir,errors,bookmark=false,draft){
+async function populate(dir,errors,bookmark=false,draft,long){
   const ctx=await launch(dir);
   try{
     const settings=await options(ctx);
@@ -141,7 +141,7 @@ async function populate(dir,errors,bookmark=false,draft){
     await settings.locator('#confirm').click();
     await settings.locator('#historySettings:enabled').waitFor();
     assert.equal((await status(settings)).mode,'forever');
-    const p=await chat(ctx,1,errors);
+    const p=await chat(ctx,1,errors,long);
     const deadline=Date.now()+45000;
     let stored=await status(settings);
     while(stored.count<total&&Date.now()<deadline){
@@ -324,6 +324,31 @@ async function reopen(dir,errors,clearCopies=false){
     await nav.locator('[data-saved-start]').waitFor({state:'attached'});
     await nav.evaluate(n=>n.scrollTop=0);
     await read(1);
+    // A virtualized round trip must preserve the original focused button.
+    // Pressing a locator here would silently focus its replacement.
+    const second=await nav.locator('[data-saved-prompt=p2]').elementHandle();
+    await second.focus();
+    for(const n of [252,1]){
+      await centerShort(nav,n);
+      await nav.locator('[data-saved-prompt=p'+n+']').waitFor({state:'attached'});
+      if(n===252)assert.ok(await nav.evaluate(async rail=>{
+        const list=rail.querySelector('[data-saved-start]'),before=[...list.children];
+        const y=rail.scrollTop,d=rail.clientHeight/3;
+        for(const top of [y+d,y-d,y]){
+          rail.scrollTop=top;
+          await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+          if(before.length!==list.children.length||before.some((c,i)=>c!==list.children[i]))return false;
+        }
+        return true;
+      }),'A short reversal recycled covered questions');
+      assert.ok(await second.evaluate(b=>b.isConnected&&b.getRootNode().activeElement===b));
+      const ids=await nav.locator('.saved-question').evaluateAll(rows=>rows.map(b=>Number(b.dataset.savedPrompt.slice(1))));
+      assert.ok(ids.length<80&&ids.every((id,i)=>!i||ids[i-1]<id));
+    }
+    await p.keyboard.press('Enter');
+    await root.locator('.saved-answer[data-prompt=p2] p').waitFor();
+    assert.equal(await root.locator('.saved-answer p').first().innerText(),'回答 2');
+    await second.dispose();
     // An account change must hide the previous owner's private copy before
     // any further click, even though the same URL and DOM are still present.
     await p.evaluate(async()=>{
@@ -336,6 +361,28 @@ async function reopen(dir,errors,clearCopies=false){
     console.log('PASS · identity change quarantined the open answer and question list');
   }finally{await ctx.close()}
 }
+async function collapseLong(nav){
+  const disclosure=nav.locator('[data-saved-prompt=p252]+.expand');
+  await disclosure.click();
+  const expanded=await nav.evaluate(rail=>{
+    const rect=n=>rail.querySelector('[data-saved-prompt=p'+n+']').getBoundingClientRect();
+    const box=rect(252);
+    return {tall:box.height>2*rail.clientHeight,top:rail.scrollTop+box.top-rail.getBoundingClientRect().top-12,
+      gap:rect(253).top-box.bottom,normal:rect(254).top-rect(253).bottom};
+  });
+  assert.ok(expanded.tall&&Math.abs(expanded.gap-expanded.normal)<1,'Wrong height after expansion');
+  await nav.evaluate(rail=>rail.scrollTop=0);
+  await nav.locator('[data-saved-prompt=p1]').waitFor({state:'attached'});
+  await nav.evaluate((rail,top)=>rail.scrollTop=top,expanded.top);
+  await nav.locator('[data-saved-prompt=p253]').waitFor({state:'attached'});
+  const before=await nav.evaluate(rail=>rail.scrollTop);
+  await disclosure.click();
+  assert.ok(await nav.evaluate((rail,before)=>{
+    const view=rail.getBoundingClientRect(),r=rail.querySelector('[data-saved-prompt=p260]')?.getBoundingClientRect();
+    return r&&r.top>view.top&&r.bottom<view.bottom&&Math.abs(rail.scrollTop-before)<1;
+  },before),'A stationary collapse left a gap in the viewport');
+}
+
 async function refreshNative(dir,errors,overlap=false){
   const ctx=await launch(dir);
   try{
@@ -382,6 +429,9 @@ async function refreshNative(dir,errors,overlap=false){
       assert.equal(await root.locator('.saved-answer p').innerText(),'回答 252');
       assert.equal(await draft.inputValue(),'正文更新时保留');
       assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+      await collapseLong(root.locator('nav'));
+      assert.equal(await root.locator('.saved-answer p').innerText(),'回答 252');
+      assert.equal(await draft.inputValue(),'正文更新时保留');
       console.log('PASS · native handoff of previous answer does not cancel latest selection');
       return;
     }
@@ -403,7 +453,7 @@ async function main(){
     // The first run persists a revised 504. Start the second from the
     // exact same old body so a stale version cannot make the race pass.
     const fresh=path.join(dir,'separate-profile');
-    await populate(fresh,errors);
+    await populate(fresh,errors,false,undefined,252);
     await refreshNative(fresh,errors,true);
     assert.deepEqual(errors,[]);
   }finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})}

@@ -195,6 +195,82 @@ module.exports=check=>{
       assert.equal(await d.inputValue(),'保留原稿');assert.deepEqual(await sent(),[]);
     }
   });
+  for(const mode of ['reply','prompt','space','enter','touch','same-batch','dil','stream','unrelated',
+      'remove-id','prompt-back','prompt-text','same-text','reply-back','stream-redraw']){
+    check('I157-history-rebind-at-release-'+mode,async({p,r,d,open,sent})=>{
+      await p.addInitScript(mode=>document.addEventListener('DOMContentLoaded',()=>{
+        list.replaceChildren();
+        for(let n=1;n<=5;n++){append('user','问题 '+n);append('assistant','回答 '+n)}
+        if(mode==='dil'){
+          const g=document.createElement('div');g.dataset.turnTranscript='';
+          g.innerHTML='<div data-transcript-key="q"><div data-accepted-prompt-id="p"><div data-user-message-bubble>问题 1</div></div></div>'+
+            '<div data-transcript-key="a"><div data-chatgpt-assistant-response data-dil-message-id="v1">回答 1</div></div>';
+          list.children[0].remove();list.children[0].replaceWith(g);
+        }
+      },{once:true}),mode);
+      await open();
+      const nav=r.locator('nav'),first=nav.locator('.turn').first(),last=nav.locator('.turn').last();
+      await last.click();await d.fill('保留原稿');await first.focus();
+      // No frame between the host's last change and the native button click.
+      await p.evaluate(mode=>{
+        const event=mode==='space'?'keyup':mode==='enter'?'keydown':'pointerup';
+        window.addEventListener(event,()=>{
+          const q=list.children[0].firstChild,a=list.children[1].firstChild;
+          if(mode==='dil')list.querySelector('[data-dil-message-id]').dataset.dilMessageId='v2';
+          else if(mode==='stream')a.firstChild.append(' 后续');
+          else if(mode==='unrelated')list.children[5].firstChild.dataset.messageId='other';
+          else if(mode==='prompt')q.firstChild.textContent='编辑后';
+          else if(mode==='prompt-text'||mode==='same-text'){
+            const text=q.firstChild.firstChild,saved=text.data;
+            text.data=mode==='prompt-text'?'暂时改变':saved;text.data=saved;
+          }else if(mode==='prompt-back'){
+            const saved=q.firstChild.textContent;
+            q.firstChild.textContent='暂时改变';q.firstChild.textContent=saved;
+          }else if(mode==='reply-back'||mode==='stream-redraw'){
+            const fresh=a.cloneNode(true);
+            if(mode==='reply-back')fresh.dataset.messageId='other';
+            else fresh.firstChild.append(' 后续');
+            a.replaceWith(fresh);
+            if(mode==='reply-back')fresh.replaceWith(a);
+          }else if(mode==='remove-id'){
+            const saved=a.dataset.messageId;
+            delete a.dataset.messageId;a.dataset.messageId=saved;
+          }else if(mode==='same-batch'){
+            const saved=a.dataset.messageId;
+            a.dataset.messageId='other';a.dataset.messageId=saved;
+          }else a.dataset.messageId='revised';
+        },{capture:true,once:true});
+      },mode);
+      if(mode==='space'||mode==='enter')await p.keyboard.press(mode==='space'?'Space':'Enter');
+      else if(mode==='touch'){
+        const session=await p.context().newCDPSession(p),b=await first.boundingBox();
+        await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:b.x+b.width/2,y:b.y+b.height/2}]});
+        await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+        await session.detach();
+      }else await first.click();
+      await frame(p);
+      const current=()=>nav.locator('.turn[aria-current=true]').innerText();
+      assert.equal(await current(),mode==='stream'||mode==='stream-redraw'||mode==='unrelated'||mode==='same-text'?'问题 1':'问题 5',mode);
+      await first.click();
+      assert.equal(await current(),mode==='prompt'?'编辑后':'问题 1');
+      assert.equal(await d.inputValue(),'保留原稿');assert.deepEqual(await sent(),[]);
+    });
+  }
+  check('I157-history-rebind-overlap',async({p,r,d,open,sent})=>{
+    await open();
+    const nav=r.locator('nav'),first=nav.locator('.turn').first(),last=nav.locator('.turn').last();
+    await last.click();await d.fill('保留原稿');
+    await first.hover();await p.mouse.down();
+    await p.evaluate(()=>{list.children[1].firstChild.dataset.messageId='new'});
+    await frame(p);
+    // A separate keyboard action cannot revive the stale pointer.
+    await last.press('Enter');
+    await p.mouse.up();await frame(p);
+    assert.equal(await first.getAttribute('aria-current'),'false');
+    await first.click();
+    assert.equal(await first.getAttribute('aria-current'),'true');
+    assert.equal(await d.inputValue(),'保留原稿');assert.deepEqual(await sent(),[]);
+  });
   check('I157-history-late-wheel',async({p,r,d,open,sent})=>{
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
       list.replaceChildren();
@@ -307,22 +383,29 @@ module.exports=check=>{
   // Delay the first batch until the subsequent input has actually arrived.
   // Extra upward motion at zero should survive that wait, but a single
   // probe, reverse gesture or explicit selection never walks the thread.
-  async function continuous(p,count){
-    const ctx=p.context(),worker=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
-    // The integration router blocks non-fixture pages. Deliver the same
-    // options event from the installed worker to this disposable tab only.
-    await p.bringToFront();
-    await worker.evaluate(async()=>{
-      const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
-      await chrome.tabs.sendMessage(tab.id,{op:'reader-options',mode:'continuous',draftLimit:3,
-        rememberReading:true,enter:'send',width:'standard',scale:100});
+  async function openContinuous(p,open,count){
+    // A default layout change must no longer switch an already open tab.
+    // Seed only this disposable profile, restore it even on a failed open.
+    const ctx=p.context(),worker=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'))||
+      await ctx.waitForEvent('serviceworker',w=>w.url().endsWith('/session.js'));
+    const saved=await worker.evaluate(async()=>{
+      const before=await chrome.storage.local.get('readerOptions');
+      await chrome.storage.local.set({readerOptions:{draftLimit:3,rememberReading:true,
+        ...before.readerOptions,mode:'continuous'}});
+      return before;
     });
-    await p.waitForFunction(n=>document.querySelectorAll('[data-td-answer]').length===n,count);
+    try{
+      await open();
+      await p.waitForFunction(n=>document.querySelectorAll('[data-td-answer]').length===n,count);
+    }finally{
+      await worker.evaluate(before=>Object.hasOwn(before,'readerOptions')?
+        chrome.storage.local.set(before):chrome.storage.local.remove('readerOptions'),saved);
+    }
   }
-  for(const mode of ['burst','short','reverse','leave','edit','horizontal','first','carry','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
+  for(const mode of ['burst','held','held-wheel','held-dual','held-late','held-idle','held-edit','held-rate','held-replace','short','reverse','leave','edit','horizontal','first','carry','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
     const initial=mode==='short'?2:45,reader=mode.startsWith('reader');
-    const several=mode==='burst'||mode==='short'||mode==='reader',exact=mode==='reader-exact';
-    await p.addInitScript(initial=>document.addEventListener('DOMContentLoaded',()=>{
+    const several=['burst','held','held-wheel','held-dual','held-late','short','reader'].includes(mode),exact=mode==='reader-exact';
+    await p.addInitScript(({initial,mode})=>document.addEventListener('DOMContentLoaded',()=>{
       const host=document.querySelector('#scroll'),older=[];
       list.replaceChildren();
       for(let i=1;i<=initial+30;i++){append('user','问题 '+i);append('assistant','回答 '+i)}
@@ -336,22 +419,35 @@ module.exports=check=>{
       host.addEventListener('wheel',event=>{
         if(event.isTrusted&&fixture.armed)fixture.distance-=event.deltaY;
       },{passive:true,capture:true});
-      host.addEventListener('scroll',()=>{
-        if(host.scrollTop||!fixture.armed)return;
+      const more=mode.startsWith('held')&&document.createElement('button');
+      function request(){
+        if(!fixture.armed)return;
         fixture.requests++;
-        if(fixture.release){fixture.overlap++;return}
+        if(fixture.release||more&&more.disabled){fixture.overlap++;return}
+        if(more)more.disabled=true;
         fixture.release=()=>{
           fixture.release=null;list.prepend(...older.splice(-3));
           if(!older.length)list.dataset.virtualizedTurnsAbove='false';
+          if(more&&fixture.requests>1)more.disabled=false;
         };
         if(fixture.requests>1&&!fixture.hold)setTimeout(fixture.release,55);
-      });
-    },{once:true}),initial);
-    await open();const nav=r.locator('nav'),cards=nav.locator('.turn');
-    // Start continuous reading at the first loaded answer. A setting
-    // change intentionally preserves the currently selected question.
+      }
+      if(more){
+        if(mode==='held-dual')list.dataset.virtualizedTurnsAbove='true';
+        more.type='button';more.dataset.loadEarlier='';more.textContent='加载更多';
+        more.onclick=request;document.querySelector('main').append(more);
+        fixture.unlock=()=>{
+          if(mode==='held-replace'){
+            const other=more.cloneNode(true);other.onclick=request;other.disabled=false;more.replaceWith(other);
+          }else more.disabled=false;
+        };
+      }else host.addEventListener('scroll',()=>{if(!host.scrollTop)request()});
+    },{once:true}),{initial,mode});
+    if(reader)await openContinuous(p,open,initial);else await open();
+    const nav=r.locator('nav'),cards=nav.locator('.turn');
+    // Start continuous reading at the first loaded answer.
     await (reader?cards.first():cards.last()).click();await d.fill('翻阅不影响编辑');
-    if(reader){await continuous(p,initial);await frame(p)}
+    if(reader)await frame(p);
     const region=reader?p.locator('#scroll'):nav;
     if(mode==='carry')await p.evaluate(()=>document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true');
     if(mode==='first')await region.evaluate(n=>{
@@ -406,7 +502,7 @@ module.exports=check=>{
       await p.mouse.wheel(0,-130);await wait(()=>!!fixture.release);
       if(exact){
         assert.ok(supplied>0);await p.mouse.wheel(0,-supplied);
-      }else for(let i=0;i<3;i++)await p.mouse.wheel(0,-170);
+      }else if(!['held-late','held-idle'].includes(mode))for(let i=0;i<3;i++)await p.mouse.wheel(0,-170);
       if(reader)await p.waitForFunction(target=>fixture.distance>=target-1,130+(exact?supplied:510));
       if(mode==='reverse')await p.mouse.wheel(0,110);
       if(mode==='leave'){
@@ -427,6 +523,24 @@ module.exports=check=>{
       });
     }
     if(mode!=='carry')await p.evaluate(()=>fixture.release());
+    if(mode.startsWith('held')){
+      // The site mounts a batch before its original button becomes usable.
+      // No extra wheel input, automatic retry or consent to a new control.
+      await cards.nth(initial+2).waitFor({state:'attached'});await frame(p);
+      assert.equal(await p.evaluate(()=>fixture.requests),1);
+      if(mode==='held-wheel'||mode==='held-late'){
+        await nav.evaluate(n=>n.addEventListener('wheel',e=>{if(e.isTrusted)fixture.extra=true},{once:true}));
+        await p.mouse.wheel(0,mode==='held-wheel'?-80:-540);await wait(()=>fixture.extra);
+        assert.equal(await p.evaluate(()=>fixture.requests),1);
+      }
+      if(mode==='held-edit')await p.keyboard.press('ArrowLeft');
+      if(mode==='held-rate'){
+        await p.evaluate(()=>document.querySelector('main').dataset.rateLimited='true');
+        await frame(p);
+        await p.evaluate(()=>delete document.querySelector('main').dataset.rateLimited);
+      }
+      await p.evaluate(()=>fixture.unlock());
+    }
     if(exact){
       // When the new page exactly consumes the extra wheel distance
       // the native request at zero must still own the next input.
@@ -703,8 +817,7 @@ module.exports=check=>{
       list.append(...rest);
       fixture.head=first;
     },{once:true}));
-    await open();await d.fill('连续阅读中');
-    await continuous(p,2);
+    await openContinuous(p,open,2);await d.fill('连续阅读中');
     await frame(p);
     const scroll=p.locator('#scroll');
     await scroll.evaluate(el=>el.scrollTop=0);await frame(p);

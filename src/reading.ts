@@ -18,6 +18,7 @@ namespace TurndeckReading {
     const range=atEnd&&scroll.scrollHeight<=scroll.clientHeight;
     if(range)scroll.setAttribute('data-td-range','');
     else if(atEnd&&y>0)scroll.scrollTop=Math.max(0,y-2);
+    let end:number;
     if(edge==='start'&&y===0){
       // Reaching zero must produce a real scroll event even when the reply
       // fits in one screen. Both writes happen before the next layout paint.
@@ -27,12 +28,16 @@ namespace TurndeckReading {
         scroll.scrollTop=2;
         if(!scroll.scrollTop)return;
         scroll.scrollTop=0;
+        end=scroll.scrollTop;
       }finally{if(short)scroll.removeAttribute('data-td-range')}
+    }else{
+      scroll.scrollTop=edge==='start'?0:scroll.scrollHeight;
+      end=scroll.scrollTop;
     }
-    scroll.scrollTop=edge==='start'?0:scroll.scrollHeight;
-    const end=scroll.scrollTop;
-    if(group)group.style.translate='0 '+(end-y)+'px';
-    const owned=group?.style.translate;
+    // At zero only the native event is needed. A zero translation would
+    // create a new containing block and invalidate layout for no movement.
+    if(group&&end!==y)group.style.translate='0 '+(end-y)+'px';
+    const owned=end!==y&&group?.style.translate;
     let closed=false;
     // For a hidden prefix the scroll event itself proves that the native
     // boundary was reached. Release the borrowed offset after dispatch,
@@ -46,9 +51,9 @@ namespace TurndeckReading {
       if(closed)return;
       closed=true;clearTimeout(timer);cancelAnimationFrame(frame);
       scroll.removeEventListener('scroll',reached);
-      if(group&&group.style.translate===owned)group.style.removeProperty('translate');
+      if(owned&&group&&group.style.translate===owned)group.style.removeProperty('translate');
       if(range)scroll.removeAttribute('data-td-range');
-      if(scroll.scrollTop===end)scroll.scrollTop=y;
+      if(end!==y&&scroll.scrollTop===end)scroll.scrollTop=y;
       done();
     }
     const timer=window.setTimeout(restore,250);
