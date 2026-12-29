@@ -2,7 +2,6 @@
 // three disposable profiles. Only the synthetic 24-pair tail exists on return.
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {launch,install,url,populate,tail,total}=require('./history-archive.cjs');
 const {matchInputs,confirmed,hit}=require('./history-pace.cjs');
 const {trace}=require('./history-burst.cjs');
 
@@ -33,6 +32,12 @@ function observe(nav){
     }
     events.push(event);
   },{capture:true,passive:true});
+  window.addEventListener('click',e=>{
+    const input=events.at(-1);
+    if(!e.isTrusted||input?.kind!=='click'||input.source!==e.timeStamp)return;
+    input.handled=performance.now();
+    input.atReturn=!pane.hidden&&!pane.hasAttribute('aria-busy')?Number(pane.dataset.prompt?.slice(1))||0:0;
+  });
   function sample(){
     const p=!pane.hidden&&pane.querySelector('p'),prompt=Number(pane.dataset.prompt?.slice(1))||0;
     const selected=nav.querySelectorAll('.saved-question[aria-pressed=true]');
@@ -67,7 +72,13 @@ function report(steps,{events,frames}){
     // fails the planned deadline, but wasn't preempted by the next click.
     const superseded=!!(visible&&replacement&&hit(replacement,next.target)&&!confirmed(frames,readable,input.at,limit));
     if(!next)last=shown;
-    return {target:s.target,actual:input?.id??0,top:input?.top,miss:!valid,superseded,
+    // Explain a failure without giving credit for a single frame,
+    // a synchronous DOM change or a late replacement.
+    const samples=input?frames.filter(f=>f.at>=input.at&&f.at<until):[];
+    const lateWheels=input?events.filter(e=>e.kind==='wheel'&&e.source<input.source&&e.at>input.at).length:0;
+    return {lateWheels,opportunities:samples.length,correctFrames:samples.filter(readable).length,
+      handlerMs:ms(input?.handled-input?.at),dispatchMs:ms(input?.at-input?.source),atReturn:input?.atReturn,
+      target:s.target,actual:input?.id??0,top:input?.top,miss:!valid,superseded,
       plannedMs:ms(s.at),receivedMs:ms(input?.source-start),slow:!!shown&&shown.at-input.source>50,
       firstFrameMs:visible?ms(visible.at-input.source):null,readableMs:shown?ms(shown.at-input.source):null};
   });
@@ -79,6 +90,7 @@ function report(steps,{events,frames}){
 }
 
 async function run(factor){
+  const {launch,install,url,populate,tail,total}=require('./history-archive.cjs');
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-replay-')),errors=[];
   const result={factor,errors};
   let ctx;
@@ -160,4 +172,5 @@ async function main(){
     if(!result.ok)process.exitCode=1;
   }
 }
+module.exports={report};
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});

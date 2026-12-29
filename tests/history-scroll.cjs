@@ -9,7 +9,7 @@ module.exports=check=>{
     await p.mouse.move(b.x+b.width*.45,b.y+b.height*.4);
     await p.mouse.wheel(0,-4000);
   };
-  for(const mode of ['long','short','immediate','button','stalled','choice','wrapper','shift','keyboard']){
+  for(const mode of ['long','short','immediate','button','stalled','choice','wrapper','shift','keyboard','mixed']){
     check('I157-history-scroll-'+mode,async({p,r,d,open,sent,wait})=>{
       const short=mode==='short',initial=short?2:24,pages=mode==='long'?4:1,batch=6;
       const total=initial+batch*pages;
@@ -46,6 +46,15 @@ module.exports=check=>{
             if(mode==='shift'){
               fixture.tail=Array.from(list.children).slice(-batch);
               for(const el of fixture.tail)el.remove();
+            }
+            if(mode==='mixed'){
+              // A same-delivery revision of a previously mounted answer
+              // invalidates the pure prepend, including the old row text.
+              const old=list.firstElementChild;
+              old.querySelector('.whitespace-pre-wrap').textContent='同批修正的问题';
+              const reply=old.querySelector('[data-message-author-role=assistant]');
+              reply.dataset.messageId='same-batch-revision';
+              reply.querySelector('.markdown').textContent='同批修正的回答';
             }
             list.prepend(...older.splice(-batch));
           };
@@ -137,7 +146,12 @@ module.exports=check=>{
           ['正在修改的草稿',1,4,'backward']);
         assert.deepEqual(await sent(),[]);
       }
-      if(mode==='long'||mode==='wrapper'){
+      if(mode==='mixed'){
+        assert.equal(await cards.nth(batch).textContent(),'同批修正的问题');
+        await cards.nth(batch).click();
+        assert.equal(await p.locator('[data-td-answer]:visible .markdown').textContent(),'同批修正的回答');
+      }
+      if(mode==='long'||mode==='wrapper'||mode==='mixed'){
         // Verify the oldest page is actionable, then return to the original line.
         await cards.first().click();
         assert.equal(await p.locator('[data-td-answer]:visible .markdown').textContent(),'回答 1');
@@ -147,6 +161,67 @@ module.exports=check=>{
       }
     });
   }
+  check('I157-history-rebind-during-press',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      list.replaceChildren();
+      for(let n=1;n<=5;n++){append('user','问题 '+n);append('assistant','回答 '+n)}
+    },{once:true}));
+    await open();
+    const nav=r.locator('nav'),first=nav.locator('.turn').first(),last=nav.locator('.turn').last();
+    await last.click();await d.fill('保留原稿');
+    for(const mode of ['edit','reply','space','roundtrip','unrelated']){
+      await last.click();
+      const key=mode==='space';
+      if(key){await first.focus();await p.keyboard.down('Space')}
+      else {await first.hover();await p.mouse.down()}
+      await p.evaluate(mode=>{
+        const q=list.children[0].firstChild,a=list.children[1].firstChild;
+        if(mode==='edit')q.firstChild.textContent='问题 甲';
+        else if(mode==='unrelated')list.children[6].firstChild.firstChild.textContent='问题 乙';
+        else {a.dataset.messageId='revised-'+mode;a.firstChild.textContent='修订 '+mode}
+      },mode);
+      await frame(p);
+      if(mode==='roundtrip'){
+        await p.evaluate(()=>{list.children[1].firstChild.dataset.messageId='revised-space'});
+        await frame(p);
+      }
+      if(key)await p.keyboard.up('Space');else await p.mouse.up();
+      await frame(p);
+      const current=()=>nav.locator('.turn[aria-current=true]').innerText();
+      assert.equal(await current(),mode==='unrelated'?'问题 甲':'问题 5',mode);
+      // No quarantine interval. A fresh action on the new version works immediately.
+      if(key)await first.press('Enter');else await first.click();
+      assert.equal(await current(),'问题 甲');
+      assert.equal(await d.inputValue(),'保留原稿');assert.deepEqual(await sent(),[]);
+    }
+  });
+  check('I157-history-late-wheel',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      list.replaceChildren();
+      for(let n=1;n<=40;n++){append('user','问题 '+n);append('assistant','回答 '+n)}
+      const b=document.createElement('button');b.dataset.loadEarlier='';b.textContent='加载更多';
+      fixture.loads=0;b.onclick=()=>fixture.loads++;document.querySelector('main').append(b);
+    },{once:true}));
+    await open();
+    const nav=r.locator('nav'),cards=nav.locator('.turn');
+    await cards.last().click();await d.fill('保留原稿');
+    await nav.evaluate(n=>n.scrollTop=680);await frame(p);
+    const client=await p.context().newCDPSession(p),box=await nav.boundingBox();
+    const wheel=timestamp=>client.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:box.x+60,
+      y:box.y+90,deltaX:0,deltaY:-180,timestamp});
+    const previous=await p.evaluate(()=>Date.now()/1000);
+    await cards.nth(16).click();
+    assert.equal(await nav.evaluate(n=>n.scrollTop),680);
+    // Force reversed dispatch with real inputs, without relying on a slow frame.
+    await wheel(previous);await frame(p);
+    assert.equal(await nav.evaluate(n=>n.scrollTop),500);
+    assert.equal(await p.evaluate(()=>fixture.loads),0);
+    await wheel();await frame(p);
+    assert.equal(await nav.evaluate(n=>n.scrollTop),320);
+    assert.equal(await p.evaluate(()=>fixture.loads),1);
+    assert.equal(await nav.locator('.turn[aria-current=true]').innerText(),'问题 17');
+    assert.equal(await d.inputValue(),'保留原稿');assert.deepEqual(await sent(),[]);
+  });
   check('I157-history-stationary-release',async({p,r,d,open,sent})=>{
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
       list.replaceChildren();

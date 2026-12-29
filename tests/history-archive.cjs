@@ -192,7 +192,23 @@ async function reopen(dir,errors,clearCopies=false){
     assert.equal(await first.locator('img,[href*="private"]').count(),0);
     assert.equal(await first.locator('.saved-omission').count(),1);
     assert.equal(await first.locator('button').count(),0);
-    await read(2);await read(1);
+    // Replace one verified answer with the next in place. A paired hide
+    // and show in a single task is invisible to a frame-only assertion.
+    await first.evaluate(pane=>{
+      probe.blank=false;
+      const watch=new MutationObserver(records=>{
+        if(records.some(r=>r.attributeName==='hidden'||r.type==='childList'&&r.removedNodes.length&&!r.addedNodes.length))
+          probe.blank=true;
+      });
+      watch.observe(pane,{attributes:true,attributeFilter:['hidden'],childList:true});
+      probe.stopWatching=()=>{watch.disconnect();delete probe.stopWatching;return probe.blank};
+    });
+    for(const n of [2,1]){
+      await read(n);
+      assert.deepEqual(await nav.locator('[aria-current=true]').evaluateAll(nodes=>nodes.map(b=>b.dataset.savedPrompt)),['p'+n]);
+      assert.equal(await nav.locator('.saved-question[aria-pressed=true]').count(),1);
+    }
+    assert.equal(await p.evaluate(()=>probe.stopWatching()),false,'Reselection temporarily removed the answer');
     assert.equal(await p.locator('#thread-list section').count(),2*tail);
     assert.equal(await p.locator('[data-message-id="p1"]').count(),0);
     assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);

@@ -135,3 +135,79 @@ test('a rail release, mismatched press, missed release or replaced button cannot
     assert.equal(burst.picks[0].actual,change.id??1);
   }
 });
+
+const {scoreEdge}=require('./history-edge.cjs');
+const stopPlan={mode:'first',period:18.4,want:'p1',initial:687,steps:[-687]};
+function stopTrace(hit='p1'){
+  const events=[{kind:'wheel',source:100,at:116,top:687,dy:-687}];
+  for(const kind of ['pointerdown','pointerup','click']){
+    const source=kind==='pointerdown'?118.4:120;
+    events.push({kind,source,at:source+1,top:0,hit,id:1});
+  }
+  const frames=[135,152].map(at=>({at,readable:hit==='p1',selected:hit,prompt:hit}));
+  return {events,frames,changes:[hit],top:0,sent:0,kept:true};
+}
+test('a wheel created before the press can reach capture during or after it',()=>{
+  for(const [idx,phase] of [[1,'during-press'],[3,'after-click']]){
+    const state=stopTrace('p14'),[w]=state.events.splice(0,1);
+    for(const event of state.events.slice(0,idx))event.top=687;
+    w.at=idx===1?120:122;state.events.splice(idx,0,w);
+    const row=scoreEdge(stopPlan,state);
+    assert.deepEqual([row.ok,row.stage,row.sourceOrder,row.phase],[false,'wheel-dispatch',true,phase]);
+    assert.deepEqual([row.applied,row.landed,row.miss,row.severe],[true,false,true,false]);
+    assert.ok(row.sourceLeadMs>0&&row.dispatchLeadMs<0);
+    w.source=118.4;
+    assert.equal(scoreEdge(stopPlan,state).stage,'source-tie');
+    w.source=w.at;
+    assert.equal(scoreEdge(stopPlan,state).stage,'source-order');
+  }
+});
+test('locate a missed stop separately from an answer assigned to the wrong button',()=>{
+  const score=state=>scoreEdge(stopPlan,state);
+  assert.equal(score(stopTrace()).ok,true);
+  const miss=stopTrace('p14');
+  assert.deepEqual([score(miss).stage,score(miss).severe],['physical-hit',false]);
+  miss.changes.push('p1');
+  assert.equal(score(miss).severe,true);
+  const state=stopTrace();
+  state.changes.push('p14');
+  assert.deepEqual([score(state).stage,score(state).miss,score(state).severe],['selection',false,true]);
+  state.events[1].top=687;
+  assert.deepEqual([score(state).stage,score(state).distance,score(state).applied],['rail-motion',true,false]);
+  state.events.shift();
+  assert.deepEqual([score(state).stage,score(state).distance],['wheel-packets',false]);
+  const slow=stopTrace();
+  slow.frames.at(-1).at=170.001;
+  assert.equal(score(slow).stage,'readability');
+});
+test('the intentional post-press gap controls do not count as a late wheel',()=>{
+  for(const mode of ['cancel','later']){
+    const state=stopTrace();
+    Object.assign(state,{frames:[],changes:[],native:'回答 528',current:'问题 528'});
+    const dy=mode==='later'?-14:27;
+    const [w,down,up,click]=state.events;
+    w.top=701;
+    for(const e of [down,up,click])Object.assign(e,{top:14,hit:'gap',id:undefined});
+    state.top=14+dy;
+    if(mode==='cancel')up.top=click.top=state.top;
+    const source=mode==='cancel'?119:122;
+    state.events.splice(mode==='cancel'?2:4,0,{kind:'wheel',source,at:source+1,top:14,dy});
+    const row=scoreEdge({...stopPlan,mode,want:null,initial:701,g:{near:14,dy}},state);
+    assert.deepEqual([row.ok,row.safe,row.phase,row.late],[true,true,'before-down',0]);
+  }
+});
+
+test('the saved replay cannot use the next selection to confirm a one-frame answer',()=>{
+  const saved=require('./history-replay.cjs');
+  const steps=[wheel(0,-162),pick(18.4,1),pick(42.4,2)],state=replay(steps);
+  for(const event of state.events){event.top=0;event.handled=event.at+1;event.atReturn=event.id}
+  state.frames=state.frames.filter(f=>f.at!==126).sort((a,b)=>a.at-b.at);
+  const a=saved.report(steps,state);
+  assert.deepEqual([a.ok,a.picks[0].opportunities,a.picks[0].correctFrames,a.picks[0].readableMs],[false,1,1,null]);
+  assert.equal(a.picks[1].readableMs,26);
+  state.frames.splice(-3,0,{at:140,readable:1});
+  assert.equal(saved.report(steps,state).ok,true);
+  const [old]=state.events.splice(0,1);old.at=141;state.events.splice(1,0,old);
+  const b=saved.report(steps,state);
+  assert.equal(b.inputsOK,false);assert.equal(b.picks[0].lateWheels,1);assert.equal(b.ok,false);
+});

@@ -666,22 +666,25 @@
   let answerNodes=new WeakSet<El>();
   // A branch can replace the message inside a stable turn element. Reuse
   // positions only when the underlying question and answer still match.
-  function replaceTurns(next:Turn[]){
+  function replaceTurns(next:Turn[],prefix=0){
     // An old branch can remain mounted and later be reused by the site.
+    // A verified prepend preserves every prior node, ID and answer.
+    // Register the new answers and leave the old observers attached.
+    const added=prefix?next.slice(0,prefix):next;
     const current=new Set<El>();
-    answerNodes=new WeakSet<El>();
-    for(const turn of next){
+    if(!prefix)answerNodes=new WeakSet<El>();
+    for(const turn of added){
       for(const el of turn.excluded??[]){current.add(el);tag(el,'hidden')}
       current.add(turn.user);
       for(const el of turn.answers){current.add(el);answerNodes.add(el)}
     }
-    for(const el of tagged)if(el!==main && el!==scroller && el!==composer && !current.has(el)){
+    if(!prefix)for(const el of tagged)if(el!==main && el!==scroller && el!==composer && !current.has(el)){
       tag(el,'answer',false);tag(el,'shared',false);tag(el,'hidden',false);tagged.delete(el);
     }
-    const previous=new Map(turns.map(turn=>[turn.id,turn]));
+    const previous=prefix?undefined:new Map(turns.map(turn=>[turn.id,turn]));
     let reset=false;
-    for(const turn of next){
-      const prior=previous.get(turn.id);
+    for(const turn of added){
+      const prior=previous?.get(turn.id);
       if(!prior)continue;
       const edited=turn.question!==prior.question || (turn.promptId && prior.promptId && turn.promptId!==prior.promptId);
       if(edited || turn.replyId!==prior.replyId&&(!!prior.replyId||!!prior.shared||!!turn.shared)){
@@ -690,13 +693,16 @@
         const saved=bookmarks.find(b=>matches(turn,b));
         if(saved&&!edited)rememberFor(turn,bookmarkPlace(turn,saved));
         const card=rows.get(turn.id);
+        // A stable wrapper can acquire a different prompt or reply
+        // between down and up, even changing back before the click.
+        if(card&&press?.row===card.row)press.cancelled=true;
         if(edited && card)setExpanded(card,false);
         if(turn.id===selected)reset=true;
       }
     }
     // A native link can arrive one render after its response. The existing
     // response keeps its progress when an earlier prompt joins it.
-    for(const turn of next)if(turn.shared?.at(-1)===turn){
+    for(const turn of added)if(turn.shared?.at(-1)===turn){
       const place=positions.get(turn.id);
       if(place)rememberFor(turn,place);
       unread(turn,!reading(turn)&&unseen.has(turn.id));
@@ -885,7 +891,7 @@
     downIntent=performance.now()+650;trackEnd();
   }
   window.addEventListener('wheel',event=>{
-    if(event.isTrusted&&scroller?.contains(event.target as Node))scrollIntent(event.deltaY);
+    if(event.isTrusted&&active&&event.timeStamp>=inputBoundary&&scroller?.contains(event.target as Node))scrollIntent(event.deltaY);
   },{...listen,capture:true,passive:true});
   document.addEventListener('keydown',event=>{
     if(!active||event.composedPath().includes(host))return;
@@ -1610,6 +1616,13 @@
     return field instanceof HTMLElement&&!field.matches('textarea,input,[contenteditable="true"]');
   }
   window.addEventListener('keydown',event=>{
+    // Space activates on release. This capture listener can keep the
+    // site's own keyboard handler from seeing a reader command.
+    if(active&&event.isTrusted&&!event.repeat&&(event.key===' '||event.key==='Enter')){
+      const row=shadow.activeElement;
+      press=event.key===' '&&row instanceof HTMLButtonElement&&row.matches('.turn,.saved-question')?{row}:undefined;
+      if(press){inputBoundary=Math.max(inputBoundary,event.timeStamp);cancelHistoryIntent()}
+    }
     if(event.metaKey||event.ctrlKey||event.altKey||
        event.key.length!==1&&event.key!=='Process'&&event.keyCode!==229&&event.key!=='Enter')return;
     if(!neutralReaderTarget(event))return;
@@ -2120,11 +2133,14 @@
   }
   function requestEarlier(origin:'rail'|'answer'|'natural'|'button'|'saved',gesture=false,overrun=0){
     const box=scroller,head=turns[0];
+    // No action could be accepted without either a verified control
+    // or a virtual boundary. Avoid a document-wide scan on every saved
+    // card and every wheel over a fully mounted transcript.
+    if((!historyControl&&!head?.virtualized)||(earlier&&!gesture&&origin!=='button'))return;
     if(!active||!box||!main||resuming||viewportRepair||pending||nativeOpen||voice||
        document.hidden||!head?.promptId||head.ambiguous||!head.user.isConnected||!box.isConnected||
        key!==route()||account!==identity(key)||account==='conflict'||main!==conversation()||
        window.getSelection()?.isCollapsed===false||$('dialog[open],[aria-modal=true]')||!validReader())return;
-    if(earlier&&!gesture&&origin!=='button')return;
     const retry=TurndeckComposer.historyRetry(main),normal=historyButton();
     const button=retry||normal;
     if(retry===false||retry&&normal||button!==historyControl||(!button&&origin==='button')||
@@ -2512,7 +2528,7 @@
     group.addEventListener(type,claimContinuation,true);
   let composerBlocked=false,uploadOwner:Draft|undefined;
   function leaveDraft(event:Event){
-    if(continuation&&event.isTrusted&&endContinuation())parkDraftFocus();
+    if(continuation&&event.isTrusted&&(event.type!=='wheel'||event.timeStamp>=inputBoundary)&&endContinuation())parkDraftFocus();
   }
   for(const type of ['pointerdown','wheel','touchstart'])document.addEventListener(type,leaveDraft,{...listen,capture:true,passive:true});
   function disabled(button:HTMLButtonElement,state:boolean){
@@ -4046,15 +4062,35 @@
   type Card=TurndeckArchive.QuestionCard;
   // Only the original button owns a click. Scroll events move the rail,
   // never complete a cancelled press or turn blank space into a selection.
-  let lastWheel=-Infinity,wheelFraction=0,wheelTop=-1;
+  let press:{row:HTMLButtonElement;pointer?:number;cancelled?:boolean}|undefined;
+  function ownedRow(event:Event){
+    return event.target instanceof Element?event.target.closest<HTMLButtonElement>('button.turn,button.saved-question'):null;
+  }
+  nav.addEventListener('pointerdown',e=>{
+    if(!e.isTrusted||e.button!==0)return;
+    const row=ownedRow(e);press=row?{row,pointer:e.pointerId}:undefined;
+  },true);
+  nav.addEventListener('pointercancel',e=>{
+    if(press&&press.pointer===e.pointerId)press.cancelled=true;
+  },true);
+  nav.addEventListener('click',e=>{
+    if(!e.isTrusted||!press||press.row!==ownedRow(e))return;
+    const held=press;press=undefined;
+    if(held.cancelled&&(held.pointer===undefined?e.detail===0:e.detail>0)){
+      e.preventDefault();e.stopPropagation();
+    }
+  },true);
+  let lastWheel=-Infinity,wheelFraction=0,wheelTop=-1,inputBoundary=-Infinity;
   nav.addEventListener('wheel',event=>{
-    if(!event.isTrusted||event.ctrlKey||event.shiftKey||Math.abs(event.deltaY)<=Math.abs(event.deltaX))return;
+    if(!event.isTrusted||!active)return;
+    const region=wheelIntent(event);
+    if(region!==nav)return;
     const previous=lastWheel;lastWheel=event.timeStamp;
     // The compositor can otherwise hit-test a click before applying the
     // last two wheel steps. Apply only this rail's pixel deltas in order.
     // Preserve platform momentum, fractional motion and nested scrollers.
     if(event.defaultPrevented||!event.cancelable||event.deltaMode!==WheelEvent.DOM_DELTA_PIXEL||
-       event.metaKey||event.altKey||!panelOpen||historyRegion(event)!==nav)return;
+       !panelOpen)return;
     const max=nav.scrollHeight-nav.clientHeight;
     if(max<=0)return;
     event.preventDefault();
@@ -4143,23 +4179,26 @@
       const lead=item.heading.firstElementChild;
       return !!lead?.classList.contains('lead') && lead.scrollHeight>item.heading.clientHeight+1;
     });
-    const font=getComputedStyle(dirty[0].row);
-    if(measure)measure.font=font.fontSize+' '+font.fontFamily;
-    const room=metric-parseFloat(font.paddingLeft)-parseFloat(font.paddingRight)-62;
     const anchor=nav.scrollTop;
     for(const [i,item] of dirty.entries()){
       if(clippedBefore[i])continue;
-      item.card.classList.remove('clipped','full');
+      if(full[i]||item.card.classList.contains('clipped'))item.card.classList.remove('clipped','full');
       if(item.hits.length||item.preview){
         item.heading.classList.remove('short');item.heading.textContent=item.question;
       }
     }
     const clipped=dirty.map(({heading},i)=>clippedBefore[i]||heading.scrollHeight>heading.clientHeight+1);
+    let room=0;
+    if(clipped.some(Boolean)){
+      const font=getComputedStyle(dirty[0].row);
+      if(measure)measure.font=font.fontSize+' '+font.fontFamily;
+      room=metric-parseFloat(font.paddingLeft)-parseFloat(font.paddingRight)-62;
+    }
     dirty.forEach((item,i)=>{
       item.measured=metric;
       if(!clipped[i]&&shadow.activeElement===item.expand)item.row.focus({preventScroll:true});
       if(!clippedBefore[i]){
-        item.expand.hidden=!clipped[i];
+        if(item.expand.hidden===clipped[i])item.expand.hidden=!clipped[i];
         item.card.classList.toggle('clipped',clipped[i]);
       }
       if(full[i])setExpanded(item,clipped[i]);
@@ -4168,8 +4207,8 @@
       if(clippedBefore[i]&&previous&&previous[0]===item.preview?.[0]&&previous[1]===item.preview[1])return;
       if(previous||item.preview||item.hits.length)paintMatch(item);
     });
-    updateLongCards();
-    nav.scrollTop=anchor;
+    if(!group||full.some(Boolean))updateLongCards();
+    if(nav.scrollTop!==anchor)nav.scrollTop=anchor;
   }
   function updateLongCards(){
     const cards=all('.card.full:not([hidden])',nav);
@@ -4247,15 +4286,19 @@
   }
   for(const type of ['load','error'])document.addEventListener(type,imageChanged,{...listen,capture:true});
   function renderTurns(focus=false,prefix=0) {
-    const ids=new Set(turns.map(turn=>turn.id));
+    const ids=prefix?undefined:new Set(turns.map(turn=>turn.id));
     // Older messages may be loaded above the viewport. Anchor to the list the
     // user is browsing, even if the selected answer is now far offscreen.
     let anchor: {card: El; top: number}|undefined;
-    if(panelOpen && rows.size && turns[0]?.id!==$('.turn',nav)?.dataset.tdTurn){
+    if(prefix&&panelOpen&&!archive.prefix){
+      const card=nav.scrollTop?listAnchor()?.card:rows.get(turns[prefix]?.id)?.card;
+      if(card?.parentElement===nav&&!card.hidden)anchor={card,top:card.getBoundingClientRect().top};
+    }
+    if(!anchor&&panelOpen && rows.size && turns[0]?.id!==$('.turn',nav)?.dataset.tdTurn){
       const top=nav.getBoundingClientRect().top;
       for(const card of all(':scope > .card:not([hidden])',nav)){
         const rect=card.getBoundingClientRect();
-        if(rect.bottom>top && ids.has($('.turn',card)!.dataset.tdTurn!)){
+        if(rect.bottom>top && (!ids||ids.has($('.turn',card)!.dataset.tdTurn!))){
           anchor={card,top:rect.top};break;
         }
       }
@@ -4267,12 +4310,13 @@
     const near=Math.ceil(innerHeight/40)*2;
     const origin=batch?turns.findIndex(t=>t.id===selected):0;
     let remeasure=focus;
-    for(const [id,{card}] of rows) if(!ids.has(id)) {
+    if(ids)for(const [id,{card}] of rows) if(!ids.has(id)) {
       deferredCards.delete(card);card.remove();rows.delete(id);unseen.delete(id);positions.delete(id);remeasure=true;
     }
-    turns.forEach(({id,question},i)=>{
+    if(prefix)for(const parts of rows.values())parts.index+=prefix;
+    const added=prefix?turns.slice(0,prefix):turns;
+    added.forEach(({id,question},i)=>{
       let parts=rows.get(id);
-      if(prepend&&i>=prefix&&parts){parts.index=i;return}
       if(!parts) {parts=createCard(id,i);rows.set(id,parts)}
       else parts.index=i;
       const {card,row,heading}=parts;
@@ -4329,7 +4373,7 @@
         tag(answer,'answer',continuous()||turn.answers===showing);
       }
     }
-    updateReadingState();
+    if(!prefix)updateReadingState();
   }
   let sharedLabel:El|undefined;
   function updateReadingState(view=turns.find(x=>x.id===selected)){
@@ -5002,31 +5046,39 @@
   let readingIntent=0;
   for(const event of ['pointerdown','keydown','wheel','touchstart']){
     document.addEventListener(event,e=>{
-      if(!e.isTrusted)return;
-      const rail=e.composedPath().includes(nav);
+      if(!e.isTrusted||(!active&&!pendingTarget&&!resuming))return;
+      if(event!=='wheel')inputBoundary=Math.max(inputBoundary,e.timeStamp);
+      else if(e.timeStamp<inputBoundary)return;
+      const path=e.composedPath(),rail=path.includes(nav);
       if(event==='pointerdown')cancelHistoryIntent();
       if(!rail||(!earlier&&!tailProbe)||event==='pointerdown')viewportRepair?.();
-      if(earlier&&!rail&&scroller&&e.composedPath().includes(scroller)&&
+      if(earlier&&!rail&&scroller&&path.includes(scroller)&&
          (event!=='wheel'||!continuous()||scroller.scrollTop>0||(e as WheelEvent).deltaY>0))
         earlier.line=undefined;
       if(active)readingIntent++;
-      if(!e.composedPath().some(n=>n instanceof HTMLTextAreaElement&&drafts.some(d=>n===d.input))){
+      if(!path.some(n=>n instanceof HTMLTextAreaElement&&drafts.some(d=>n===d.input))){
         pendingTarget=undefined;publishReading();
       }
+      if(event==='wheel'&&!rail)wheelIntent(e as WheelEvent);
     },{...listen,capture:true,passive:true});
   }
-  // Register after cancelling any *previous* viewport repair. An upward
-  // key must not immediately restore the offset it has just requested.
-  document.addEventListener('wheel',event=>{
+  // Resolve the scroll owner once. A delayed wheel still moves the
+  // rail exactly once, but cannot reopen a pagination gesture cancelled
+  // by a later press, restart a retry, or override a new reading intent.
+  function wheelIntent(event:WheelEvent){
+    const stale=event.timeStamp<inputBoundary;
     if(event.ctrlKey||event.shiftKey||event.metaKey||event.altKey||Math.abs(event.deltaX)>=Math.abs(event.deltaY)){
-      if(event.isTrusted&&(event.deltaX||event.deltaY))cancelHistoryIntent();
+      if(!stale&&(event.deltaX||event.deltaY))cancelHistoryIntent();
       return;
     }
     const region=historyRegion(event);
-    if(region)upward(region,event.deltaY*(event.deltaMode===1?18:event.deltaMode===2?region.clientHeight:1),
-      event.deltaMode===WheelEvent.DOM_DELTA_PIXEL,event.timeStamp);
-    else if(event.isTrusted&&event.deltaY)cancelHistoryIntent();
-  },{...listen,capture:true,passive:true});
+    if(!stale){
+      if(region)upward(region,event.deltaY*(event.deltaMode===1?18:event.deltaMode===2?region.clientHeight:1),
+        event.deltaMode===WheelEvent.DOM_DELTA_PIXEL,event.timeStamp);
+      else if(event.deltaY)cancelHistoryIntent();
+    }
+    return region;
+  }
   document.addEventListener('touchstart',event=>{touchY=event.touches[0]?.clientY??0},{...listen,capture:true,passive:true});
   document.addEventListener('touchmove',event=>{
     if(event.touches.length!==1){if(event.isTrusted)cancelHistoryIntent();return}
@@ -5258,7 +5310,7 @@
 
   function closeReader(focus:boolean) {
     if(archive.showing&&placeTimer)storePlace();
-    archive.reset();lastWheel=-Infinity;
+    archive.reset();press=undefined;lastWheel=-Infinity;
     stopResize?.();
     lastUp=0;lastRetry=-Infinity;retryControl=false;
     endEarlier();cancelHistoryIntent();historyLatency=110;offscreen=tailProbe=undefined;browsingHistory=false;
@@ -5685,10 +5737,12 @@
         const appended=!!prior&&!rows.has(last.id)&&(next.at(-2)?.id===prior.id||
           !!last.shared&&next.some(x=>x.id===prior.id));
         const arrived=last.id===prior?.id&&prior.response!=='ready';
-        const reset=replaceTurns(next);
+        const reset=replaceTurns(next,prefix);
         if(last.response!=='ready'||reading(last))unread(last,false);
         else if(appended||arrived||last.shared&&unseen.has(last.id))unread(last,true);
-        syncWaiting();watchReply();show(prefix);checkGrowth();
+        syncWaiting();
+        if(!prefix)watchReply();
+        show(prefix);checkGrowth();
         if(appended&&!reading(last))keepLine();
         if(reset)restorePosition();
       }else if(stateChanged){
@@ -5812,16 +5866,24 @@
   // Opening still validates the whole live transcript at that instant.
   function nativePrefix(records:MutationRecord[]){
     if(active||entry.hidden||pending||voice||lostTail||mayResume&&preferSplit||
-       records.length!==1||!binding||binding.path!==key)return false;
-    const r=records[0],head=binding.first.deref();
-    if(r.type!=='childList'||r.removedNodes.length||!r.addedNodes.length||!head||
-       !r.nextSibling?.contains(head)||!head.isConnected)return false;
-    for(const n of r.addedNodes){
-      if(!(n instanceof HTMLElement)||!n.hasAttribute('data-virtualized-turn')||
-         !n.querySelector(selector)||n.querySelector('form,[contenteditable=true],[aria-modal=true]'))return false;
+       !records.length||!binding||binding.path!==key)return false;
+    const head=binding.first.deref(),parent=records[0].target;
+    if(!head?.isConnected)return false;
+    // A host may prepend one virtual wrapper at a time. Each insert
+    // must touch the original head or the prefix just verified in this
+    // delivery. A mixed append, removal or attribute edit needs refresh.
+    const prefix=new Set<Node>();
+    for(const r of records){
+      if(r.type!=='childList'||r.target!==parent||r.removedNodes.length||!r.addedNodes.length||
+         !r.nextSibling||!prefix.has(r.nextSibling)&&!r.nextSibling.contains(head))return false;
+      for(const n of r.addedNodes){
+        if(!(n instanceof HTMLElement)||n.parentNode!==parent||!n.hasAttribute('data-virtualized-turn')||
+           !n.querySelector(selector)||n.querySelector('form,[contenteditable=true],[aria-modal=true]'))return false;
+        prefix.add(n);
+      }
     }
     const root=conversation(),field=editor();
-    return !!root&&!!field&&root.contains(r.target)&&identity(key)===account&&surface(root,field,key,true);
+    return !!root&&!!field&&root.contains(parent)&&identity(key)===account&&surface(root,field,key,true);
   }
   const observer = new MutationObserver(records=>{
     if(disposed||!validReader())return;
@@ -5986,9 +6048,11 @@
       return {...recoveryId(),scope,branch:id?'id:'+id:'conversation',previewToken};
     },
     cover(show){
-      archiveBox?.removeAttribute('data-td-archive');archiveBox=show?scroller??undefined:undefined;
-      archiveBox?.setAttribute('data-td-archive','');
-      rows.get(selected)?.row.setAttribute('aria-current',String(!show));
+      const next=show?scroller??undefined:undefined;
+      if(archiveBox!==next){archiveBox?.removeAttribute('data-td-archive');archiveBox=next}
+      if(next&&!next.hasAttribute('data-td-archive'))next.setAttribute('data-td-archive','');
+      const row=rows.get(selected)?.row,current=String(!show);
+      if(row&&row.getAttribute('aria-current')!==current)row.setAttribute('aria-current',current);
     },
     layout:()=>active&&scroller?{box:scroller.getBoundingClientRect(),scale:appearance.scale,wide:appearance.width==='wide'}:undefined,
     resume(){

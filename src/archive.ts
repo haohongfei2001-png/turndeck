@@ -149,12 +149,17 @@ namespace TurndeckArchive {
     }
     function at(y:number){
       if(y<0)return -1;
-      let lo=0,hi=items.length;
-      while(lo<hi){
-        const mid=(lo+hi)>>>1;
-        if(top(mid+1)<=y)lo=mid+1;else hi=mid;
+      if(!items.length)return 0;
+      // Descend the same Fenwick tree used for height corrections.
+      // Include the regular pitch even for an unmeasured block.
+      let i=0;
+      for(let bit=1<<(31-Math.clz32(items.length));bit>0;bit>>=1){
+        const next=i+bit;
+        if(next>items.length)continue;
+        const height=bit*step+sums[next];
+        if(height<=y){y-=height;i=next}
       }
-      return lo;
+      return i;
     }
     function geometry(){
       const css=getComputedStyle(nav);
@@ -197,6 +202,15 @@ namespace TurndeckArchive {
       return (mountedFrom>0&&y<top(mountedFrom))||
         (mountedTo<items.length&&y+rail.height>top(mountedTo));
     }
+    function mark(cell:Cell,pressed:boolean){
+      if(cell.pressed===pressed)return;
+      const {card,row}=cell.view;
+      row.setAttribute('aria-pressed',String(pressed));row.setAttribute('aria-current',String(pressed));
+      card.classList.toggle('selected',pressed);cell.pressed=pressed;
+    }
+    function change(prompt:string,pressed:boolean){
+      const cell=buttons.get(prompt);if(cell)mark(cell,pressed);
+    }
     function paint(selected:string,ahead:number,query?:RegExp){
       if(!box.isConnected||!items.length||!nav.clientWidth)return;
       const view=nav.getBoundingClientRect(),y=view.top-box.getBoundingClientRect().top;
@@ -233,13 +247,9 @@ namespace TurndeckArchive {
         }else if(cell.view.index!==i){
           cell.view.index=i;cell.view.measured=0;measure.push(cell);
         }else if(!cell.view.measured)measure.push(cell);
-        const {card,row}=cell.view;
-        if(cell.pressed!==pressed){
-          row.setAttribute('aria-pressed',String(pressed));row.setAttribute('aria-current',String(pressed));
-          card.classList.toggle('selected',pressed);cell.pressed=pressed;
-        }
+        mark(cell,pressed);
         if(cell.query!==match?.source){
-          row.classList.toggle('matched',!!match?.test(item.question));cell.query=match?.source;
+          cell.view.row.classList.toggle('matched',!!match?.test(item.question));cell.query=match?.source;
         }
         keep.set(item.prompt,cell);
       }
@@ -289,7 +299,7 @@ namespace TurndeckArchive {
       if(i<0)return;
       nav.scrollTop+=box.getBoundingClientRect().top-nav.getBoundingClientRect().top+top(i)-nav.clientHeight/2;
     }
-    return {box,set,paint,uncovered,reveal,resize,get items(){return items},get step(){return step},get height(){return top(items.length)}};
+    return {box,set,paint,change,uncovered,reveal,resize,get items(){return items},get step(){return step},get height(){return top(items.length)}};
   }
   export function create(nav:HTMLElement,root:ShadowRoot,h:Hooks){
     const host=root.host;
@@ -315,13 +325,12 @@ namespace TurndeckArchive {
     let retryWrite=0,retryList=0;
     const head=strip('prev',nav,h,m=>select(m,'prev'),prepare,focus),tail=strip('next',nav,h,m=>select(m,'next'),prepare,focus);
     function allowed(epoch=token){
-      if(!access||epoch!==token)return false;
+      if(!access||epoch!==token)return;
       const now=h.access();
-      return !!now&&now.scope===access.scope&&now.branch===access.branch&&now.key===access.key;
+      if(now&&now.scope===access.scope&&now.branch===access.branch&&now.key===access.key)return now;
     }
-    function request(action:string,data:object={}):Promise<Result|undefined>{
-      const now=h.access();
-      if(!now||!access||now.scope!==access.scope||now.branch!==access.branch)return Promise.resolve(undefined);
+    function request(action:string,data:object={},now=allowed()):Promise<Result|undefined>{
+      if(!now)return Promise.resolve(undefined);
       try{return Promise.resolve(h.send({op:'history',action,...now,private:true,historyEpoch,...data}) as Promise<Result>|undefined)
         .catch(()=>undefined)}catch{return Promise.resolve(undefined)}
     }
@@ -456,7 +465,7 @@ namespace TurndeckArchive {
     function dismiss(){
       choice++;requested=undefined;releaseDisplay();
     }
-    function releaseDisplay(){
+    function keepPosition(){
       if(chosen&&!pane.hidden){
         const inner:[number,number,number][]=[];
         pane.querySelectorAll<HTMLElement>('pre,table,math').forEach((el,i)=>{
@@ -464,6 +473,9 @@ namespace TurndeckArchive {
         });
         positions.set(chosen.version,{y:pane.scrollTop,inner});
       }
+    }
+    function releaseDisplay(){
+      keepPosition();
       if(chosen)h.cover(false);
       chosen=undefined;pane.hidden=true;pane.replaceChildren();
       if(!requested)pane.removeAttribute('aria-busy');
@@ -494,7 +506,7 @@ namespace TurndeckArchive {
       return body;
     }
     function display(body:HTMLElement,row:Row,y:number,look?:RegExp){
-      pane.replaceChildren(body);layout();
+      layout();pane.replaceChildren(body);
       pane.setAttribute('aria-label',row.question);pane.dataset.prompt=row.prompt;
       pane.hidden=false;pane.scrollTop=y;
       const inner=positions.get(row.version)?.inner;
@@ -519,7 +531,8 @@ namespace TurndeckArchive {
       return place?.prompt===m.prompt&&place.reply===m.reply&&(!place.question||place.question===m.question);
     }
     function select(m:Meta,side:'prev'|'next',y=positions.get(m.version)?.y??0,automatic=false,look?:RegExp){
-      if(!allowed()||index.get(m.prompt)?.version!==m.version||live.some(t=>t.promptId===m.prompt))return;
+      const accessNow=allowed();
+      if(!accessNow||index.get(m.prompt)?.version!==m.version||live.some(t=>t.promptId===m.prompt))return;
       const stamp=++choice,epoch=token;
       if(chosen?.version===m.version&&!look&&!pane.hidden){
         // Re-selecting the still visible answer cancels a slower choice
@@ -529,8 +542,12 @@ namespace TurndeckArchive {
         return;
       }
       requested={target:m,y,automatic};
-      const read=(row?:Row,willPaint=false)=>{
-        if(stamp!==choice||!allowed(epoch))return;
+      const read=(row?:Row,immediate?:Access)=>{
+        if(stamp!==choice)return;
+        // Only a synchronous hot hit shares the click's access check.
+        // Every async completion must verify the current page again.
+        const current=immediate??allowed(epoch);
+        if(!current)return;
         if(!stillWanted(m,automatic)||index.get(m.prompt)?.version!==m.version){
           requested=undefined;pane.removeAttribute('aria-busy');return;
         }
@@ -538,12 +555,19 @@ namespace TurndeckArchive {
           if(row&&row.version===m.version){
             // Publish selection and body together. Until verification completes
             // the old selection keeps its own label, contents and position.
-            const body=renderBody(row);
-            dismiss();chosen=m;
-            h.cover(true);host.setAttribute('data-saved-answer','');
-            display(body,row,y,look);if(!willPaint)paint();
+            const body=renderBody(row),previous=chosen;
+            keepPosition();requested=undefined;chosen=m;
+            pane.removeAttribute('aria-busy');h.cover(true);
+            if(!previous)host.setAttribute('data-saved-answer','');
+            display(body,row,y,look);
+            // A reselection is not a viewport change. Preserve the pane,
+            // scroll work and real buttons under the pointer.
+            if(!automatic&&previous&&!draw&&nav.scrollTop===lastScroll){
+              head.change(previous.prompt,false);tail.change(previous.prompt,false);
+              (side==='prev'?head:tail).change(m.prompt,true);
+            }else if(!automatic||!immediate)paint();
             if(!automatic)h.remember();
-            if(persistent)void request('touch',ref(m));
+            if(persistent)void request('touch',ref(m),current);
             return;
           }
         }catch{}
@@ -553,7 +577,7 @@ namespace TurndeckArchive {
       };
       const ready=hot.get(m.prompt);
       // Synchronous auto-resume runs inside rebuild(), which paints below.
-      if(ready?.version===m.version)read(ready,automatic);
+      if(ready?.version===m.version)read(ready,accessNow);
       else{
         pane.setAttribute('aria-busy','true');
         void warm(m).then(read);

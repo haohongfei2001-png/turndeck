@@ -2,7 +2,6 @@
 // Fixed physical inputs. Never wait for the intended row, retry or retarget a press.
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const {launch,populate,chat,total,tail}=require('./history-archive.cjs');
 const repeat=Number(process.argv.find(a=>a.startsWith('--repeat='))?.slice(9)??1);
 assert.ok(Number.isSafeInteger(repeat)&&repeat>0);
 const draft='首答回放，保留原稿';
@@ -107,6 +106,16 @@ async function run(p,client,mode,period,g={}){
   await p.waitForTimeout(500);
   const {events,frames,changes,native,current,top,sent}=await p.evaluate(()=>probe.finish());
   const kept=await p.locator('#turndeck-root .draft textarea').inputValue()===draft;
+  const row=scoreEdge({mode,period,want,g,initial,steps},{events,frames,changes,native,current,top,sent,kept});
+  console.log(JSON.stringify(process.argv.includes('--raw')?{...row,events,frames,changes}:row));
+  return row;
+}
+
+// Compare event creation order with window capture order. A correct answer for
+// the button actually hit can still fail the planned stop. Never score a
+// displaced hit, a late wheel or a partial movement as a successful stop.
+function scoreEdge({mode,period,want,g,initial,steps},{events,frames,changes,native,current,top,sent,kept}){
+  const key=mode==='key';
   const of=kind=>events.filter(e=>e.kind===kind);
   const [down]=of('pointerdown'),[up]=of('pointerup'),[click]=of('click'),wheels=of('wheel');
   const late=click&&down?wheels.filter(w=>events.indexOf(w)>events.indexOf(click)&&w.source<down.source).length:0;
@@ -120,17 +129,39 @@ async function run(p,client,mode,period,g={}){
   const stable=!!ready&&after.every(f=>f.at<ready.at||f.readable);
   const readableMs=ready?+(ready.at-click.source).toFixed(2):null;
   const expected=mode==='reverse'?g.reverse:mode==='cancel'?g.near+g.dy:want||mode==='later'?0:g.near;
-  const inputs=of('pointerdown').length===Number(!key)&&of('pointerup').length===Number(!key)&&of('click').length===1&&
-    wheels.reduce((s,w)=>s+w.dy,0)===expected-initial&&top===expected;
+  const distance=wheels.reduce((s,w)=>s+w.dy,0)===expected-initial&&top===expected;
+  const inputs=of('pointerdown').length===Number(!key)&&of('pointerup').length===Number(!key)&&of('click').length===1&&distance;
+  const atPress=initial+steps.reduce((a,b)=>a+b,0);
+  const plan=steps.concat(mode==='cancel'?[g.dy]:mode==='later'?[-g.near]:[]);
+  const sourced=wheels.slice().sort((a,b)=>a.source-b.source);
+  const packets=plan.length===wheels.length&&plan.every((dy,i)=>sourced[i].dy===dy);
+  const last=packets?sourced[steps.length-1]:undefined;
+  const sourceOrder=!!click&&packets&&(key||!!down&&!!up&&last?.source<down.source&&
+    down.source<=up.source&&up.source<=click.source&&
+    (mode!=='cancel'||sourced.at(-1).source>=down.source&&sourced.at(-1).source<=up.source)&&
+    (mode!=='later'||sourced.at(-1).source>=click.source));
+  const phase=!last||!down?null:events.indexOf(last)<events.indexOf(down)?'before-down':
+    events.indexOf(last)<events.indexOf(up)?'during-press':events.indexOf(last)<events.indexOf(click)?'before-click':'after-click';
+  const delivered=packets&&(key||!!down&&steps.every((_,i)=>sourced[i]===wheels[i]&&events.indexOf(wheels[i])<events.indexOf(down)));
+  // All steps in this trace are in bounds. The next event samples the
+  // previous wheel's result before its own default action runs.
+  const applied=distance&&wheels.every(w=>
+    (events[events.indexOf(w)+1]?.top??top)===w.top+w.dy);
+  const landed=key||down?.top===atPress;
   const safe=!valid&&!shown.size&&native==='回答 528'&&current==='问题 528';
-  const ok=inputs&&!wrong.length&&!severe&&kept&&!sent&&(want?
-    !miss&&stable&&readableMs<=50:
+  const ok=inputs&&sourceOrder&&delivered&&applied&&landed&&!wrong.length&&!severe&&kept&&!sent&&(want?
+    !miss&&stable&&ready.at-click.source<=50:
     safe&&down.top===g.near&&hit==='gap'&&(mode==='conflict'?down.hit===g.from&&up.hit===g.to:
       down.hit==='gap'&&(mode==='drag'?up.hit===g.from:mode==='cancel'||up.hit==='gap')));
-  const row={mode,period,want,down:down?.hit,up:up?.hit,hit,valid,miss,safe,severe,late,inputs,top,readableMs,
+  const stage=ok?null:!packets?'wheel-packets':last&&last.source===down?.source?'source-tie':
+    !sourceOrder?'source-order':!delivered?'wheel-dispatch':
+    !landed||!applied?'rail-motion':miss?'physical-hit':severe?'selection':want&&(!stable||ready.at-click.source>50)?
+    'readability':'control';
+  return {mode,period,want,down:down?.hit,up:up?.hit,hit,valid,miss,safe,severe,late,inputs,top,readableMs,
+    stage,sourceOrder,phase,delivered,distance,applied,landed,pressTop:down?.top,expectedPressTop:atPress,
+    sourceLeadMs:last&&down?+(down.source-last.source).toFixed(2):null,
+    dispatchLeadMs:last&&down?+(down.at-last.at).toFixed(2):null,
     wrong,unfinished:!!want&&!stable,kept,sent,ok};
-  console.log(JSON.stringify(process.argv.includes('--raw')?{...row,events,frames,changes}:row));
-  return row;
 }
 
 // Check the real hit surface at wheel dispatch, before any scroll event or rAF.
@@ -180,6 +211,7 @@ async function coverage(p,nav){
 }
 
 async function main(){
+  const {launch,populate,chat,total,tail}=require('./history-archive.cjs');
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-edge-')),errors=[],rows=[];
   let ctx;
   try{
@@ -202,4 +234,5 @@ async function main(){
     assert.equal(count('ok'),rows.length);
   }finally{await ctx?.close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})}
 }
-main().catch(e=>{console.error(e);process.exitCode=1});
+module.exports={scoreEdge};
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
