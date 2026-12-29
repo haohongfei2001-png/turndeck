@@ -5,22 +5,22 @@
 <a name="all-versions"></a>
 ## 当前任务
 
-**11 版现行目标，尚未按本次裁决实装或复验。** 以[产品定义](DEVELOPMENT_CENTER.md#产品定义)为准，按[共因](ISSUE_CENTER.md#问题归类)在下表原任务内处理差异、失败和缺证。脚本链接指向已有复验入口，旧断言随对应实现调整。[当前基线](#当前基线)只证明所列构建的实际结果，[登录现场](DEVELOPMENT_CENTER.md#账号实测)与隔离结果分列。
+**11 版目标，尚未按本次裁决实装或复验。** 依[产品定义](DEVELOPMENT_CENTER.md#产品定义)和[共因](ISSUE_CENTER.md#问题归类)在原任务内处理。旧断言随实现调整。[基线](#当前基线)仅证明所列构建，[登录现场](DEVELOPMENT_CENTER.md#账号实测)与隔离结果分列。
 
 | 牵头任务 | 哪一处负责判断 | 改动时验证什么 |
 | --- | --- | --- |
-| 网页与动作归属 · TD-001、TD-010、TD-022、TD-023 | 网页、弹窗和提交共用[适配入口](src/adapter.ts)核实的[六类事实](DEVELOPMENT_CENTER.md#网页适配)。 | 交替验证单个、冲突、改用途、隐藏与失效目标。执行前复核。生成迹象不授权停止，局部受限不锁全页。 |
-| 提交与回执 · TD-003、TD-013、TD-014、TD-021、TD-024 | [页面](src/content.ts)协调手势、提交前与回显后的会话和末轮核实。[编辑器](src/composer.ts)按原稿快照交付一次，按原问辨认接收、结束、执行结果与未知。 | 回车与箭头比对完整实收和次数。关甲页、乙页补历史、追加丙或换分支后，按原问查回执，不要求仍排最后。重复或迟到回执不清续写，未知不重发。 |
+| 网页与动作归属 · TD-001、TD-010、TD-022、TD-023 | 网页、弹窗、提交共用[适配入口](src/adapter.ts)。网页变化只触发[事实核实](DEVELOPMENT_CENTER.md#网页适配)。 | 身份、受众、访问权与问答可独立确认时，首次进入即使缺编辑器也能选读、查找和复制。控件冲突、失效或改用途只限依赖动作。执行前复核，生成迹象不授权停止。 |
+| 提交与回执 · TD-003、TD-013、TD-014、TD-021、TD-024 | [页面](src/content.ts)核实会话与末轮，[编辑器](src/composer.ts)按快照交付一次。原问的送达、生成结束和执行结果分别判断。 | 回车与箭头核对实收和次数。关甲页、乙页补历史、追加丙或换分支后仍按原问查回执。迟到或重复不清续写，未知不重发。 |
 | 编辑与材料 · TD-005、TD-008、TD-015、TD-019、TD-025 | [逐稿](src/drafts.ts)管理正文、选区、撤销和编辑目标。[材料](src/materials.ts)核实引文来源、文件顺序和原图。 | 选词、混贴、听写和上传中切稿。重建或缩放后看第一键。甲稿迟到不改乙稿。 |
-| 问答与读点 · TD-004、TD-017、TD-018、TD-020 | [网页](src/transcript.ts)与[本机](src/archive.ts)并行供给同一列表、选题、查找和[读点](src/reading.ts)。网页核实分支、版本、权限与操作。 | 链接、重挂、重新生成与改选交错。验原句及内层位置、引用与打印，按[内容保真](DESIGN_CENTER.md#内容保真)查公式、代码、表格、图片、来源和复制。 |
-| 本机数据与退出 · TD-002、TD-011、TD-012 | [会话存储](extension/session.js)和[问答库](extension/history.js)按资格区分本页、已存、在途与已清数据。[设置](extension/options.js)共用同一策略。 | 带私稿、待补件和原生输入验换号、开关、过期、清除、配额、休眠和停用。对照旧页写回、重开、偏好、末字和实际打印文件。格式变化另验跳版、中途退出再续、旧页与回退保护。 |
-| <a name="td-007"></a>界面与性能 · TD-006、TD-009、TD-007 | [界面](src/theme.ts)只呈现相关变化，保持文字、焦点、工具与反馈位置。 | 在两种实屏上按[视觉精度与空间](AESTHETIC_CENTER.md#视觉精度与空间)对照浅深色、一至四稿、拖宽、换行、补载与升级，保留整窗、过渡帧、可读行数。按[交互预算](PERFORMANCE_CENTER.md#速度与稳定性)查手势、最慢样本及单字输入时未改稿、存储与整页开销。 |
+| 问答与读点 · TD-004、TD-017、TD-018、TD-020 | [网页](src/transcript.ts)与[本机](src/archive.ts)并行供给同一列表、选题、查找和[读点](src/reading.ts)。网页核实分支、版本、权限与操作。 | 链接、重挂、重新生成与改选交错，验原句、内层位置、复制和打印。调宽只改已核实正文外层，对照[原生内容](DESIGN_CENTER.md#内容保真)中的代码、公式、图片、表格、引用、预览和菜单显示及操作。 |
+| 本机数据与退出 · TD-002、TD-011、TD-012 | [会话存储](extension/session.js)、[问答库](extension/history.js)与[设置](extension/options.js)共用保存资格。按稳定稿件标识绑定正文、材料与状态。 | 验换号、开关、清除、配额、休眠、停用及旧页写回。重开只取实质稿，含纯材料、引文、待补或待核，空框数量和顺序不恢复。无稿给一空框。格式改变另验跳版、中断和回退。 |
+| <a name="td-007"></a>界面与性能 · TD-006、TD-009、TD-007 | [界面](src/theme.ts)只呈现相关变化，保持文字、焦点、工具和反馈位置。 | 两种实屏按[视觉精度与空间](AESTHETIC_CENTER.md#视觉精度与空间)对照明暗、一至四稿、拖宽、换行、补载与升级，查整窗、过渡帧和可读行数。按[交互预算](PERFORMANCE_CENTER.md#速度与稳定性)查手势、最慢样本、存储与整页开销。 |
 
 ### 日用品质复验
 
 用[同一段读写](PERFORMANCE_CENTER.md#产品价值怎么验证)对照原生、未开、默认单稿与多项合用，验[步数](DESIGN_CENTER.md#日常操作步数)、打断与补救。安装至退出验[原生共存](DESIGN_CENTER.md#打印复制与退出)和[资源增量](PERFORMANCE_CENTER.md#资源增量)，含权限、网络、能耗、带大库升级与连续 8 小时。
 
-经同意复用[首次使用](PERFORMANCE_CENTER.md#首次使用)与[真实任务](PERFORMANCE_CENTER.md#实际生产力)，按[证据范围](ISSUE_CENTER.md#日用品质证据)逐项核对久用感受、正确性、时间、操作、滚动、误判、失败与求助。
+经同意复用[首次使用](PERFORMANCE_CENTER.md#首次使用)与[真实任务](PERFORMANCE_CENTER.md#实际生产力)，按[证据范围](ISSUE_CENTER.md#日用品质证据)核对舒适度、正确性、耗时、操作、滚动、误判、失败与求助。
 
 ### 问答加载与保存
 
@@ -32,29 +32,29 @@
 
 ### 网页变化与日用中断
 
-按[适配范围](DEVELOPMENT_CENTER.md#裁决与设计裁量)在原任务中改变条件再恢复。核对网页改版、灰度切换、窗口、[输入设备](PERFORMANCE_CENTER.md#速度与稳定性)和负载变化前后的身份、原句、稿件、下一键与交付次数。布局、层级、语言或控件名称改变时，对照真实配置未变、已变与无法核实，按 [I114](ISSUE_CENTER.md#td-i114)、[I115](ISSUE_CENTER.md#td-i115) 区分。保留[未受影响的读写](DESIGN_CENTER.md#局部故障与恢复)，不穷举组合。
+按[适配范围](DEVELOPMENT_CENTER.md#裁决与设计裁量)改变网页、灰度、窗口、[输入设备](PERFORMANCE_CENTER.md#速度与稳定性)和负载，再恢复。核对身份、原句、稿件、下一键和交付次数。布局、层级、语言或名称变化按 [I114](ISSUE_CENTER.md#td-i114)、[I115](ISSUE_CENTER.md#td-i115) 区分配置未变、已变、待核，保留[无关读写](DESIGN_CENTER.md#局部故障与恢复)。
 
 [八组反例](ISSUE_CENTER.md#网页变化与日用中断)复用[宿主变化](tests/host.cjs)、[跨页解锁](tests/next-input.cjs)和[登录复验](ISSUE_CENTER.md#登录网页兼容性复验)。危险冲突仅在隔离环境制造。实屏、输入法和现场行为依原授权补证。
 
 ### 草稿、阅读与设置
 
-沿[连续操作](tests/daily.cjs)核对逐稿能力与卡片质感。
+沿[连续操作](tests/daily.cjs)验逐稿输入与卡片。每次进入对话只尝试自动分栏一次，原页主动阅读、滚动、选字或输入后不再补开。临时重建可接续，只有明确选择才改偏好。
 
-- [草稿上限](DESIGN_CENTER.md#草稿上限与新建)沿[首次进入](tests/browser.cjs)、[布局](tests/layout.cjs)验四档、新建不借空稿、满额隐藏和降限后保留原稿。用[引用](tests/quotes.cjs)验当前稿与原稿重选，核对[首字](tests/composition.cjs)和[送达后空框](tests/shell.cjs)。
-- [续写](tests/continuation.cjs)与[焦点](tests/viewport.cjs)对照单稿、另有空稿、满额及降限。甲稿提交后续写首字落在原位，乙不动，不输入不增框。[取消、失败或未知](DESIGN_CENTER.md#送达执行与重试)时两份内容和材料各自保留，迟到回执不覆盖新稿。另验撤销、取回超限和 [I96](ISSUE_CENTER.md#td-i96) 的首次编辑资格。
-- [问题栏](DESIGN_CENTER.md#问题栏)沿 [I111](ISSUE_CENTER.md#td-i111) 验补入邻题、拖宽和展开，沿 [I112](ISSUE_CENTER.md#td-i112) 验新答直达与返回原句。原生菜单和占用共用按需入口，验分栏内逐稿添加材料、听写、配置与独立原生输入，核对发送归属和[步数](DESIGN_CENTER.md#日常操作步数)。
+- [草稿上限](DESIGN_CENTER.md#草稿上限与新建)沿[首次进入](tests/browser.cjs)、[布局](tests/layout.cjs)验四档、空框本页占位、新建不复用、满额隐藏、降限保稿。[引用](tests/quotes.cjs)验当前稿与原稿重选，核对[首字](tests/composition.cjs)和[送达后空框](tests/shell.cjs)。
+- [续写](tests/continuation.cjs)与[焦点](tests/viewport.cjs)对照单稿、另有空稿、满额及降限。甲原位接首字，乙不动，未写不增框。[取消、失败或未知](DESIGN_CENTER.md#送达执行与重试)保留原稿与续写各自的内容和材料。验撤销、超限取回和 [I96](ISSUE_CENTER.md#td-i96) 首次编辑资格。
+- [问题栏](DESIGN_CENTER.md#问题栏)沿 [I111](ISSUE_CENTER.md#td-i111) 验补邻题、拖宽与展开，沿 [I112](ISSUE_CENTER.md#td-i112) 验新答直达与返回原句。逐稿材料、听写、共用配置在分栏内完成。菜单与独立输入共用按需入口，验归属和[步数](DESIGN_CENTER.md#日常操作步数)。
 
 ### 弹窗和设置
 
 [第五版设计](DESIGN_CENTER.md#浏览器入口与设置)仅作保留部分的视觉基准。原型、实装、系统通知与登录网页分别取证。
 
-- TD-004、TD-017、TD-018、TD-020 · [跨页联调](tests/preferences-installed.cjs)从甲的原句与反选草稿出发，开铃后连续查看其他回答，一次返回甲。若甲已主动改选或编辑，以新操作为准。[回答状态](tests/preferences-activity.cjs)核对页内、弹窗和通知同版一致，重复页不重复提醒，暂停后恢复不补发，换号、换分支和关闭来源不误返。
-- TD-002、TD-011、TD-012 · [偏好升级](tests/preferences-storage.cjs)核实弹窗调整全局排版在当前分栏即时生效，其他已开页面不突变，重开采用全局值。旧对话排版覆盖失效。联动[稿组](tests/groups.cjs)、[长期恢复](tests/persistence.cjs)和[安装包](tests/installed.cjs)，确认对话读点、草稿、按对话暂停保存、分项清除和在途保护独立。
-- TD-006、TD-009、TD-007 · 对照[原型](tests/preferences-design.cjs)、[弹窗](tests/popup-design.cjs)和[设置](tests/options-appearance.cjs)，核验明暗、窄屏、无动效、键盘与读屏。普通读写、保存和补载不打扰，异常原位说明一次。真实通知权限、系统拦截与线上变体仍需现场证据。
+- TD-004、TD-017、TD-018、TD-020 · [跨页联调](tests/preferences-installed.cjs)从甲的原句与反选草稿出发，开提醒、连看多答、一次返回。甲的新操作优先。[回答状态](tests/preferences-activity.cjs)在页内、弹窗和通知一致，同答不重报，暂停不补发，换号、换分支或关闭来源后不误返。
+- TD-002、TD-011、TD-012 · [偏好升级](tests/preferences-storage.cjs)验单篇或连续、宽度、字号及恢复排版仅在弹窗调整，当前分栏即时生效，其他页下次打开采用，旧覆盖失效。设置恢复仅改默认打开方式、阅读起点、回车和稿数上限。联验[稿组](tests/groups.cjs)、[恢复](tests/persistence.cjs)与[安装](tests/installed.cjs)，读点、草稿、对话停存、分项清除及在途保护独立。
+- TD-006、TD-009、TD-007 · 对照[原型](tests/preferences-design.cjs)、[弹窗](tests/popup-design.cjs)和[设置](tests/options-appearance.cjs)，验明暗、窄屏、无动效、键盘与读屏。正常操作静默，异常原位说明一次。桌面测试仅在通知权限旁，系统拦截、真实权限与线上变体须现场核对。
 
 ### 日用体验交接
 
-[原包复查](ISSUE_CENTER.md#日用产品复查)和[前次交接](ISSUE_CENTER.md#日用体验交接)以[同包复验](ISSUE_CENTER.md#本机安装与恢复复验)修正。原稿快照、首次理解、辅助技术、实屏高刷与[生命周期](ISSUE_CENTER.md#生命周期待验)随对应任务补证。设置重检只读不重放。长稿写入与长对话呈现分别核实。
+[原包复查](ISSUE_CENTER.md#日用产品复查)与[前次交接](ISSUE_CENTER.md#日用体验交接)按[同包复验](ISSUE_CENTER.md#本机安装与恢复复验)修正。原稿快照、首次理解、辅助技术、高刷实屏与[生命周期](ISSUE_CENTER.md#生命周期待验)随原任务补证。设置重检只读不重放。分验长稿写入与长对话呈现。
 
 ### 持续维护的任务
 
@@ -63,8 +63,8 @@
 | 沿用任务 | 完成条件 | 反例 |
 | --- | --- | --- |
 | 编辑对象 · TD-008、TD-015 | 一稿发送或引用后立即操作另一稿，核对撤销、候选确认、长按回车、滚出视野、稿间空白和增删重排，验证实际目标、首字、原文与实收。 | [I61](ISSUE_CENTER.md#td-i61) [I68](ISSUE_CENTER.md#td-i68) [I74](ISSUE_CENTER.md#td-i74) [I84](ISSUE_CENTER.md#td-i84) [I85](ISSUE_CENTER.md#td-i85) |
-| 提交与互斥 · TD-003、TD-013、TD-014、TD-021、TD-024 | 从按下到实际提交，核实目标、会话末端、全部材料、原文和交付次数。覆盖两页竞争、原生占用、断网、升级遗留、回显差异、操作结果不明和恢复。 | [I75](ISSUE_CENTER.md#td-i75) [I82](ISSUE_CENTER.md#td-i82) [I83](ISSUE_CENTER.md#td-i83) [I87](ISSUE_CENTER.md#td-i87) [I91](ISSUE_CENTER.md#td-i91) [I92](ISSUE_CENTER.md#td-i92) [附件反例](ISSUE_CENTER.md#逐稿附件复验) |
-| 本机数据与隐私 · TD-002、TD-011 | 核实七天到期、单稿清理、配额不足、关闭与重开保存、独立清除、旧页回写、共享范围和实际打印文件。原生删除成功信号不明时不能宣称已清。 | [I76](ISSUE_CENTER.md#td-i76) [I86](ISSUE_CENTER.md#td-i86) [I90](ISSUE_CENTER.md#td-i90) [I96](ISSUE_CENTER.md#td-i96) |
+| 提交与互斥 · TD-003、TD-013、TD-014、TD-021、TD-024 | 两页竞争、原生占用、断网、升级、回显差异和未知结果恢复时，从按下到提交核对目标、会话末端、全部材料、原文和次数。 | [I75](ISSUE_CENTER.md#td-i75) [I82](ISSUE_CENTER.md#td-i82) [I83](ISSUE_CENTER.md#td-i83) [I87](ISSUE_CENTER.md#td-i87) [I91](ISSUE_CENTER.md#td-i91) [I92](ISSUE_CENTER.md#td-i92) [附件反例](ISSUE_CENTER.md#逐稿附件复验) |
+| 本机数据与隐私 · TD-002、TD-011 | 核实七天到期、单稿清理、配额不足、关闭与重开保存、独立清除、旧页回写、共享范围和实际打印文件，核对只读差异原文不进入打印或普通问答查找。原生删除成功信号不明时不能宣称已清。 | [I76](ISSUE_CENTER.md#td-i76) [I86](ISSUE_CENTER.md#td-i86) [I90](ISSUE_CENTER.md#td-i90) [I96](ISSUE_CENTER.md#td-i96) |
 
 ## 边界与取舍
 
@@ -74,11 +74,11 @@
 | --- | --- |
 | 按来源分两套题卡、选中、排版、查找和定位，按滚动方向、时间或松手坐标猜选 | 两路全速，逐处命中，同版原句不移。短答仍能上翻，末轮须由网页确认 |
 | 比较邻题找差异、自动标题、摘要、分类、合并同文题、题卡外悬停图标 | [问题栏](DESIGN_CENTER.md#问题栏)只按本题和可用宽度排版，保留原文、复制和原生编辑入口 |
-| 借空稿续写、末尾另建续稿、折叠、摘要、数量条与逐稿放大 | 原位续写。长稿框内滚动，多稿依次可达。上限只约束主动新建 |
+| 借空稿或末尾续写、折叠、摘要、数量条、逐稿放大、按下标认稿 | 原位续写。长稿框内滚动，多稿依次可达。上限只约束主动新建 |
 | TD-016 双向搬稿、预填与接回，常驻第二输入区，重复控件和独立模型、上传、语音、预览系统 | [原生操作](DESIGN_CENTER.md#分栏与原生输入的边界)按需出现。独立输入与遗留副本受保护，只接收本稿发起且可核实的听写 |
-| 每对话排版覆盖、稍后再读、批量已读及其撤销、多层返回、通知显示对话标题、定时暂停 | [全局排版与单次返回](#弹窗和设置)，保留单答提醒、暂停与恢复、生成、完成、新答、中断及需确认状态 |
+| 对话排版覆盖、设置页排版、仅复制文字的反馈框、模拟页内提醒测试、稍后再读、批量已读及撤销、多层返回、通知标题、定时暂停 | [全局排版与单次返回](#弹窗和设置)，单答提醒、暂停与恢复、生成、完成、新答、中断及需确认状态 |
 | 隐藏引文重建、跨页同步编辑、稿组管理、离线未读推算、查找筛选、整库索引 | 原稿重选、每页隔离、提交互斥和安全取回。[原位查找](DESIGN_CENTER.md#原位查找)保留未命中问题 |
-| 逐类扩充监测、推演任务阶段、代办授权、重建网页专属流程、额外打印版式 | 已有图片等新增识别、原生流程进出和 [I76](ISSUE_CENTER.md#td-i76) 打印隐私 |
+| 逐类扩充监测、按通用样式改写正文内部、推演任务、代授权、复刻网站业务、额外打印版式 | 核心读写完整，原生能力复用，网站业务可达并安全返回。保留已有图片等新增识别和 [I76](ISSUE_CENTER.md#td-i76) 打印隐私 |
 | 逐版回补、重复验收 | 只在最新候选验证现行要求，保留历史证据和升级输入 |
 
 [查找](tests/reading.cjs)中仍验提交、授权和窄窗。[新答](tests/find-reading.cjs)与[长列表](tests/deep-list.cjs)验普通选题不产生返回记录。[共答](tests/shared.cjs)与[长问](tests/card-edge.cjs)验实际命中与全文边界。
@@ -92,7 +92,7 @@
 | 编号和优先级 | 用户动作 | 通过条件 | 复验 |
 | --- | --- | --- | --- |
 | [I150](ISSUE_CENTER.md#td-i150) · P0 | TD-005 · 发送后立即接着写 | 网页只收到甲原稿。甲原位续写可独立撤销，核对选区、文字和材料。乙即使为空也不征用，主动改乙不抢回。 | [接续输入](tests/continuation.cjs) |
-| [I151](ISSUE_CENTER.md#td-i151) · P1 | TD-005 · 多稿连续写入 | 记录未编辑稿的实际 DOM 变更，稳定输入期间为零。 | [输入性能](tests/continuation.cjs) |
+| [I151](ISSUE_CENTER.md#td-i151) · P1 | TD-005 · 多稿连续写入 | 普通编辑只整理、传递变化稿，未改稿正文不重传，稳定输入时未改稿 DOM 零改写。分测页面到后台、存储与末字恢复。 | [输入性能](tests/continuation.cjs) |
 | [I152](ISSUE_CENTER.md#td-i152) · P0 | TD-008 · 网页过渡期发送 | 多个可见目标不写不发，单一有效目标正常交付。停止不能误点原生提交。 | [归属](tests/continuation.cjs) · [停止](tests/host.cjs) |
 | [I153](ISSUE_CENTER.md#td-i153) · P1 | TD-017 · 重绘后续读 | 同版同段落重绘或切回后，测原句纵坐标。网页下一帧追底或偏移后再读一次，立即滚轮操作应接管。 | [原句](tests/continuation.cjs) |
 | [I154](ISSUE_CENTER.md#td-i154) · P1 | TD-005 · 使用原生菜单 | 可用原生控件不重复。菜单展开不发、不假报占用、不挤稿。关闭即恢复，已有原文可核对。 | [菜单](tests/maturity.cjs) |
@@ -106,7 +106,7 @@
 
 | 编号和优先级 | 用户动作 | 通过条件 | 复验 |
 | --- | --- | --- | --- |
-| [I147](ISSUE_CENTER.md#td-i147) · P0 | TD-005 · 输入法选词 | 合成期间回车不提交，退出候选不关分栏。选定、撤销或中断后下一次主动回车只发一次。 | [输入](tests/durability.cjs) |
+| [I147](ISSUE_CENTER.md#td-i147) · P0 | TD-005 · 输入法选词 | 输入法合成期间回车不发。Esc 先交输入法与网页，只收最上层临时界面，无则放行，不退出分栏。选定、撤销或中断后下一次主动回车只发一次。 | [输入](tests/durability.cjs) |
 | [I148](ISSUE_CENTER.md#td-i148) · P1 | TD-005 · 切回原网页 | 原生框静默恢复文字后停发，清空后可手动发，无需改写草稿。 | [占用](tests/durability.cjs) |
 | [I149](ISSUE_CENTER.md#td-i149) · P1 | TD-017 · 读写中跳转又返回或页面重建 | 恢复同题和反向选区，直接输入下一字。账号切换不串稿，另有焦点不抢回，退出后不重挂。 | [接续](tests/durability.cjs) |
 
@@ -127,8 +127,8 @@ I124–I137 已接入[20 个离线场景](tests/next-input.cjs)，其中 15 个�
 | --- | --- | --- | --- |
 | [I124](ISSUE_CENTER.md#td-i124) · P0 | TD-025 · 混贴误发 | 正常说明完整替换选区，实收图文各一次。纯本机路径不入正文，不能安全区分时保住原稿，禁止静默部分交付。 | [materials](tests/materials.cjs) · [专项](tests/next-input.cjs) |
 | [I125](ISSUE_CENTER.md#td-i125) · P0 | TD-008 · 回执前丢字 | 回车与箭头各验一次。确认前后输入连续，第一问不变，失败时两段均可取回。中文合成不截断，切至乙稿或阅读时不夺焦、不排队。 | [focus-send](tests/focus-send.cjs) · [专项](tests/next-input.cjs) |
-| [I126](ISSUE_CENTER.md#td-i126) · P0 | TD-014 · 跨页提前解锁 | 失去持锁页后先核实原会话。未核实零提交，其他会话独立。核实结束后第一次主动操作只提交一次，不自动补发、不永久锁定。 | [parallel](tests/parallel.cjs) · [专项](tests/next-input.cjs) · [完整重启](tests/flight-restart.cjs) |
-| [I127](ISSUE_CENTER.md#td-i127) · P0 | TD-013 · 纯文字回显多件 | 零附件也核对。多件、少件、错件保留只读原文供核对，不重发。正常纯文字可清稿，引用内图片、装饰图不误判。 | [ack](tests/ack.cjs) · [专项](tests/next-input.cjs) |
+| [I126](ISSUE_CENTER.md#td-i126) · P0 | TD-014 · 跨页提前解锁 | 重入、重连或新证据到达即静默核实原问，必要时原处核对，不等下一稿试发。未明保稿停交，其他对话独立。解除占用不算送达、不代发。确认结束后首次主动提交原子复核，只发一次，不永久锁定。 | [parallel](tests/parallel.cjs) · [专项](tests/next-input.cjs) · [完整重启](tests/flight-restart.cjs) |
+| [I127](ISSUE_CENTER.md#td-i127) · P0 | TD-013 · 纯文字回显多件 | 零附件也核对，排除引文图、装饰图。正常送达可清稿。多件、少件、错件保留原文核对，不重发。送达有差异的原文只读，归属可证才随题，可复制、移除，不占稿位、编号或恢复稿数，不接引用、不重发，沿用原期限及隐私。 | [ack](tests/ack.cjs) · [专项](tests/next-input.cjs) |
 | [I128](ISSUE_CENTER.md#td-i128) · P1 | TD-025 · 切回丢附件 | 账号、工作区、对话及稿组均匹配时，文件仍属原稿且可用。归属未明不展示，换号、刷新和清除不恢复文件实体。联验 I123、I134，重开后只记缺件数，补件不冒充原件。 | [navigation](tests/navigation.cjs) · [专项](tests/next-input.cjs) |
 | [I129](ISSUE_CENTER.md#td-i129) · P1 | TD-008 · 切回丢撤销 | 同页往返后撤销和重做只作用于原稿，选区方向与位置可恢复。乙稿及原生框均不变，撤销历史不落盘。 | [history-target](tests/history-target.cjs) · [专项](tests/next-input.cjs) |
 | [I130](ISSUE_CENTER.md#td-i130) · P1 | TD-025 · 混贴撤销错配 | 同一次混贴的文字与新增材料共同撤销和重做。旧附件与其他稿不动，撤销后核实表单无多余文件。若误发按 P0 拦截。 | [materials](tests/materials.cjs) · [专项](tests/next-input.cjs) |
