@@ -134,6 +134,40 @@ module.exports=check=>{
     await p.keyboard.press(undo+'+z');assert.equal(await d.inputValue(),'旧文');assert.equal(await files.count(),0);
     await p.keyboard.press(undo+'+Shift+z');assert.equal(await d.inputValue(),'说明');assert.equal(await files.count(),1);
   });
+  check('I131-command-caret',async({p,d,r,open,sent})=>{
+    await open();
+    await p.setViewportSize({width:615,height:1050});
+    await r.locator('.pencil').waitFor();
+    if(!await d.isVisible())await r.locator('.pencil').click();
+    const old='起始\n'+'后文\n'.repeat(55)+'结尾',text='新内容\n'.repeat(50);
+    await d.fill(old);
+    const at=await p.locator('[data-td-scroll]').evaluate(n=>{n.scrollTop=250;return n.scrollTop});
+    const inserted=await d.evaluate((n,text)=>{
+      n.focus();n.setSelectionRange(3,3);n.scrollTop=0;
+      // Chromium may emit only input, once for each fragment of the
+      // same replacement. The installed value is already complete.
+      return document.execCommand('insertText',false,text);
+    },text);
+    assert.ok(inserted);
+    const verify=async()=>{
+      await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      const state=await d.evaluate(n=>{
+        const css=getComputedStyle(n),line=parseFloat(css.lineHeight);
+        const y=parseFloat(css.paddingTop)+(n.value.slice(0,n.selectionEnd).split('\n').length-1)*line-n.scrollTop;
+        return {y,line,height:n.clientHeight,index:n.selectionEnd,focused:n.matches(':focus')};
+      });
+      assert.ok(state.y>=-1&&state.y+state.line<=state.height+1,JSON.stringify(state));
+      assert.equal(state.index,3+text.length);assert.ok(state.focused);
+      assert.equal(await d.inputValue(),old.slice(0,3)+text+old.slice(3));
+      assert.equal(await p.locator('[data-td-scroll]').evaluate(n=>n.scrollTop),at);
+    };
+    await verify();await p.keyboard.press(undo+'+z');
+    assert.equal(await d.inputValue(),old);
+    await p.keyboard.press(undo+'+Shift+z');await verify();
+    await p.keyboard.insertText('X');
+    assert.equal(await d.inputValue(),old.slice(0,3)+text+'X'+old.slice(3));
+    assert.deepEqual(await sent(),[]);
+  });
   for(const redo of [false,true])check(redo?'I132-redo-caret':'I131-insert-caret',async({p,d,open})=>{
     await open();await d.fill(redo?'旧文':'起始\n'+'后文\n'.repeat(55)+'结尾');
     if(redo)await d.selectText();else await d.evaluate(n=>{n.setSelectionRange(3,3);n.scrollTop=0});

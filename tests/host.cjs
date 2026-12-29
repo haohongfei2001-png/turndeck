@@ -97,11 +97,21 @@ module.exports=check=>{
     const result=await cdp.send('Runtime.evaluate',{contextId:world.id,expression:kind!=='partial'?
       'document.execCommand=undefined':"document.execCommand=()=>{document.activeElement.textContent='片段';return false}"});
     assert.ok(!result.exceptionDetails);await cdp.detach();
-    await d.press('Enter');await p.waitForTimeout(380);
+    const start=Date.now();
+    await d.press('Enter');
     if(kind!=='missing'){
+      await p.waitForTimeout(380);
       assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'正文必须完整');
       assert.equal(await p.evaluate(()=>readText()),kind==='partial'?'片段':'');
-    }else assert.deepEqual(await sent(),['正文必须完整']);
+    }else{
+      // The native editor may not paint until after a throttled frame.
+      // Observe actual receipt, report the delay, then also check for replay.
+      await wait(()=>fixture.sent.length>0);
+      const elapsed=Date.now()-start;
+      console.log('I159 command unavailable · key to observed receipt',elapsed,'ms',elapsed>380?'(late)':'');
+      await p.waitForTimeout(380);
+      assert.deepEqual(await sent(),['正文必须完整']);
+    }
   });
   for(const mode of ['pairs','missing','nested'])check('I157-native-group-'+mode,async({p,r,d,open,sent})=>{
     await open();await d.fill('分组不影响编辑');

@@ -1794,8 +1794,8 @@
       if(revealEdit===draft)revealEdit=undefined;
     });
     if(shadow.activeElement===input)trackSize();
-    input.addEventListener('input',()=>{
-      if(!drafts.includes(draft)||disposed||key!==route())return;
+    input.addEventListener('input',event=>{
+      if(TurndeckDrafts.repeatedInput.has(event)||!drafts.includes(draft)||disposed||key!==route())return;
       markEdit(draft);
       if(receipt?.draft===draft)receipt=null;
 

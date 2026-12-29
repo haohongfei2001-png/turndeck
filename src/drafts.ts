@@ -28,6 +28,9 @@ namespace TurndeckDrafts {
   type PasteFiles={added:File[];missing:number;restored:number};
   export const pasteEdits=new WeakMap<HTMLTextAreaElement,PasteFiles>();
   type DraftEdit={paste?:PasteFiles;value:string;start:number;end:number;direction:'forward'|'backward'|'none'};
+  // Same-value notifications from a single browser edit need no new save.
+  // Keep the event itself intact for the host and other observers.
+  export const repeatedInput=new WeakSet<Event>();
   export const historyFor=new WeakMap<HTMLTextAreaElement,(redo:boolean)=>void>();
   export function bind(field:HTMLTextAreaElement,visible:(field:HTMLTextAreaElement)=>boolean,
                        revealCaret:(field:HTMLTextAreaElement)=>void,restore:(paste:PasteFiles,redo:boolean)=>void,fromEmpty=false){
@@ -78,7 +81,18 @@ namespace TurndeckDrafts {
     };
     field.addEventListener('compositionend',endComposition);
     field.addEventListener('input',event=>{
-      if(!composing&&!replaying)record(before??prior,(event as InputEvent).inputType||'');
+      if(composing||replaying)return;
+      const edit=event as InputEvent;
+      // Some editing commands install the entire replacement, then emit a
+      // trusted input per fragment with no beforeinput. Never merge such a
+      // command with adjacent keystrokes or replay its data into the field.
+      const command=!before&&edit.isTrusted&&!edit.isComposing&&edit.inputType==='insertText'&&!pasteEdits.has(field);
+      if(command&&prior.value===field.value&&prior.start===field.selectionStart&&prior.end===field.selectionEnd){
+        repeatedInput.add(event);
+        return;
+      }
+      record(before??prior,command?'command':edit.inputType||'');
+      if(command&&field.matches(':focus')&&visible(field))revealCaret(field);
     });
     field.addEventListener('blur',()=>{endComposition();reset()});
     historyFor.set(field,redo=>{
