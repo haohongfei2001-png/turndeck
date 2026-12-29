@@ -55,7 +55,7 @@ npm run package
 
 ### 唯一开发线
 
-由 [开发中心](DEVELOPMENT_CENTER.md#版本顶替与更新)统筹版本顶替、归档和升级。AI 负责同步调整所有相关规则和实现。仅换版时运行 `npm run center:sync` 更新版号。
+由 [开发中心](DEVELOPMENT_CENTER.md#版本顶替与更新)统筹版本顶替、归档和升级。[当前任务](TASK_CENTER.md#当前任务)按共同原因统筹。[产品完工](DEVELOPMENT_CENTER.md#产品完工标准)另验实际使用、同包现场证据和设计体验，构建及脚本成功只证明各自覆盖的范围。仅换版时运行 `npm run center:sync` 更新版号。
 
 集成复验只需提供上一次解压后的扩展目录。默认沿用它作视觉参考，也可传入第二个独立的认可界面目录。两个目录都只读。
 
