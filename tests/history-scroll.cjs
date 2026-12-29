@@ -1,0 +1,306 @@
+// Real installed extension, synthetic host. No bookmark and no web requests.
+'use strict';
+const assert=require('node:assert/strict');
+module.exports=check=>{
+  const frame=p=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  const up=async(p,nav)=>{
+    const b=await nav.boundingBox();
+    assert.ok(b,'The question rail disappeared');
+    await p.mouse.move(b.x+b.width*.45,b.y+b.height*.4);
+    await p.mouse.wheel(0,-4000);
+  };
+  for(const mode of ['long','short','button','stalled','choice','wrapper','shift','keyboard']){
+    check('I157-history-scroll-'+mode,async({p,r,d,open,sent,wait})=>{
+      const short=mode==='short',initial=short?2:24,pages=mode==='long'?4:1,batch=6;
+      const total=initial+batch*pages;
+      await p.addInitScript(({mode,total,initial,batch})=>document.addEventListener('DOMContentLoaded',()=>{
+        const list=document.querySelector('#thread-list'),host=document.querySelector('#scroll');
+        list.replaceChildren();
+        // Identical questions must not be deduplicated by their text.
+        for(let i=1;i<=total;i++){
+          append('user',i%2?'继续':'问题 '+i);
+          const selected=mode==='shift'?total-batch:total;
+          append('assistant','回答 '+i+(i===selected&&mode!=='short'?'，长文。'.repeat(1150):''));
+        }
+        const nodes=Array.from(list.children),older=[];
+        for(let i=0;i<nodes.length;i+=2){
+          const group=document.createElement('div');
+          group.dataset.virtualizedTurn='';group.append(nodes[i],nodes[i+1]);older.push(group);
+        }
+        if(mode==='wrapper'){
+          // An older wrapper number now collides with the active question.
+          older[0].firstChild.dataset.turnId=older.at(-1).firstChild.dataset.turnId;
+        }
+        list.append(...older.splice(-initial));
+        fixture.requests=0;fixture.overlaps=0;fixture.wrong=0;
+        const request=()=>{
+          if(!fixture.armed)return;
+          fixture.requests++;
+          if(!older.length||mode==='stalled')return;
+          if(fixture.release){fixture.overlaps++;return}
+          fixture.release=()=>{
+            fixture.release=null;
+            const root=document.getElementById('turndeck-root').shadowRoot;
+            const first=root.querySelector('.turn');
+            fixture.anchor=[first.dataset.tdTurn,first.getBoundingClientRect().top];
+            if(mode==='shift'){
+              fixture.tail=Array.from(list.children).slice(-batch);
+              for(const el of fixture.tail)el.remove();
+            }
+            list.prepend(...older.splice(-batch));
+          };
+          if(mode!=='choice')setTimeout(fixture.release,100);
+        };
+        if(mode==='button'||mode==='choice'){
+          for(const hidden of [true,false]){
+            const b=document.createElement('button');
+            b.dataset.loadEarlier='';b.hidden=hidden;b.textContent='加载更多';
+            b.onclick=hidden?()=>fixture.wrong++:request;document.querySelector('main').append(b);
+          }
+        }else{
+          host.addEventListener('scroll',()=>{if(host.scrollTop<=0)request()});
+        }
+      },{once:true}),{mode,total,initial,batch});
+      await open();
+      const nav=r.locator('nav'),cards=nav.locator('.turn'),scroll=p.locator('#scroll');
+      const selected=()=>nav.locator('.turn[aria-current=true]').getAttribute('data-td-turn');
+      const current=mode==='shift'?total-batch:total;
+      await cards.nth(current-total+initial-1).click();
+      await d.fill('正在修改的草稿');await d.evaluate(el=>el.setSelectionRange(1,4,'backward'));
+      if(!short)await scroll.evaluate(el=>el.scrollTop=380);
+      await nav.evaluate(el=>el.scrollTop=el.scrollHeight);
+      await frame(p);
+      assert.equal(await cards.count(),initial);
+      assert.equal(await selected(),'turn-'+(2*current-1));
+      const y=short?0:380;
+      assert.equal(await scroll.evaluate(el=>el.scrollTop),y);
+      if(short){
+        for(const region of [nav,scroll])assert.ok(await region.evaluate(el=>el.scrollHeight<=el.clientHeight));
+      }
+      await p.evaluate(()=>fixture.armed=true);
+      await p.waitForTimeout(230);
+      assert.equal(await p.evaluate(()=>fixture.requests),0,'Opening the reader must not crawl the chat');
+      for(let page=1;page<=pages;page++){
+        if(mode==='keyboard'){
+          await nav.evaluate(n=>{n.tabIndex=-1;n.focus({preventScroll:true})});
+          await p.keyboard.press('Home');
+        }else await up(p,nav);
+        await p.waitForFunction(n=>fixture.requests>=n,page);
+        if(mode==='shift'){
+          // Equal-length slide, no explicit suffix flag. The visible historic
+          // tail must not become the authority to deliver an unsent question.
+          await wait(()=>!!fixture.tail);await frame(p);
+          if(await d.isVisible())await d.press('Enter');
+          await p.waitForTimeout(280);
+          assert.deepEqual(await sent(),[]);
+          await p.evaluate(()=>list.append(...fixture.tail));
+          await d.waitFor();await r.locator('.send:enabled').waitFor();
+          assert.equal(await d.inputValue(),'正在修改的草稿');
+          assert.equal(await selected(),'turn-'+(2*current-1));
+          assert.deepEqual(await sent(),[]);
+          return;
+        }else if(mode==='stalled'){
+          // No new prefix. Layout changes and an unrelated node must not start a retry loop.
+          await p.evaluate(()=>list.append(document.createElement('span')));
+          await p.waitForTimeout(1700);
+          assert.equal(await cards.count(),initial);
+        }else{
+          if(mode==='choice'){
+            await wait(()=>!!fixture.release);
+            await cards.nth(1).click();await p.evaluate(()=>fixture.release());
+          }
+          const count=initial+page*batch;
+          await p.waitForFunction(n=>document.getElementById('turndeck-root').shadowRoot
+            .querySelectorAll('nav .turn').length>=n,count);
+          await frame(p);
+          const ids=await cards.evaluateAll(rows=>rows.map(row=>row.dataset.tdTurn));
+          if(mode==='wrapper'){
+            assert.equal(new Set(ids).size,total);
+            assert.equal(await cards.last().getAttribute('aria-current'),'true');
+          }else assert.deepEqual(ids,Array.from({length:count},(_,i)=>'turn-'+(2*(total-count+i)+1)));
+          if(mode==='long'||mode==='button'){
+            const [id,top]=await p.evaluate(()=>fixture.anchor);
+            const after=await nav.locator('[data-td-turn="'+id+'"]').evaluate(el=>el.getBoundingClientRect().top);
+            assert.ok(Math.abs(after-top)<2,'The old first question jumped after a prepend');
+          }
+          await p.waitForTimeout(240);
+        }
+        assert.deepEqual(await p.evaluate(()=>[fixture.requests,fixture.overlaps,fixture.wrong]),[page,0,0],
+          'Only one native load per gesture, never a hidden button or an idle loop');
+        const active=mode==='choice'?total-initial+2:total;
+        if(mode!=='wrapper')assert.equal(await selected(),'turn-'+(active*2-1));
+        assert.equal(await p.locator('[data-td-answer]:visible').getAttribute('data-turn-id'),'turn-'+active*2);
+        assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-(mode==='choice'?0:y))<2);
+        assert.deepEqual(await d.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd,el.selectionDirection]),
+          ['正在修改的草稿',1,4,'backward']);
+        assert.deepEqual(await sent(),[]);
+      }
+      if(mode==='long'||mode==='wrapper'){
+        // Verify the oldest page is actionable, then return to the original line.
+        await cards.first().click();
+        assert.equal(await p.locator('[data-td-answer]:visible .markdown').textContent(),'回答 1');
+        await cards.last().click();await frame(p);
+        assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-y)<2);
+        assert.equal(await d.inputValue(),'正在修改的草稿');assert.deepEqual(await sent(),[]);
+      }
+    });
+  }
+  for(const mode of ['last','switch','twice'])check('I157-history-window-'+mode,async({p,r,d,open,sent})=>{
+    // The shell keeps a moving range. The user is reading the LAST reply
+    // when it is unloaded. No manual DOM rescue on the return gesture.
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      const host=document.querySelector('#scroll');
+      list.replaceChildren();
+      for(let i=1;i<=8;i++){
+        append('user','问题 '+i);append('assistant','回答 '+i+(i===8?'，长文。'.repeat(1150):''));
+      }
+      const nodes=Array.from(list.children),groups=[];
+      for(let i=0;i<nodes.length;i+=2){
+        const g=document.createElement('div');g.dataset.virtualizedTurn='';
+        g.append(nodes[i],nodes[i+1]);groups.push(g);
+      }
+      list.append(...groups.slice(2));
+      fixture.back=0;
+      fixture.shrink=()=>groups.slice(4,6).forEach(g=>g.remove());
+      fixture.partial=()=>list.append(...groups.slice(4,6));
+      host.addEventListener('scroll',()=>{
+        if(fixture.step==='up'&&host.scrollTop===0){
+          fixture.step='waiting';
+          setTimeout(()=>{
+            groups.slice(6).forEach(g=>g.remove());list.prepend(...groups.slice(0,2));
+          },60);
+        }else if(fixture.step==='down'&&host.scrollTop>0&&host.scrollTop+host.clientHeight>=host.scrollHeight-1){
+          fixture.step='done';fixture.back++;
+          setTimeout(()=>list.append(...groups.slice(6)),70);
+        }
+      });
+    },{once:true}));
+    await open();const nav=r.locator('nav'),cards=nav.locator('.turn'),scroll=p.locator('#scroll');
+    await cards.last().click();await d.fill('保留我的草稿');
+    await scroll.evaluate(el=>el.scrollTop=380);await frame(p);
+    await p.evaluate(()=>fixture.step='up');await up(p,nav);
+    await p.waitForTimeout(360);
+    assert.ok(await d.isVisible(),'The reader closed when the live tail left the window');
+    assert.equal(await cards.first().innerText(),'问题 1');
+    assert.equal(await nav.locator('[aria-current=true]').count(),0);
+    assert.equal(await p.locator('[data-td-answer]:visible').count(),0);
+    if(mode==='switch')await cards.first().click();
+    if(mode==='twice'){
+      await p.evaluate(()=>fixture.shrink());await frame(p);await p.waitForTimeout(120);
+      await p.evaluate(()=>fixture.partial());await frame(p);
+      assert.equal(await cards.count(),6);
+    }
+    assert.ok(await r.locator('.send').isDisabled());
+    await d.press('Enter');assert.deepEqual(await sent(),[]);
+    await p.evaluate(()=>fixture.step='down');
+    const b=await nav.boundingBox();
+    await p.mouse.move(b.x+b.width*.5,b.y+b.height*.4);await p.mouse.wheel(0,4000);
+    await r.locator('.send:enabled').waitFor({timeout:1800});await frame(p);
+    assert.equal(await p.evaluate(()=>fixture.back),1);
+    assert.equal(await cards.count(),8);
+    assert.equal(await nav.locator('[aria-current=true]').innerText(),mode==='switch'?'问题 1':'问题 8');
+    assert.equal(await p.locator('[data-td-answer]:visible').getAttribute('data-turn-id'),mode==='switch'?'turn-2':'turn-16');
+    assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-(mode==='switch'?0:380))<2);
+    assert.equal(await d.inputValue(),'保留我的草稿');assert.deepEqual(await sent(),[]);
+  });
+  for(const recycled of [false,true])check('I157-history-route-'+(recycled?'clone':'prepend'),async({p,r,d,open,sent,wait})=>{
+    await p.addInitScript(recycled=>document.addEventListener('DOMContentLoaded',()=>{
+      const host=document.querySelector('#scroll'),nodes=Array.from(list.children);
+      const groups=[0,2,4].map(i=>{
+        const group=document.createElement('div');group.dataset.virtualizedTurn='';
+        group.append(nodes[i],nodes[i+1]);return group;
+      });
+      list.append(...groups.slice(1));
+      host.addEventListener('scroll',()=>{
+        if(host.scrollTop!==0||!fixture.armed)return;
+        fixture.armed=false;
+        // The URL wins the race. The old form and the late history
+        // batch must never become evidence that the new page is ready.
+        // These are independent new chats. Sharing a destination would
+        // correctly retain the first case's in-flight submission lock.
+        history.pushState({},'','/c/new-history-route-'+(recycled?'clone':'prepend'));
+        setTimeout(()=>{
+          if(recycled)list.replaceChildren(...groups.map(g=>g.cloneNode(true)));
+          else list.prepend(groups[0]);
+          fixture.delayed=true;
+        },90);
+      });
+    },{once:true}),recycled);
+    await open();await d.fill('前一对话的草稿');
+    await p.evaluate(()=>fixture.armed=true);
+    await up(p,r.locator('nav'));await wait(()=>fixture.delayed);await frame(p);
+    await p.waitForTimeout(240);
+    assert.equal(await d.isVisible(),false);
+    assert.equal(await r.locator('.entry').isVisible(),false);
+    assert.deepEqual(await sent(),[]);
+    await p.evaluate(()=>{
+      list.replaceChildren();append('user','新对话首问');append('assistant','新对话首答');
+      list.querySelector('[data-message-id]').dataset.messageId='new-prompt';
+      document.querySelector('form').dataset.conversationId=location.pathname.split('/').at(-1);
+    });
+    await require('./enter.cjs')(r.locator('.entry'));await d.waitFor();
+    assert.equal(await d.inputValue(),'');assert.deepEqual(await sent(),[]);
+    await d.fill('仅新对话');await d.press('Enter');await wait(()=>fixture.sent.length===1);
+    assert.deepEqual(await sent(),['仅新对话']);
+  });
+  for(const hazard of ['form','conflict'])check('I157-history-scroll-reject-'+hazard,async({p,r,d,open,sent})=>{
+    await open();await d.fill('不能误发');
+    await p.evaluate(hazard=>{
+      fixture.wrong=0;
+      const b=document.createElement('button');
+      b.dataset.loadEarlier='';b.textContent='加载更多';b.onclick=()=>fixture.wrong++;
+      if(hazard==='form'){
+        const f=editor.closest('form');f.id='receiver';b.setAttribute('form',f.id);
+      }else b.dataset.composerSubmit='';
+      document.querySelector('main').append(b);
+    },hazard);
+    await frame(p);await up(p,r.locator('nav'));await p.waitForTimeout(240);
+    assert.equal(await p.evaluate(()=>fixture.wrong),0);
+    assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'不能误发');
+  });
+  check('I157-history-scroll-continuous',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      const list=document.querySelector('#thread-list'),nodes=Array.from(list.children);
+      const [first,...rest]=[0,2,4].map(i=>{
+        const g=document.createElement('div');g.dataset.virtualizedTurn='';
+        g.append(nodes[i],nodes[i+1]);return g;
+      });
+      list.append(...rest);
+      fixture.head=first;
+    },{once:true}));
+    await open();await d.fill('连续阅读中');
+    const ctx=p.context(),worker=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
+    // The integration router blocks non-fixture pages. Deliver the same
+    // options event from the installed worker to this disposable tab only.
+    await p.bringToFront();
+    await worker.evaluate(async()=>{
+      const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+      await chrome.tabs.sendMessage(tab.id,{op:'reader-options',mode:'continuous',draftLimit:3,
+        rememberReading:true,enter:'send',width:'standard',scale:100});
+    });
+    await p.waitForFunction(()=>document.querySelectorAll('[data-td-answer]').length===2);
+    await frame(p);
+    const scroll=p.locator('#scroll');
+    await scroll.evaluate(el=>el.scrollTop=0);await frame(p);
+    assert.equal(await r.locator('.turn').count(),2);
+    await scroll.evaluate(el=>{
+      fixture.requests=0;
+      el.addEventListener('scroll',()=>{
+        if(el.scrollTop>0||fixture.requests++)return;
+        fixture.top=list.firstElementChild.getBoundingClientRect().top;
+        setTimeout(()=>list.prepend(fixture.head),80);
+      });
+    });
+    // The reader is already at zero. The wheel still expresses an explicit
+    // request for earlier content, even without a native position change.
+    await up(p,scroll);
+    await p.waitForFunction(()=>document.querySelectorAll('[data-td-answer]').length===3);
+    await frame(p);
+    assert.equal(await p.evaluate(()=>fixture.requests),1);
+    assert.ok(await p.evaluate(()=>Math.abs(list.children[1].getBoundingClientRect().top-fixture.top)<2),
+      'Prepending a continuous answer moved the line under the reader');
+    await up(p,scroll);await frame(p);
+    assert.ok(await p.locator('[data-td-answer]').first().evaluate(el=>el.getBoundingClientRect().top>=-1));
+    assert.equal(await d.inputValue(),'连续阅读中');assert.deepEqual(await sent(),[]);
+  });
+};

@@ -4,16 +4,35 @@ namespace TurndeckReading {
   type Answer={answers:HTMLElement[];assistant?:HTMLElement};
   // Ask the shell to mount one boundary while keeping the selected
   // native group at its screen coordinates. Never clone or reparent it.
-  export function recoverViewport(turn:Answer,scroll:HTMLElement,done:()=>void,edge:'start'|'end'='end'){
-    const group=turn.assistant?.closest<HTMLElement>('[data-virtualized-turn]');
-    if(!group||!scroll.contains(group)||!group.offsetHeight||group.style.translate||
-       getComputedStyle(group).translate!=='none'||!turn.answers.every(a=>group.contains(a)))return;
+  export function recoverViewport(turn:Answer|undefined,scroll:HTMLElement,done:()=>void,edge:'start'|'end'='end',continuous=false,gesture=false){
+    const wrapper=turn?.assistant?.closest<HTMLElement>('[data-virtualized-turn]');
+    const group=continuous&&wrapper?.parentElement!==scroll?wrapper?.parentElement:wrapper;
+    // The selected answer can be outside a verified sliding range. There
+    // is then no answer on screen to translate. Only a gesture may probe it.
+    if(!turn&&(!gesture||continuous))return;
+    if(turn&&(!group||!scroll.contains(group)||!group.offsetHeight||group.style.translate||
+       getComputedStyle(group).translate!=='none'||!turn.answers.every(a=>group.contains(a))))return;
     const y=scroll.scrollTop;
-    if(edge==='start'?y<2:scroll.scrollHeight-scroll.clientHeight-y<2)return;
+    const atEnd=edge==='end'&&scroll.scrollHeight-scroll.clientHeight-y<2;
+    if(atEnd&&!gesture)return;
+    const range=atEnd&&scroll.scrollHeight<=scroll.clientHeight;
+    if(range)scroll.setAttribute('data-td-range','');
+    else if(atEnd&&y>0)scroll.scrollTop=Math.max(0,y-2);
+    if(edge==='start'&&y===0){
+      // Reaching zero must produce a real scroll event even when the reply
+      // fits in one screen. Both writes happen before the next layout paint.
+      const short=scroll.scrollHeight<=scroll.clientHeight;
+      if(short)scroll.setAttribute('data-td-range','');
+      try{
+        scroll.scrollTop=2;
+        if(!scroll.scrollTop)return;
+        scroll.scrollTop=0;
+      }finally{if(short)scroll.removeAttribute('data-td-range')}
+    }
     scroll.scrollTop=edge==='start'?0:scroll.scrollHeight;
     const end=scroll.scrollTop;
-    group.style.translate='0 '+(end-y)+'px';
-    const owned=group.style.translate;
+    if(group)group.style.translate='0 '+(end-y)+'px';
+    const owned=group?.style.translate;
     let closed=false;
     // For a hidden prefix the scroll event itself proves that the native
     // boundary was reached. Release the borrowed offset after dispatch,
@@ -27,7 +46,8 @@ namespace TurndeckReading {
       if(closed)return;
       closed=true;clearTimeout(timer);cancelAnimationFrame(frame);
       scroll.removeEventListener('scroll',reached);
-      if(group!.style.translate===owned)group!.style.removeProperty('translate');
+      if(group&&group.style.translate===owned)group.style.removeProperty('translate');
+      if(range)scroll.removeAttribute('data-td-range');
       if(scroll.scrollTop===end)scroll.scrollTop=y;
       done();
     }

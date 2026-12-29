@@ -97,8 +97,16 @@ namespace TurndeckComposer {
     if(!root)return null;
     const buttons=all(historySelector,root)
       .filter(el=>visible(el)&&el.closest('main')===root&&!el.closest('form,[inert],[hidden],[aria-hidden=true],'+selector)&&
-        !el.matches(':disabled,[aria-disabled=true]')&&getComputedStyle(el).visibility==='visible');
-    return buttons.length===1?buttons[0]:null;
+        getComputedStyle(el).visibility==='visible');
+    const b=buttons[0];
+    // A scroll is never consent to submit, reset or act on a conversation.
+    // A button outside the composer can still own it through its form ID.
+    if(buttons.length!==1||!(b instanceof HTMLButtonElement)||b.form||!actionable(b)||
+       b.matches('[form],[formaction],[type]:not([type=button i]),[data-composer-submit],[data-composer-primary-action],'+
+         '#composer-submit-button,[data-testid]:not([data-testid="load-more-messages"]),[data-requires-user-action],'+
+         '[aria-haspopup],[data-send-label],[data-stop-label],'+configSelector)||TurndeckPage.otherAction(b)||
+       /send|submit|delete|remove|approve|发送|提交|删除|移除|确认操作/i.test([b.ariaLabel,b.title,b.innerText].join(' ')))return null;
+    return b;
   }
   export function actionable(b:HTMLButtonElement){
     return !TurndeckPage.isStop(b)&&visible(b)&&
