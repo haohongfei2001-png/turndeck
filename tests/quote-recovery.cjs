@@ -42,7 +42,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   assert.deepEqual(await drafts.evaluateAll(xs=>xs.map(x=>x.value)),['甲','丢不得的乙']);
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
   await root.locator('.quote button[aria-label=移除引用]').last().click();
-  await drafts.last().selectText();await drafts.first().focus();
+  await drafts.last().focus();await drafts.last().selectText();
   await quote(2);await p.keyboard.type('abc');await p.keyboard.press('Enter');
   assert.deepEqual(await drafts.evaluateAll(xs=>xs.map(x=>x.value)),['甲','丢不得的乙']);
   assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);

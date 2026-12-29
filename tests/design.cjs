@@ -30,7 +30,14 @@ async function render(extension){
       // A single rasterization of the rounded editor can differ from the
       // very next frame by one grey level. Settle each build independently.
       // Never use the other build to pick a frame or allow a pixel tolerance.
-      const capture=()=>p.screenshot({animations:'disabled',caret:'hide',mask:box?[heading]:[]});
+      const mask=box?[heading]:[];
+      if(name==='empty'){
+        // The default empty editor now offers another draft. Check that
+        // action separately and compare every pixel outside its container.
+        if(extension===here)assert.ok(await ui('[data-td-add]').isVisible());
+        mask.push(ui('.draft-actions'));
+      }
+      const capture=()=>p.screenshot({animations:'disabled',caret:'hide',mask});
       let image=await capture(),stable=false;
       for(let i=0;i<4&&!stable;i++){
         const next=await capture();

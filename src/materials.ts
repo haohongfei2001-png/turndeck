@@ -24,6 +24,25 @@ namespace TurndeckMaterials {
     });
   }
   export const nativeQuote=(e:El)=>nativeQuotes(e)[0];
+  export function quotePayloadMatches(chip:El,text:string){
+    if(!chip.hasAttribute('data-annotation-attachment'))return chip.textContent===text;
+    if(chip.hasAttribute('aria-labelledby')){
+      // The native annotation group exposes the count and the actual
+      // excerpt as two distinct labels, nested below an icon and wrapper.
+      const ids=chip.getAttribute('aria-labelledby')!.trim().split(/\s+/);
+      if(ids.length!==2||!ids[0]||ids[0]===ids[1])return false;
+      const labels=all('[id]',chip);
+      const [count,body]=ids.map(id=>labels.filter(n=>n.id===id));
+      if(count.length!==1||body.length!==1||count[0].parentElement!==body[0].parentElement)return false;
+      const title=count[0].textContent||'';
+      return /^(?:1\s*(?:条注释|條註解|條註釋|annotation))$/iu.test(title)&&
+        body[0].textContent===text&&chip.textContent===title+text;
+    }
+    if(chip.textContent===text)return true;
+    const parts=[...chip.childNodes].filter(n=>n.textContent);
+    return parts.length===2&&/^(引用文字|引用文本|引用|引文|Quoted text|Quote)$/iu.test(parts[0].textContent!)&&
+      parts[1].textContent===text;
+  }
   export const photoSet=(files:File[])=>files.every(f=>f.type.startsWith('image/'));
   const {desktopFile,desktopPreview,fileSelector,uploadStatus,removalLabel}=TurndeckPage;
   export function fileFields(owner:Element){

@@ -76,7 +76,7 @@ async function run(page) {
     return text.height>=24 && action.top>=text.bottom && action.bottom<=innerHeight;
   }), 'An idle composer needs a full writing area and reachable actions');
   const add=root.locator('[data-td-add]');
-  assert.ok(await add.isHidden(),'The empty editor needs only its own attachment and send controls');
+  assert.ok(await add.isVisible(),'An empty draft still allows a new independent draft');
   assert.ok(await root.locator('.draft .attach').isVisible());
   assert.equal(await turns.count(), 3);
   await turns.nth(0).click();
@@ -515,7 +515,11 @@ async function run(page) {
     finally { await recovery.close(); }
     for(const name of require('./focused.cjs').browser){
       // Each independent scenario starts in the ordinary ChatGPT view.
-      await context.serviceWorkers()[0].evaluate(()=>chrome.storage.local.remove('split'));
+      await context.serviceWorkers()[0].evaluate(async name=>{
+        await chrome.storage.local.remove(['split','readerOptions']);
+        if(['layout','viewport','editing'].includes(name))
+          await chrome.storage.local.set({readerOptions:{draftLimit:4,rememberReading:true}});
+      },name);
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
       try { await require('./'+name+'.cjs')(page, url, otherUrl, assert, eventually); console.log('CHECKED · '+name); }

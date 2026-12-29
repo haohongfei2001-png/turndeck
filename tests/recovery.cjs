@@ -75,6 +75,7 @@ module.exports = async (page,url,worker,assert,eventually) => {
     await first.evaluate(n=>n.setSelectionRange(1,2));
   },true);
   assert.deepEqual(await values(),['正在写','草稿丙','草稿乙','草稿甲']);
+  assert.ok(await root.locator('[data-td-add]').isHidden(),'Recovery above the limit preserves the entire group');
   assert.equal(await first.evaluate(n=>n.getRootNode().activeElement===n),true);
   await page.keyboard.insertText('接着');
   assert.equal(await first.inputValue(),'正接着写');

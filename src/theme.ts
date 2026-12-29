@@ -241,6 +241,7 @@ namespace TurndeckTheme {
     .draft-actions { display:flex; flex:1 0 max-content; justify-content:flex-end; min-height:32px; order:1 }
     .draft-actions [data-td-add] { display:flex; gap:6px; width:auto; height:32px; padding:0 10px;
       font-size:14px; font-weight:500; color:var(--muted); border-radius:18px }
+    .draft-actions [data-td-add][hidden] { display:flex!important;visibility:hidden;pointer-events:none }
     .draft-actions [data-td-add]:enabled:hover { color:var(--ink) }
     .draft-actions [data-td-add] svg { width:17px; height:17px }
     @container (max-width:345px) {
@@ -265,6 +266,10 @@ namespace TurndeckTheme {
     /* Expanded questions already have a sticky footer. Share its clear space. */
     .card.full.tall .source-action { position:sticky; grid-area:1 / 1; justify-self:start; align-self:end;
       left:auto; top:auto; bottom:8px; transform:none; margin:0 0 8px calc(var(--inset) - 5px); z-index:1 }
+    @media (hover:none) {
+      .card.selected .source-action { opacity:1; pointer-events:auto }
+      .card.selected:not(.tall):has(.source-action) .turn:is(.new,.busy):before { opacity:0 }
+    }
     .card:not(.selected) .source-action { display:none }
     .settings,.need,.material,.older { display:flex; align-items:center; color:var(--accent);
       font-size:13px; max-width:100%; min-height:30px; padding:4px 8px; gap:6px; overflow-wrap:anywhere }

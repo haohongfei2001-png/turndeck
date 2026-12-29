@@ -76,8 +76,8 @@ async function check(ctx,worker){
   const stored=()=>worker.evaluate(async()=>Object.entries(await chrome.storage.local.get(null))
     .filter(([key])=>key.startsWith('draft.')).flatMap(([,r])=>r.items.map((text,i)=>[text,r.expires[i]])));
   const toggle=async enabled=>{
-    await options.locator('input').setChecked(enabled);
-    await options.waitForFunction(()=>!document.querySelector('input').disabled);
+    await options.locator('#save').setChecked(enabled);
+    await options.waitForFunction(()=>!document.querySelector('#save').disabled);
   };
   const before=await stored();
   assert.equal(before.length,2);
@@ -101,7 +101,7 @@ async function check(ctx,worker){
   await options.locator('#clear').click();
   assert.equal((await stored()).length,2);
   options.once('dialog',d=>d.accept());
-  await options.locator('#clear').click();await options.waitForFunction(()=>!document.querySelector('input').disabled);
+  await options.locator('#clear').click();await options.waitForFunction(()=>!document.querySelector('#save').disabled);
   await c.field.fill('stale');
   await c.page.reload();await c.field.waitFor();assert.equal(await c.field.inputValue(),'');
   await toggle(false);

@@ -14,7 +14,7 @@ async function run(){
         chrome.runtime={sendMessage:async({op,enabled,split})=>{
           window.calls.push(op);
           if(window.fail)return null;
-          return {enabled:op==='status'||enabled,epoch:'test',split:op==='status'||split};
+          return {draftLimit:3,rememberReading:true,enabled:op==='status'||enabled,epoch:'test',split:op==='status'||split};
         },openOptionsPage:async()=>{throw Error('Options unavailable')}};
         chrome.tabs={
           query:async()=>[{id:13}],
@@ -27,7 +27,7 @@ async function run(){
         };
       });
       await page.goto(pathToFileURL(path.resolve(__dirname,'../extension/options.html')).href);
-      const layout=page.getByRole('combobox'),toggle=page.getByRole('switch'),clear=page.locator('#clear'),status=page.getByRole('status');
+      const layout=page.locator('#layout'),limit=page.locator('#draftLimit'),reading=page.locator('#reading'),toggle=page.locator('#save'),clear=page.locator('#clear'),status=page.getByRole('status');
       assert.equal(await toggle.isChecked(),true);
       assert.equal(await page.locator('html').getAttribute('lang'),locale==='zh-CN'?'zh-CN':'en');
       assert.match(await page.locator('#scope').innerText(),/所有账号|all accounts/);
@@ -36,7 +36,7 @@ async function run(){
       for(const width of [1280,390,320,240]){
         await page.setViewportSize({width,height:600});
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-        for(const control of [layout,toggle,clear]){
+        for(const control of [layout,limit,toggle,reading,clear]){
           const b=await control.boundingBox();
           assert.ok(b&&b.width>=24&&b.height>=24&&b.x>=0&&b.x+b.width<=width);
         }
@@ -45,11 +45,15 @@ async function run(){
       await page.keyboard.press('Tab');
       assert.equal(await layout.evaluate(e=>e.matches(':focus-visible')),true);
       await page.keyboard.press('Tab');
+      assert.equal(await limit.evaluate(e=>e.matches(':focus-visible')),true);
+      await page.keyboard.press('Tab');
       assert.equal(await toggle.evaluate(e=>e.matches(':focus-visible')),true);
       assert.equal(await toggle.evaluate(e=>getComputedStyle(e,'::before').transitionDuration),'0s');
       await page.keyboard.press('Space');
       assert.equal(await toggle.isChecked(),false);
       assert.equal(await toggle.evaluate(e=>e.matches(':focus-visible')),true);
+      await page.keyboard.press('Tab');
+      assert.equal(await reading.evaluate(e=>e.matches(':focus-visible')),true);
       await page.keyboard.press('Tab');
       assert.equal(await clear.evaluate(e=>e.matches(':focus-visible')),true);
       page.once('dialog',d=>d.dismiss());
@@ -66,6 +70,8 @@ async function run(){
       assert.equal(await toggle.evaluate(e=>getComputedStyle(e,'::before').visibility),'hidden');
       const retry=page.locator('#retry');
       assert.equal(await layout.inputValue(),'');
+      assert.equal(await limit.inputValue(),'');
+      assert.ok(await limit.isDisabled()&&await reading.isDisabled());
       assert.ok(await retry.isEnabled()&&await retry.isVisible());
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.evaluate(()=>{window.fail=false});await retry.click();

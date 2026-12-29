@@ -11,10 +11,15 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
       await rows.last().selectText();await rows.first().focus();
       if(trigger==='delete')await ui.locator('.remove').first().click();
       else {
+        // Pin the actual sibling before submitting. At the limit the IME
+        // landing field is inserted between the sender and this sibling.
+        const second=trigger==='delayed'?await rows.nth(1).elementHandle():null;
         if(trigger==='arrow')await ui.locator('[data-td-send]').first().click();
         else await rows.first().press('Enter');
-        if(trigger==='delayed'){
-          await rows.nth(1).evaluate(e=>{e.focus();e.setSelectionRange(1,3,'backward')});
+        if(second){
+          assert.equal(await second.inputValue(),rest[0]);
+          await second.evaluate(e=>{e.focus();e.setSelectionRange(1,3,'backward')});
+          await second.dispose();
         }
         await eventually(async()=>await tab.evaluate(()=>fixture.pending),'Missing native request');
         await tab.evaluate(()=>fixture.finish());

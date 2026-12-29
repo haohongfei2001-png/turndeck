@@ -17,7 +17,8 @@
   type Turn = TurndeckTranscript.Turn;
   type Draft = {originalOnly?:boolean;storageId:string;pageOnly?:boolean;awaitingDelivery?:string;expires:number; quote?:Quote|null; source?:QuoteSource; files?:File[]|null; filesMissing?:number; order: number; row: El; input: HTMLTextAreaElement; send: HTMLButtonElement};
   type Policy={epoch:string;prior?:string;enabled:boolean;erased?:string;localOnly?:boolean;clear?:boolean};
-  type PolicyListener=(message:Policy&{op:string;from?:string;token?:string},
+  type ReaderOptions={draftLimit:number;rememberReading:boolean};
+  type PolicyListener=(message:Policy&Partial<ReaderOptions>&{op:string;from?:string;token?:string},
     sender:{id?:string;tab?:unknown;url?:string},respond:(reply:unknown)=>void)=>void;
   type Session = {id?:string; onMessage?:{addListener(fn:PolicyListener):void;removeListener(fn:PolicyListener):void}; sendMessage(message: unknown): Promise<unknown>};
   const runtime = (globalThis as typeof globalThis & {chrome?: {runtime?: Session}}).chrome?.runtime;
@@ -85,16 +86,27 @@
   const newest=create('button','newest');
   newest.type='button';
   newest.setAttribute('aria-live','polite');
-  newest.onclick=()=>{
-    const id=newest.dataset.target;
-    const item=id&&unseen.has(id)&&rows.get(id);
-    if(!item||!active||!panelOpen)return;
+  let advertised:Turn|undefined,pressedReply:Turn|undefined;
+  newest.onpointerdown=()=>{pressedReply=advertised};
+  newest.onpointercancel=()=>{pressedReply=undefined};
+  newest.onclick=event=>{
+    const target=event.detail?pressedReply:advertised;
+    pressedReply=undefined;
+    if(!target||!main||main!==conversation()||route()!==key||identity(key)!==account||
+        !active||!panelOpen||!unseen.has(target.id)||newest.dataset.target!==target.id)return;
+    const item=rows.get(target.id);
+    const matchesTarget=(t?:Turn)=>t?.id===target.id&&t.promptId===target.promptId&&t.replyId===target.replyId&&
+      t.user===target.user&&t.assistant===target.assistant&&t.question===target.question&&!!t.answers.length&&!t.ambiguous;
+    if(!item||!matchesTarget(turns[item.index])||!matchesTarget(collect(main).find(t=>t.id===target.id)))return;
     const keyboard=shadow.activeElement===newest;
+    rememberPosition();atMatch=-1;choose(target.id);
     revealCard(item);
-    if(keyboard)item.row.focus({preventScroll:true});
-    updateUnread();
+    if(narrow)setPanel(false);
+    else if(keyboard)item.row.focus({preventScroll:true});
+    if(foundHits.length)markAnswers();
   };
   newest.hidden=true;
+  let draftLimit=3,rememberReading=true;
   let editing:Draft|undefined;
   const currentDraft=()=>editing&&drafts.includes(editing)&&editing!==pending?editing:
     drafts.slice().reverse().find(d=>d!==pending)??drafts.at(-1);
@@ -102,10 +114,7 @@
   const addText=create('span', '', t('新草稿','New draft'));
   const add = button(['再写一个问题','Add a draft'],penPath,()=>{
     if(!active||key!==route()||identity(key)!==account)return;
-    const last=drafts.at(-1);
-    if(last&&last!==pending&&!last.input.readOnly&&!needsReview(last)&&!last.input.value.trim()&&last.quote===undefined&&!hasFiles(last)){
-      updateControls();focusDraft(last);
-    }else makeDraft('',true);
+    if(drafts.filter(d=>!d.row.hidden).length<draftLimit)makeDraft('',true);
   });
   add.dataset.tdAdd = '';
   add.append(addText);
@@ -397,7 +406,7 @@
     search.hidden=false;query.focus();query.select();
   });
   const collapse=action('collapse-action',['收起问题栏','Hide questions'],openPath,()=>setPanel(false));
-  const source=button(['查看原问题','View original question'],'M13 5h6v6M19 5 10 14M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4',()=>{
+  const source=button(['在原对话中查看','View in original conversation'],'M13 5h6v6M19 5 10 14M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4',()=>{
     const turn=turns.find(t=>t.id===selected);
     if(turn&&source.parentElement===rows.get(selected)?.card)revealNative(turn.user);
   });
@@ -650,9 +659,9 @@
   // The shell adjusts its offset on open and may repeatedly move the
   // scroll host to either end when a question arrives. Preserve the old reply only through that
   // layout change. A real gesture takes priority in the very same frame.
-  let settling:{id:string;intent:number;height?:number;restored?:boolean;painting?:boolean;until:number}|undefined;
-  function keepLine(height?:number){
-    const guard={id:selected,intent:readingIntent,height,until:performance.now()+350,painting:true,
+  let settling:{id:string;intent:number;bookmark?:Bookmark;height?:number;restored?:boolean;painting?:boolean;until:number}|undefined;
+  function keepLine(height?:number,bookmark?:Bookmark){
+    const guard={id:selected,intent:readingIntent,height,bookmark,until:performance.now()+350,painting:true,
       restored:height===undefined&&turns[rows.get(selected)?.index??-1]?.virtualized};
     settling=guard;
     requestAnimationFrame(()=>requestAnimationFrame(()=>{guard.painting=false}));
@@ -687,7 +696,7 @@
       known.clear();draftIds.clear();originalRows.clear();deadlines.clear();quotedRows.clear();sourceRows.clear();fileRows.clear();detachedGroups.clear();pendingRows.clear();
     }
     draftSlot=data.slot;previewToken=data.token||'';recoveryEpoch=data.epoch;persistDrafts=data.enabled;
-    if(data.places)bookmarks=data.places;
+    if(data.places&&rememberReading)bookmarks=data.places;
   }
   async function offerGroups(){
     if(!writerAudience||writerAudience!==audience())return;
@@ -743,7 +752,7 @@
   function storePlace(){
     clearTimeout(placeTimer);placeTimer=0;
     const turn=turns.find(t=>t.id===selected);
-    if(clearedLease||!active||!turn||!scope||!draftSlot||!runtime?.sendMessage||!turn.replyId||!turn.promptId||key===route()&&identity(key)!==account)return;
+    if(!rememberReading||clearedLease||!active||!turn||!scope||!draftSlot||!runtime?.sendMessage||!turn.replyId||!turn.promptId||key===route()&&identity(key)!==account)return;
     const place=positions.get(selected),a=place?.anchor;
     // A provisional selection must not replace a saved line with zero.
     if(!place&&bookmarks.some(b=>matches(turn,b)))return;
@@ -760,7 +769,7 @@
   }
   let lastReadAt=0;
   function saveLater(){
-    if(!scope)return;
+    if(!scope||!rememberReading||pendingTarget&&'bookmark' in pendingTarget)return;
     lastReadAt=performance.timeOrigin+performance.now();
     clearTimeout(placeTimer);placeTimer=window.setTimeout(storePlace,220);
   }
@@ -851,6 +860,16 @@
   },{...listen,capture:true,passive:true});
   function restorePosition(atOrigin=false){
     if(!scroller||!selected)return;
+    // While a saved virtual turn is mounting, the first layout can contain
+    // just the shell, or a clamped 0px range. Rebuild from the original
+    // bookmark once the answer is measurable, yielding to the first gesture.
+    const waiting=settling?.bookmark;
+    if(waiting&&settling?.id===selected&&settling.intent===readingIntent&&
+       (settling.painting||performance.now()<settling.until)&&rememberReading){
+      const turn=turns[rows.get(selected)?.index??-1];
+      if(turn?.id===selected&&matches(turn,waiting)&&!turn.ambiguous&&turn.assistant?.offsetHeight)
+        rememberFor(turn,bookmarkPlace(turn,waiting));
+    }
     if(!positions.has(selected)&&bookmarks.length){
       const turn=turns[rows.get(selected)?.index??-1];
       const point=turn&&bookmarks.find(b=>matches(turn,b));
@@ -901,7 +920,7 @@
   // changing the column width. Never rewind a scroll the user has just made.
   const answerSize=new ResizeObserver(()=>{
     if(viewportRepair||followEnd())return;
-    if(!active||!scroller||!positions.get(selected)?.anchor)return;
+    if(!active||!scroller||(!positions.get(selected)?.anchor&&!settling?.bookmark))return;
     if(scroller.scrollTop===appliedScroll||clampedByLayout(scroller))restorePosition();
   });
   const unseen = new Set<string>();
@@ -1113,8 +1132,28 @@
   // A sibling tab may already have navigated elsewhere when deletion is
   // confirmed. Resolve the old cache key without broadcasting chat IDs.
   const scopeKeys=new Map<string,string>();
+  let preferenceRequest=0;
+  function applyOptions(value?:Partial<ReaderOptions>){
+    if(disposed||!value?.draftLimit||![1,2,3,4].includes(value.draftLimit)||typeof value.rememberReading!=='boolean')return;
+    draftLimit=value.draftLimit;
+    rememberReading=value.rememberReading;
+    if(!rememberReading){
+      bookmarks=[];clearTimeout(placeTimer);placeTimer=0;
+      if(pendingTarget&&'bookmark' in pendingTarget)pendingTarget=undefined;
+    }
+    refreshAdd(drafts.filter(d=>!d.row.hidden));
+  }
+  async function readOptions(){
+    const request=++preferenceRequest;
+    try{
+      const value=await runtime?.sendMessage({op:'reader-options'}) as ReaderOptions|undefined;
+      if(request===preferenceRequest)applyOptions(value);
+    }catch{/* Retain the last confirmed choices during worker restart. */}
+  }
   const retentionChanged:PolicyListener=(msg,sender)=>{
-    if(disposed||sender.tab||sender.id!==extensionId||msg?.op!=='retention')return;
+    if(disposed||sender.tab||sender.id!==extensionId)return;
+    if(msg?.op==='reader-options'){preferenceRequest++;applyOptions(msg);return}
+    if(msg?.op!=='retention')return;
     if(msg.erased){
       for(const [id,item] of parked)if(item.scope===msg.erased)parked.delete(id);
       for(const id of detachedGroups.keys())if(id.startsWith('draft.'+msg.erased+'.'))detachedGroups.delete(id);
@@ -1551,7 +1590,7 @@
     const field=shadow.activeElement;
     return field instanceof HTMLTextAreaElement&&compositions.get(field)?.();
   };
-  function makeDraft(value='',focus=false,restored=false,prepared?:Pick<Draft,'input'|'row'>) {
+  function makeDraft(value='',focus=false,restored=false,prepared?:Continuation) {
     if(port)unpinMic();
     const row=prepared?.row??create('div','draft');
     const input=prepared?.input??create('textarea');
@@ -1613,7 +1652,15 @@
     // Moving a focused textarea through append() cancels the system IME.
     if(!prepared){row.append(input);group.append(row)}
     row.append(tools);
-    drafts.push(draft);
+    if(prepared?.inPlace){
+      // Keep the original in recovery until the receipt settles. Leave a
+      // distinct position for the successor even across deletion and undo.
+      const from=prepared.from;
+      for(const other of [...drafts,...removed.map(item=>item.draft)])if(other.order>from.order)other.order++;
+      draft.order=from.order+1;
+      drafts.splice(drafts.indexOf(from)+1,0,draft);
+      replacement={from,draft};
+    }else drafts.push(draft);
     const trackSize=()=>{
       editing=draft;
       editedSize.disconnect();editedSize.observe(input);
@@ -1693,7 +1740,7 @@
   const awaiting=create('div','awaiting');
   awaiting.setAttribute('role','status');
   awaiting.hidden=true;shadow.append(awaiting);
-  const waitingLabel=()=>t('等待回答…','Waiting for a reply…');
+  const waitingLabel=()=>t('等待回答','Waiting for a reply');
   // A reader can open between a submitted question and its first answer.
   // Derive the lock from the transcript, including native sends and re-entry.
   function syncWaiting(){
@@ -1712,7 +1759,7 @@
       },15000);
     }
   }
-  const note=create('span','',t('正在回答，可继续写','Generating · Keep writing'));
+  const note=create('span','',t('正在回答','Generating'));
   note.setAttribute('role','status');
   let stoppedId='';
   let stopTarget:HTMLButtonElement|null=null;
@@ -1814,7 +1861,7 @@
     disabled(nativeTools,!!pending||!!voice);
     nativeTools.setAttribute('aria-expanded',String(nativeOpen));
     nativeTools.setAttribute('aria-pressed',String(nativeOpen));
-    const toolsLabel=nativeOpen?t('收起原输入框','Hide original'):t('原生工具','Native tools');
+    const toolsLabel=nativeOpen?t('收起 ChatGPT 输入框','Hide ChatGPT composer'):t('ChatGPT 输入框','ChatGPT composer');
     if(nativeTools.textContent!==toolsLabel)nativeTools.textContent=toolsLabel;
     nativeTools.title=t('在分栏内使用 ChatGPT 原输入框。草稿单独保留。','Use the ChatGPT composer in split view. Drafts stay separate.');
     if(!nativeTools.hidden&&!nativeTools.isConnected)dock.append(nativeTools);
@@ -1915,7 +1962,8 @@
   // Give the next keystroke its final editor *before* the IME begins.
   // The unclaimed field takes no layout or storage slot. On first input
   // it becomes the ordinary draft in place, with no blur or text replay.
-  type Continuation=Pick<Draft,'input'|'row'>&{from:Draft};
+  type Continuation=Pick<Draft,'input'|'row'>&{from:Draft;inPlace:boolean};
+  let replacement:{from:Draft;draft:Draft}|undefined;
   let continuation:Continuation|undefined;
   function endContinuation(){
     const field=continuation;
@@ -1926,14 +1974,16 @@
     return owned;
   }
   function prepareContinuation(from:Draft){
-    const blank=drafts.find(x=>x!==from&&!x.input.readOnly&&!x.input.value&&x.quote===undefined&&
+    const inPlace=drafts.length>=draftLimit;
+    const blank=!inPlace&&drafts.find(x=>x!==from&&!x.input.readOnly&&!x.input.value&&x.quote===undefined&&
       !hasFiles(x)&&!needsReview(x)&&draftInView(x));
     if(blank){focusDraft(blank);return}
     const row=create('div','continuation'),input=create('textarea');
     input.rows=1;input.dir='auto';input.tabIndex=-1;
     input.setAttribute('aria-label',t('继续提问','Ask a follow-up'));
-    row.append(input);group.append(row);
-    continuation={from,row,input};
+    row.append(input);
+    if(inPlace)from.row.after(row);else group.append(row);
+    continuation={from,row,input,inPlace};
     input.focus({preventScroll:true});
   }
   group.addEventListener('focusout',event=>{
@@ -1977,8 +2027,9 @@
     if(button.disabled!==state)button.disabled=state;
   }
   function refreshAdd(available:Draft[]){
-    const hide=!!available.length&&!available.some(d=>d.input.value.trim()||d.quote!==undefined||hasFiles(d)||needsReview(d));
+    const hide=draftLimit===1||available.length>=draftLimit;
     if(add.hidden!==hide)add.hidden=hide;
+    if(actions.hidden!==(draftLimit===1))actions.hidden=draftLimit===1;
   }
   // A keystroke changes just this editor and possibly the shared Add button.
   // Global transitions (voice, native UI, pending, echo) still update every row.
@@ -1993,18 +2044,20 @@
   function updateControls() {
     if(continuation&&pending!==continuation.from)endContinuation();
     const locked=busy||!!pending||waitingForAnswer;
-    const message=cancelText?t('等待发送按钮','Waiting for Send'):abortUpload?t('附件上传中','Uploading files'):busy ? t('正在回答，可继续写','Generating · Keep writing')
-      : waitingForAnswer ? waitingLabel() : t('正在确认发送…','Confirming send…');
+    const message=cancelText?t('等待发送按钮','Waiting for Send'):abortUpload?t('上传中','Uploading'):busy ? t('正在回答','Generating')
+      : waitingForAnswer||receipt?.echo&&receipt.draft===pending ? waitingLabel() : t('正在确认发送…','Confirming send…');
     if(locked&&note.textContent!==message)note.textContent=message;
-    // Hide the original only after an exact echo. Keep it for recovery
-    // while a response is pending, with a separate writable continuation.
-    const echoed=receipt?.echo&&pending===receipt.draft?pending:null;
+    // A full group can display the successor in the sender's slot. Failure
+    // brings both back, even if recovery now exceeds the creation limit.
+    if(replacement&&(pending!==replacement.from||!drafts.includes(replacement.draft)))replacement=undefined;
+    const echoed=replacement?.from??(receipt?.echo&&pending===receipt.draft?pending:null);
     if(echoed&&drafts.length===1&&receipt?.echo?.question===receipt?.text){
       makeDraft();return;
     }
     const available=drafts.filter(d=>d!==echoed);
+    let visibleIndex=0;
     const transfer=echoed&&continuation?.from===echoed&&endContinuation()&&draftInView(echoed);
-    drafts.forEach((d,i)=>{
+    drafts.forEach(d=>{
       const {row,input}=d,wasHidden=row.hidden,hidden=d===echoed;
       const frozen=voice?.d===d||pending===d;
       const readOnly=frozen||!!d.originalOnly;
@@ -2012,7 +2065,8 @@
         disabled(b,readOnly);
       if(wasHidden!==hidden)row.hidden=hidden;
       if(row.hasAttribute('data-submitting')!==(d===pending))row.toggleAttribute('data-submitting',d===pending);
-      const name=d.originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+(i+1);
+      if(!hidden)visibleIndex++;
+      const name=d.originalOnly?t('已送达的原文，只读','Delivered original, read only'):t('问题草稿 ','Draft ')+Math.max(1,visibleIndex);
       if(!row.hasAttribute('role'))row.setAttribute('role','group');
       if(row.getAttribute('aria-label')!==name)row.setAttribute('aria-label',name);
       if(input.getAttribute('aria-label')!==name)input.setAttribute('aria-label',name);
@@ -2028,7 +2082,7 @@
     if(transfer)settleFocus();
     if(locked && !note.isConnected) dock.append(note);
     syncStop(locked);
-    if(!locked)note.remove();
+    if(!locked||waitingForAnswer&&!busy&&!awaiting.hidden)note.remove();
     if(!pending||!abortUpload&&!cancelText)cancelUpload.remove();
     disabled(nativeTools,!!pending||!!voice);
     if(active)for(const control of config.children)disabled(control as HTMLButtonElement,!!pending||control.hasAttribute('data-unavailable'));
@@ -2044,8 +2098,7 @@
   }
   const {quoteButton,quoteControl,quoteMarker,removeMarker,materialRoot,nativeQuotes,nativeQuote}=TurndeckMaterials;
   const missingQuote=()=>t('请重新选择引文','Select the quote again');
-  // Never infer a replacement target from focus. A repair is scoped to one
-  // missing quote. Normal new selections always go to the newest editor.
+  // Repair keeps its original recipient even after another editor was selected.
   let repairing:Draft|undefined;
   function materialChanged(d:Draft){
     dismissReview();
@@ -2163,12 +2216,19 @@
   group.addEventListener('selectionchange',rememberCaret,true);
   group.addEventListener('select',rememberCaret,true);
   for(const type of ['pointerdown','keyup','input','focusout'])group.addEventListener(type,rememberCaret,true);
-  let pressedQuote:Quote|undefined,pressedRepair:Draft|undefined;
+  function quoteRecipient(){
+    if(repairing)return repairing;
+    if(editing&&drafts.includes(editing))return editing;
+    return drafts.slice().reverse().find(editable);
+  }
+  let pressedQuote:Quote|undefined,pressedRepair:Draft|undefined,pressedRecipient:Draft|undefined;
+  let pressedControl:Element|null=null;
   document.addEventListener('pointerdown',event=>{
     if(active&&!event.composedPath().includes(host))rememberCaret();
     pressedRepair=repairing;
-    pressedQuote=active&&event.isTrusted&&event.target instanceof Element&&event.target.closest(quoteButton)
-      ?selectedAnswer():undefined;
+    pressedControl=active&&event.isTrusted&&event.target instanceof Element?event.target.closest(quoteButton):null;
+    pressedRecipient=pressedControl?quoteRecipient():undefined;
+    pressedQuote=pressedControl?selectedAnswer():undefined;
   },{...listen,capture:true});
   document.addEventListener('click',event=>{
     const previous=pressedQuote;pressedQuote=undefined;
@@ -2177,13 +2237,14 @@
     if(!control||!quoteControl(control)||control.disabled||control.closest('form')||!visible(control))return;
     const quote=selectedAnswer()||(event.detail?previous:undefined);
     const repair=repairing;
-    if((previous&&event.detail&&pressedRepair!==repair)||(repair&&!editable(repair))){
+    if((event.detail&&pressedControl&&(pressedControl!==control||pressedRepair!==repair))||(repair&&!editable(repair))){
       event.preventDefault();event.stopImmediatePropagation();clearQuoteChoice();return;
     }
-    const d=repair||drafts.slice().reverse().find(d=>d!==pending&&!d.input.readOnly);
+    const d=event.detail&&pressedControl===control?pressedRecipient:quoteRecipient();
+    pressedControl=null;pressedRecipient=undefined;
     const e=editor();
     event.preventDefault();event.stopImmediatePropagation();
-    if(!quote||!d||!e||!boundComposer(e)){
+    if(!quote||!d||!editable(d)||!e||!boundComposer(e)){
       notify(['请选择回答中的文字和可编辑的草稿。','Select a passage with an editable draft available.']);return;
     }
     const sourceField=editing?.input;
@@ -2225,14 +2286,7 @@
          !matches(['prompt-id','source-prompt-id'],[prompt])||
          !matches(['quote-start'],[String(start)])||!matches(['quote-end'],[String(start+(width??q.text.length))]))return false;
     }
-    if(chip.textContent!==q.text){
-      // The app shell renders a label plus a single payload. Matching an
-      // arbitrary descendant span would miss an appended second passage.
-      const parts=[...chip.childNodes].filter(n=>n.textContent);
-      if(!chip.hasAttribute('data-annotation-attachment')||parts.length!==2||
-         !/^(引用文字|引用文本|引用|引文|Quoted text|Quote)$/iu.test(parts[0].textContent!)||
-         parts[1].textContent!==q.text)return false;
-    }
+    if(!TurndeckMaterials.quotePayloadMatches(chip,q.text))return false;
     if(attaching)q.attached=chip;
     return true;
   }
@@ -3187,7 +3241,7 @@
         }
         let cancelled=false;
         abortUpload=()=>{cancelled=true};
-        fileStatus(d,['上传中','Uploading']);updateControls();dock.append(cancelUpload);
+        fileStatus(d,['','']);updateControls();dock.append(cancelUpload);
         const deadline=performance.now()+120000;
         let state=check();
         // Finishing an upload must not commit half a syllable in the next
@@ -3522,7 +3576,7 @@
         label(b,(b===pick?t('选择问题','Choose a question'):t('显示问题栏','Show questions'))+suffix);
       }
     }
-    let text='';
+    let text='';advertised=undefined;
     if(hasUnread&&panelOpen){
       const box=nav.getBoundingClientRect();
       for(const id of unseen){
@@ -3530,6 +3584,7 @@
         if(!card||card.hidden)continue;
         const rect=card.getBoundingClientRect();
         if(rect.top<box.bottom-22&&rect.bottom>box.top+22)continue;
+        advertised=turns[rows.get(id)!.index];
         newest.dataset.target=id;
         text=rect.bottom<=box.top+22?t('上方有新回答','New reply above'):t('下方有新回答','New reply below');
         break;
@@ -3721,12 +3776,28 @@
   }
   // A link can precede its native node. A detached selection is weaker
   // evidence: both identities must return before it can be restored.
-  type DeferredTarget={link:string}|{prompt:string;reply:string;question:string};
+  type DeferredTarget={link:string}|{bookmark:Bookmark}|{prompt:string;reply:string;question:string};
   let pendingTarget:DeferredTarget|undefined;
   const linkedId=()=>location.hash.slice(1)||new URLSearchParams(location.search).get('message_id')||'';
   function resolveTarget(){
     const target=pendingTarget;
     if(!target||!active)return;
+    if('bookmark' in target){
+      // Claiming the draft lease can refresh the metadata via structured
+      // clone. The saved destination is a pair of IDs, not an array identity.
+      const b=bookmarks[0];
+      if(!rememberReading||!b||b[0]!==target.bookmark[0]||b[1]!==target.bookmark[1]||linkedId()){
+        pendingTarget=undefined;return;
+      }
+      const found=turns.find(t=>t.promptId===b[0]);
+      if(!found||!found.replyId)return;
+      pendingTarget=undefined;
+      if(found.ambiguous||version(found)!==b[1])return;
+      rememberFor(found,bookmarkPlace(found,b));
+      choose(found.id,false);
+      keepLine(undefined,b);
+      revealSelected();return;
+    }
     const match='link' in target?target.link===linkedId()&&linkedTurn(target.link):
       turns.find(t=>t.promptId===target.prompt&&t.replyId===target.reply&&t.question===target.question);
     if(!match||match.ambiguous)return;
@@ -4204,6 +4275,12 @@
             rememberFor(resume,bookmarkPlace(resume,last));
             choose(resume.id,false);revealSelected();
           }
+          if(!resume&&last&&intent===readingIntent&&!linkedId()&&!pendingTarget&&turns[0]?.virtualized&&
+             !turns.some(t=>t.promptId===last[0])){
+            clearTimeout(placeTimer);placeTimer=0;
+            pendingTarget={bookmark:last};
+            if(!pending&&!below(turns)&&!viewportRepair)requestBoundary(turns,'start');
+          }
           renderTurns();if(!resume)saveLater();
         }).catch(()=>{});
       }
@@ -4243,6 +4320,10 @@
     const last=bookmarks[0];
     const resumed=!direct&&!selected&&last&&turns.find(t=>t.promptId===last[0]&&version(t)===last[1]);
     if(resumed)rememberFor(resumed,bookmarkPlace(resumed,last));
+    // A partial native window can start several questions after the
+    // saved reply. Its provisional selection must never become a new read.
+    const omitted=!direct&&!selected&&!pendingTarget&&last&&!resumed&&turns[0].virtualized&&
+      !turns.some(t=>t.promptId===last[0]);
     const selectedBefore=explicit||resumed||(!moved&&turns.find(turn=>turn.id===selected));
     const viewport=oldScroll?.getBoundingClientRect()??
       new DOMRect(savedX,layout(main)?.top??0,innerWidth-savedX,innerHeight);
@@ -4276,8 +4357,9 @@
     for(const d of drafts)size(d.input);
     selected='';
     const deferred=pendingTarget;
-    choose(initial.id,!automatic||!resumed);
-    if(direct&&!explicit)pendingTarget={link:direct};
+    choose(initial.id,!omitted&&(!automatic||!resumed));
+    if(omitted)pendingTarget={bookmark:last};
+    else if(direct&&!explicit)pendingTarget={link:direct};
     else if(automatic&&!explicit)pendingTarget=deferred;
     resolveTarget();
     if(!automatic){
@@ -4286,13 +4368,14 @@
     }
     scroller.addEventListener('scroll',rememberPosition,{passive:true});
     scroller.addEventListener('scrollend',finishReading,{passive:true});
-    if(scroller.scrollTop>0&&!(automatic&&resumed)){
+    if(scroller.scrollTop>0&&!omitted&&!(automatic&&resumed)){
       appliedScroll=-1;rememberPosition();
       if(selectedBefore)keepLine(scroller.scrollHeight);
     }
     revealSelected();
     updateControls();
     syncNative();
+    if(omitted&&!pending&&!below(turns))requestBoundary(turns,'start');
 
   }
   // Print the verified native message nodes in place. Never copy the whole
@@ -4456,12 +4539,12 @@
   let viewportRepair:(()=>void)|undefined;
   let attemptedTail:string|undefined,lostTail:string|undefined;
   let probedViewport:{width:number;height:number}|undefined;
-  function requestTail(next:Turn[]){
+  function requestBoundary(next:Turn[],edge:'start'|'end'='end'){
     if(nativeOpen||voice||!scroller||document.hidden||window.getSelection()?.isCollapsed===false)return;
     const current=next.find(x=>x.id===selected);
     if(current)viewportRepair=TurndeckReading.recoverViewport(current,scroller,()=>{
       viewportRepair=undefined;schedule();
-    });
+    },edge);
   }
   // The signed-in shell declares a hidden suffix, including on the first
   // opened frame. A visible historic prompt is never proof of the live tail.
@@ -4606,7 +4689,7 @@
         if(!pending){lostTail=tail.promptId;updateControls()}
         if(attemptedTail!==tail.promptId){
           attemptedTail=tail.promptId;
-          requestTail(next);
+          requestBoundary(next);
           if(viewportRepair)return;
         }
         // During a pending click do not reconcile the historic prefix as
@@ -4665,7 +4748,7 @@
       if(below(turns)&&!pending&&!document.hidden&&
          (probedViewport?.width!==innerWidth||probedViewport?.height!==innerHeight)){
         probedViewport={width:innerWidth,height:innerHeight};
-        requestTail(turns);
+        requestBoundary(turns);
       }
     } catch {closeReader(false);entry.hidden=true}
     finally {checkRelease()}
@@ -4879,6 +4962,8 @@
       schedule();
     }
   }
+  void readOptions();
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void readOptions()},listen);
   window.addEventListener('pageshow',onReturn,listen);
   window.addEventListener('focus',onReturn,listen);
   document.addEventListener('visibilitychange',onReturn,listen);

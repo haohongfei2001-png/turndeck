@@ -20,6 +20,20 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
       chip.dataset.sourceMessageId=selection.anchorNode.parentElement.closest('[data-message-id]').dataset.messageId;
       fixture.attached=true;
       if(mode==='missing')return;
+      if(mode?.startsWith('annotated')){
+        const text=chip.textContent;
+        chip.dataset.annotationAttachment='true';
+        chip.setAttribute('aria-labelledby','annotation-count annotation-payload');
+        chip.innerHTML='<div></div><div><span><span id="annotation-count">1 条注释</span>'+
+          '<span id="annotation-payload"><span></span></span></span></div>';
+        const body=chip.querySelector('#annotation-payload');
+        body.firstChild.textContent=text;
+        if(mode==='annotated-many')chip.querySelector('#annotation-count').textContent='2 条注释';
+        if(mode==='annotated-partial')body.firstChild.textContent=text.slice(0,-1);
+        if(mode==='annotated-extra')chip.append('unexpected');
+        if(mode==='annotated-duplicate')body.after(body.cloneNode(true));
+        if(mode==='annotated-other')chip.setAttribute('aria-labelledby','annotation-count other');
+      }
       form.prepend(chip);selection.removeAllRanges();
       const extra=chip.cloneNode(true);extra.textContent='未选择的材料';
       if(mode==='before')chip.before(extra);
@@ -39,7 +53,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
     };
     form.onsubmit=e=>{
       const all=[...form.querySelectorAll('[data-composer-quote]')];
-      fixture.actual.push(all.map(el=>[el.dataset.sourceMessageId,el.textContent]));
+      fixture.actual.push(all.map(el=>[el.dataset.sourceMessageId,el.querySelector('#annotation-payload')?.textContent??el.textContent]));
       for(const el of all)el.remove();
       submit(e);
     };
@@ -65,7 +79,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
     await quote(id);await ui.locator('.repair').waitFor({state:'detached'});
   };
   await reload();assert.equal(await chips.textContent(),table);
-  for(const mode of ['after','before','same','wrong','version','nested','distorted','file','late','replace','missing']){
+  for(const mode of ['after','before','same','wrong','version','nested','distorted','file','late','replace','missing',
+      'annotated-many','annotated-partial','annotated-extra','annotated-duplicate','annotated-other']){
     await p.evaluate(mode=>{fixture.mode=mode;fixture.attached=false;fixture.inputMutation=null},mode);
     await draft.press('Enter');
     await eventually(async()=>await p.evaluate(()=>fixture.attached),'Native selection did not attach: '+mode);
@@ -98,6 +113,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
       await draft.fill('只看这段');await reload(id);
       assert.equal(await chips.textContent(),expected);
     }
+    if(id==='inline')await p.evaluate(()=>{fixture.mode='annotated-single'});
     await draft.press('Enter');
     await eventually(async()=>await p.evaluate(()=>fixture.sent.length===1),'Missing exact submission: '+id);
     assert.deepEqual(await p.evaluate(()=>fixture.actual),[[['message-2',expected]]],id);

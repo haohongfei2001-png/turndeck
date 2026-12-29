@@ -32,7 +32,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await draft.first().fill('A');await add.click();await draft.last().fill('B');
   await draft.first().fill('这一步是怎么推导出来的？');
   await select();
-  assert.equal(await draft.last().locator('..').locator('.quote span').textContent(),'月球上的白昼');
+  assert.equal(await draft.first().locator('..').locator('.quote span').textContent(),'月球上的白昼');
   assert.equal(await chip.count(),1);
   assert.equal(await p.locator('[data-testid=composer-quote]').count(),0);
   await root.locator('.turn').first().click();await select();
@@ -51,8 +51,8 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await add.click();await draft.last().fill('C');
   assert.equal(await draft.last().locator('..').locator('.quote').count(),0);
   await draft.first().press('Enter');
-  await eventually(async()=>await draft.count()===1,'B not sent with quote');
-  assert.deepEqual(await p.evaluate(()=>[fixture.sent,fixture.actual]),[['这一步是怎么推导出来的？','B'],['','月球上的白昼']]);
+  await eventually(async()=>await draft.count()===1,'B not sent independently');
+  assert.deepEqual(await p.evaluate(()=>[fixture.sent,fixture.actual]),[['这一步是怎么推导出来的？','B'],['月球上的白昼','']]);
   assert.equal(await draft.first().inputValue(),'C');
   await p.evaluate(()=>fixture.finish());await select();
   await chip.locator('button[aria-label=移除引用]').click();
@@ -78,6 +78,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await root.locator('.turn').nth(2).click();
   await chip.locator('.repair').click();await chip.locator('.repair').click();
   assert.match(await chip.locator('span').innerText(),/待修复.*月球上的白昼/);
+  await draft.last().focus();
   await chip.locator('.repair').click();await select();
   assert.equal(await draft.first().locator('..').locator('.quote span').textContent(),'月球上的白昼');
   assert.equal(await draft.last().locator('..').locator('.quote').count(),0);

@@ -50,9 +50,9 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   const last=await turns.last().boundingBox();
   await page.mouse.click(last.x+last.width/2,last.y+last.height/2);
   assert.equal(await turns.last().getAttribute('aria-current'),'true','The unread action intercepted the last question');
+  const target=await newest.getAttribute('data-target');
   await newest.click();
-  assert.equal(await turns.last().getAttribute('aria-current'),'true','Unread text changed the selected answer');
-  await nav.locator('.turn.new').first().click();
+  assert.equal(await nav.locator('.turn[aria-current=true]').getAttribute('data-td-turn'),target);
 
   const drag=async delta=>{
     const handle=await root.locator('.resize-handle').boundingBox(),x=handle.x+handle.width/2;

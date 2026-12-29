@@ -258,6 +258,56 @@ module.exports=check=>{
     await p.evaluate(()=>fixture.extra.remove());await entry.waitFor();await entry.click();
     await d.waitFor();assert.deepEqual(await sent(),[]);
   });
+  // Restore a saved line even if the shell initially mounts only its suffix.
+  // A real choice or a replacement answer must beat an old bookmark.
+  for(const mode of ['returned','layout','choice','version','absent'])check('I157-virtual-prefix-'+mode,async({p,r,open,entry,sent})=>{
+    await open();
+    const cards=r.locator('.turn'),scroll=p.locator('#scroll');
+    await cards.first().click();
+    await scroll.evaluate(el=>el.scrollTop=310);
+    await p.waitForTimeout(420);
+    await p.addInitScript(mode=>document.addEventListener('DOMContentLoaded',()=>{
+      const list=document.querySelector('#thread-list'),host=document.querySelector('#scroll');
+      const nodes=Array.from(list.children);
+      const groups=[0,2,4].map(i=>{
+        const group=document.createElement('div');group.dataset.virtualizedTurn='';
+        group.append(...nodes.slice(i,i+2));return group;
+      });
+      // Some builds represent the gap with padding and report a zero margin.
+      list.style.paddingTop='1200px';list.append(...groups.slice(1));host.scrollTop=1510;
+      window.attempts=0;
+      window.prependFirst=()=>{
+        if(mode==='version')groups[0].querySelector('[data-message-author-role=assistant]').dataset.messageId='different-answer';
+        if(mode==='layout'){
+          const body=groups[0].querySelector('.markdown');
+          body.hidden=true;
+          setTimeout(()=>{body.hidden=false;host.scrollTop=0},70);
+        }
+        list.style.paddingTop='';list.prepend(groups[0]);
+      };
+      host.addEventListener('scroll',()=>{
+        if(host.scrollTop!==0||!groups.some(g=>g.style.translate))return;
+        window.attempts++;
+        if(mode==='returned'||mode==='layout'||mode==='version')setTimeout(prependFirst,90);
+      });
+    },{once:true}),mode);
+    await p.reload();await require('./enter.cjs')(entry);
+    await p.waitForTimeout(360);
+    assert.equal(await p.evaluate(()=>window.attempts),1);
+    if(mode==='choice'){
+      await cards.last().click();await p.evaluate(()=>prependFirst());await frame(p);
+      assert.equal(await cards.last().getAttribute('aria-current'),'true');
+    }else if(mode==='returned'||mode==='layout'){
+      assert.equal(await cards.count(),3);
+      assert.equal(await cards.first().getAttribute('aria-current'),'true');
+      assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-310)<2);
+    }else if(mode==='version'){
+      assert.equal(await cards.count(),3);
+      assert.equal(await cards.first().getAttribute('aria-current'),'false');
+    }else assert.equal(await cards.count(),2);
+    assert.deepEqual(await sent(),[]);
+    assert.ok(await p.evaluate(()=>window.attempts===1&&[...document.querySelectorAll('[data-virtualized-turn]')].every(g=>!g.style.translate)));
+  });
   for(const mode of ['returned','batch','absent'])check('I157-virtual-tail-'+mode,async({p,r,d,open,sent})=>{
     await open();await r.locator('.turn').first().click();await d.fill('未发');
     await p.evaluate(()=>{

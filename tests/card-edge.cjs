@@ -103,11 +103,10 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
     const target=await newest.getAttribute('data-target');
     await newest.click();
     assert.ok(await nav.evaluate((n,t)=>{
-      const row=n.querySelector('[data-td-turn="'+t+'"].new'),box=n.getBoundingClientRect(),b=row?.getBoundingClientRect();
+      const row=n.querySelector('[data-td-turn="'+t+'"][aria-current=true]:not(.new)'),box=n.getBoundingClientRect(),b=row?.getBoundingClientRect();
       return !!b&&b.top>=box.top-1&&b.bottom<=box.bottom+1;
-    },target),'Reveal the earlier bubble, keeping it unread');
-    assert.equal(await selected.getAttribute('data-td-turn'),'turn-1');
-    await root.locator('[data-td-turn="'+above[0]+'"]').click();
+    },target),'Read the advertised reply with one action');
+    assert.equal(await selected.getAttribute('data-td-turn'),target);
     assert.ok(above.includes(await selected.getAttribute('data-td-turn')));
     assert.ok(await focus(selected));
     await nav.evaluate(el=>el.scrollTop=(el.scrollHeight-el.clientHeight)/2);

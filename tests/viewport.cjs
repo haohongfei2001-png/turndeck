@@ -13,7 +13,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const select=el=>el.evaluate(n=>{n.focus();n.setSelectionRange(0,n.value.length,'backward')});
   await p.setViewportSize({width:1146,height:810});
   await p.goto(url);await require('./enter.cjs')(root.locator('.entry'));
-  const lines=Array.from({length:6},(_,i)=>('稿件 '+i+'\n').repeat(10)+'结尾');
+  const lines=Array.from({length:4},(_,i)=>('稿件 '+i+'\n').repeat(10)+'结尾');
   await make(lines);
   await select(drafts.last());await group.hover({position:{x:3,y:40}});await p.mouse.wheel(0,-3000);
   await eventually(async()=>await group.evaluate(el=>el.scrollTop===0),'Scroll back to the first draft');
@@ -27,7 +27,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await p.keyboard.press('Enter');await p.waitForTimeout(220);
   assert.equal(await root.locator('.draft-file').count(),0);
   assert.deepEqual(await sent(),[]);assert.deepEqual(await values(),lines);
-  assert.deepEqual(await drafts.last().evaluate(n=>[n.selectionStart,n.selectionEnd]),[0,lines[5].length]);
+  assert.deepEqual(await drafts.last().evaluate(n=>[n.selectionStart,n.selectionEnd]),[0,lines.at(-1).length]);
   await root.locator('.more').click();await root.locator('.return-action').click();await settle();
   assert.equal((await p.locator('#prompt-textarea').innerText()).trim(),'');assert.deepEqual(await sent(),[]);
   await require('./enter.cjs')(root.locator('.entry'));
@@ -66,7 +66,6 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await actions.click({position:{x:3,y:5}});
   await p.keyboard.type('abc');await p.keyboard.insertText('贴入');await p.keyboard.press('Enter');await settle();
   assert.deepEqual(await values(),samples);assert.deepEqual(await sent(),[]);
-  await add.click();
   for(const gesture of ['click','keyboard']){
     await select(drafts.first());
     if(gesture==='click')await add.click();
@@ -75,8 +74,9 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
     await p.keyboard.press('Enter');await settle();
     assert.deepEqual(await values(),[...samples,'']);assert.deepEqual(await sent(),[]);
     assert.deepEqual(await drafts.first().evaluate(n=>[n.selectionStart,n.selectionEnd]),[0,6]);
+    assert.ok(await add.isHidden());
+    await rows.last().locator('.remove').click();
   }
-  await root.locator('.draft').last().locator('.remove').click();
   await p.keyboard.press('Enter');await settle();
   assert.deepEqual(await values(),samples);assert.deepEqual(await sent(),[]);
   await drafts.nth(1).click();await p.keyboard.press('End');await p.keyboard.type('!');

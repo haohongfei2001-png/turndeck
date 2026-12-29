@@ -45,9 +45,9 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await first.fill('删除后写的另一份');await root.locator('.undo').click();
   assert.deepEqual(await values(),['原稿','删除后写的另一份']);
 
-  for(let i=0;i<8;i++){await add.click();await last.fill('第 '+(3+i)+' 稿')}
+  await last.fill(long);await add.click();await last.fill(long);
   const saved=await values();
-  assert.ok(await group.evaluate(el=>el.scrollTop>0));
+  await eventually(()=>group.evaluate(el=>el.scrollTop>0),'Two long drafts scroll the group to the last editor');
   const inView=el=>{
     const b=el.getBoundingClientRect();
     return el.getRootNode().elementFromPoint(b.left+b.width/2,b.top+b.height/2)?.closest('button')===el;

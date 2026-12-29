@@ -174,6 +174,19 @@ module.exports = async function verifySession() {
   // A delivered original or a pending action must never be reindexed as a
   // plain editable sibling during quota recovery, expiry, or opt-out.
   const manage=(op,opts)=>new Promise(resolve=>receive({op,...opts},{id:'test',url:chrome.runtime.getURL('options.html')},resolve));
+  const initial=await manage('status',{});
+  assert.equal(initial.draftLimit,3);assert.equal(initial.rememberReading,true);
+  for(const draftLimit of [0,5,1.5,'2',null])
+    assert.equal(receive({op:'draft-limit',draftLimit},{id:'test',url:chrome.runtime.getURL('options.html')},()=>assert.fail('bad limit')),undefined);
+  assert.equal(receive({op:'draft-limit',draftLimit:1},sender,()=>assert.fail('web preference write')),undefined);
+  await send('place',{place,epoch});
+  assert.equal((await manage('reading',{rememberReading:false})).epoch,epoch);
+  assert.equal((await send('context')).places.length,0);
+  assert.equal(await send('place',{place:second,epoch}),false,'A stale page must not persist a new position');
+  assert.equal((await manage('draft-limit',{draftLimit:2})).rememberReading,false);
+  assert.equal((await manage('reading',{rememberReading:true})).draftLimit,2);
+  assert.equal((await send('context')).places[0][2],234);
+  console.log('PASS · draft limit and reading preference independent of leases, guarded against invalid and stale writes');
   const account='e'.repeat(64),id1='original',id2='pending',id3='editable';
   const writeGroup=(items,ids,opts={})=>send('save',{scope:account,items,ids,epoch,...opts});
   const readGroup=(version=epoch)=>send('read',{scope:account,epoch:version});

@@ -533,20 +533,22 @@ for(const width of [1380,660]){
     const hint=r.locator('.newest'),nav=r.locator('nav');
     const y=await p.locator('#scroll').evaluate(n=>n.scrollTop);
     await hint.waitFor();await hint.click();await later(p);
-    assert.ok(await nav.evaluate(n=>{
-      const t=n.querySelector('.turn.new'),a=n.getBoundingClientRect(),b=t?.getBoundingClientRect();
-      return b&&b.top>=a.top-1&&b.bottom<=a.bottom+1;
-    }));
-    assert.equal(await r.locator('.turn').first().getAttribute('aria-current'),'true');
+    assert.equal(await r.locator('.turn').last().getAttribute('aria-current'),'true');
+    assert.equal(await r.locator('.turn.new').count(),0);
     assert.ok(await hint.isHidden());assert.equal(await d.inputValue(),'还在写');
+    assert.ok(await p.locator('[data-td-answer]').last().isVisible());
+    if(width<720){
+      assert.ok(await nav.isHidden());
+      await r.locator('.pick').click();
+    }
+    await r.locator('.turn').first().click();await later(p);
     assert.ok(Math.abs(await p.locator('#scroll').evaluate(n=>n.scrollTop)-y)<2);
-    await r.locator('.turn.new').click();assert.equal(await r.locator('.turn.new').count(),0);
   });
 }
-check('quote-in-newest',async({p,r,d,open,sent})=>{
+check('quote-in-current',async({p,r,d,open,sent})=>{
   await p.emulateMedia({reducedMotion:'reduce'});
   await open();await d.fill('甲稿留在这里');
-  await r.locator('[data-td-add]').click();await d.last().fill('乙稿接收引文');
+  await r.locator('[data-td-add]').click();await d.last().fill('乙稿保留');
   await d.first().focus();await d.first().evaluate(n=>n.setSelectionRange(1,4,'backward'));await later(p);
   await p.evaluate(()=>{
     const b=document.createElement('button');b.dataset.testid='ask-chatgpt-button';b.id='quote-here';
@@ -556,10 +558,10 @@ check('quote-in-newest',async({p,r,d,open,sent})=>{
     getSelection().removeAllRanges();getSelection().addRange(range);
   });
   await p.locator('#quote-here').click();
-  const quote=r.locator('.draft').nth(1).locator('.quote');
+  const quote=r.locator('.draft').first().locator('.quote');
   await quote.waitFor();
   assert.deepEqual(await d.first().evaluate(n=>[n.value,n.selectionStart,n.selectionEnd,n.selectionDirection]),['甲稿留在这里',1,4,'backward']);
-  assert.equal(await r.locator('.draft').first().locator('.quote').count(),0);
+  assert.equal(await r.locator('.draft').last().locator('.quote').count(),0);
   assert.ok(await quote.evaluate(n=>{
     const box=n.getBoundingClientRect(),bounds=n.closest('.drafts').getBoundingClientRect();
     return n.classList.contains('arrived')&&box.top>=bounds.top-1&&box.bottom<=bounds.bottom+1;

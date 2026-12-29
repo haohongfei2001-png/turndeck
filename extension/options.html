@@ -19,12 +19,25 @@
         <option value="split" id="split">分栏阅读</option>
       </select>
     </div>
-    <p id="layoutHelp">记住你最近选择的视图。这里的改动不切换当前页面，新对话仍在 ChatGPT 写第一问。</p>
+    <p id="layoutHelp">记住你最近选择的视图。这里的改动不切换当前页面，新对话仍在 ChatGPT 写第一问。分栏跟随网页明暗，可拖动分隔线调宽。</p>
+  </section>
+  <section>
+    <div class="row">
+      <label for="draftLimit" id="limitLabel">草稿上限</label>
+      <select id="draftLimit" disabled aria-describedby="limitHelp">
+        <option>1</option><option>2</option><option>3</option><option>4</option>
+      </select>
+    </div>
+    <p id="limitHelp">从一稿开始。调低上限保留已有草稿，调高后可以手动新建。</p>
   </section>
   <section>
     <label class="row" for="save"><span id="saveLabel">在此浏览器保留未发草稿</span><input id="save" type="checkbox" role="switch" aria-describedby="retention policy" disabled></label>
     <p id="retention">普通对话中的草稿从上次编辑起保留 7 天。附件只记数量，重新打开后需补选。</p>
     <p id="policy">关闭后，新稿和修改后的草稿只留在本页。修改旧稿会移除旧副本，其余按原期限保留。重新开启只保存之后新建的稿。</p>
+  </section>
+  <section>
+    <label class="row" for="reading"><span id="readingLabel">记住阅读位置</span><input id="reading" type="checkbox" role="switch" aria-describedby="readingHelp" disabled></label>
+    <p id="readingHelp">普通对话的阅读位置保留 30 天。关闭后停止保存与恢复，已有记录按原期限过期。</p>
   </section>
   <section>
     <h2 id="data">本机恢复数据</h2>
@@ -41,7 +54,7 @@
     <h3 id="begin">如何开始</h3>
     <p id="start">打开已有对话或照常提问。点「按问题阅读」或从扩展图标进入分栏。点选问题看对应回答，写好几稿后一次只发一稿。点「…」里的「返回原对话」退出。</p>
     <h3 id="privacy">数据存在哪里</h3>
-    <p id="local">仅在 chatgpt.com 工作，使用浏览器本机存储。普通草稿副本可含文字和引文，阅读位置另存 30 天。临时对话、访客和隐私窗口不按普通对话长期保存。提问沿用 ChatGPT 的发送通道。删除当前聊天后，如出现「清除此条」，可只移除这条聊天的本机副本。</p>
+    <p id="local">仅在 chatgpt.com 工作，使用浏览器本机存储。普通草稿副本可含文字和引文，开启时阅读位置另存 30 天。临时对话、访客和隐私窗口不按普通对话长期保存。提问沿用 ChatGPT 的发送通道。删除当前聊天后，如出现「清除此条」，可只移除这条聊天的本机副本。</p>
     <h3 id="update">接不上网页、更新或卸载</h3>
     <p id="recover">先另存重要草稿、引文和附件。确认扩展已启用并可在 chatgpt.com 运行，再刷新原页面。更新时在原目录替换文件，重新加载同一扩展。停用或卸载请到浏览器的扩展管理页，卸载后本机副本将无法取回。</p>
   </details>

@@ -103,9 +103,10 @@ async function check(ctx,worker,phase){
   const deadline=async()=>{const row=(await groups()).find(r=>r.items.includes('C-unchanged'));return row.expires[row.items.indexOf('C-unchanged')]};
   const before=await deadline();
   const options=await ctx.newPage();await options.goto(new URL('options.html',worker.url()).href);
-  const switcher=options.locator('input');
-  const ready=()=>options.waitForFunction(()=>!document.querySelector('input').disabled);
+  const switcher=options.locator('#save');
+  const ready=()=>options.waitForFunction(()=>!document.querySelector('#save').disabled);
   await ready();
+  await options.selectOption('#draftLimit','4');await ready();
   const dialogs=[];let consent=false;
   options.on('dialog',d=>{dialogs.push(d.message());return consent?d.accept():d.dismiss()});
   // At exactly the quota, the privacy setting must still be changeable.

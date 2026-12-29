@@ -128,8 +128,7 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
     assert.ok(await hasFocus(drafts.last()));
   }
   await drafts.first().fill('');
-  await add.click();
-  assert.ok(await hasFocus(drafts.last()),'Reuse the trailing empty draft');
+  assert.ok(await add.isHidden(),'Clearing text must not release a slot');
   assert.equal(await panel.locator('textarea:visible').count(),4);
   await drafts.last().click();await drafts.first().click();
   assert.ok(await hasFocus(drafts.first()),'Two empty editors must remain independently selectable');

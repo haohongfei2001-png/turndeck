@@ -85,12 +85,14 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   await eventually(async()=>await inputs.first().getAttribute('placeholder')==='继续提问…','Restore file language');
   assert.deepEqual(await p.evaluate(()=>fixture.uploads),[]);
   await inputs.nth(1).press('Enter');await waiting();
-  assert.equal(await badges.nth(1).textContent(),'上传中');
+  const progress=root.locator('.dock [role=status]');
+  assert.equal(await badges.nth(1).textContent(),'');
+  assert.equal(await progress.textContent(),'上传中');
   await p.evaluate(()=>document.documentElement.lang='en-US');
-  await eventually(async()=>await badges.nth(1).textContent()==='Uploading','Live upload state must survive a language change');
+  await eventually(async()=>await progress.textContent()==='Uploading','Live upload state must survive a language change');
   assert.equal(await badges.first().textContent(),descriptions[0]);
   await p.evaluate(()=>document.documentElement.lang='zh-CN');
-  await eventually(async()=>await badges.nth(1).textContent()==='上传中','Restore the current upload label');
+  await eventually(async()=>await progress.textContent()==='上传中','Restore the current upload label');
   assert.equal(await p.evaluate(()=>fixture.source),'photos');
   // Both drafts use the clipboard's same generic filename. Check the actual bytes.
   assert.equal(await p.evaluate(()=>document.querySelector('[data-octane-native-image-picker-source=photos]').files[0].text()),'idb.png');

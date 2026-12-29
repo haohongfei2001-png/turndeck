@@ -2,16 +2,15 @@
 // short-lived, version-scoped and never persisted. Bookmarks still use offsets.
 namespace TurndeckReading {
   type Answer={answers:HTMLElement[];assistant?:HTMLElement};
-  // The shell virtualizer may evict the newest turn while reading an
-  // earlier one. Ask it to materialize the end once, keeping the selected
+  // Ask the shell to mount one boundary while keeping the selected
   // native group at its screen coordinates. Never clone or reparent it.
-  export function recoverViewport(turn:Answer,scroll:HTMLElement,done:()=>void){
+  export function recoverViewport(turn:Answer,scroll:HTMLElement,done:()=>void,edge:'start'|'end'='end'){
     const group=turn.assistant?.closest<HTMLElement>('[data-virtualized-turn]');
     if(!group||!scroll.contains(group)||!group.offsetHeight||group.style.translate||
        getComputedStyle(group).translate!=='none'||!turn.answers.every(a=>group.contains(a)))return;
     const y=scroll.scrollTop;
-    if(scroll.scrollHeight-scroll.clientHeight-y<2)return;
-    scroll.scrollTop=scroll.scrollHeight;
+    if(edge==='start'?y<2:scroll.scrollHeight-scroll.clientHeight-y<2)return;
+    scroll.scrollTop=edge==='start'?0:scroll.scrollHeight;
     const end=scroll.scrollTop;
     group.style.translate='0 '+(end-y)+'px';
     const owned=group.style.translate;

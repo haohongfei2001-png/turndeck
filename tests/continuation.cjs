@@ -19,6 +19,65 @@ async function hold({p,d,r,open,wait},trigger,count){
   await wait(()=>!!fixture.confirm);
 }
 module.exports=check=>{
+  check('I150-independent-empty-drafts',async({r,d,open,sent})=>{
+    await open();
+    const add=r.locator('[data-td-add]');
+    for(let i=2;i<=3;i++){
+      await add.click();assert.equal(await d.count(),i);
+      assert.ok(await d.last().evaluate(n=>n===n.getRootNode().activeElement));
+    }
+    assert.ok(await add.isHidden());
+    await d.first().fill('甲');await d.nth(1).fill('乙');await d.last().fill('丙');
+    await r.locator('.tools').nth(1).hover();await r.locator('.remove').nth(1).click();await add.click();await d.last().fill('丁');
+    await r.locator('.undo').click();
+    assert.deepEqual(await values(d),['甲','乙','丙','丁']);
+    assert.ok(await add.isHidden());assert.deepEqual(await sent(),[]);
+  });
+  for(const n of [1,3])check('I150-full-ime-'+n,async env=>{
+    const {p,r,d,sent,wait}=env;
+    const worker=p.context().serviceWorkers()[0];
+    if(n===1)await worker.evaluate(()=>chrome.storage.local.set({readerOptions:{draftLimit:1,rememberReading:true}}));
+    try{
+      await hold(env,n===1?'enter':'arrow',n);
+      const others=n===1?[]:['保留1','保留2'];
+      const session=await p.context().newCDPSession(p);
+      try{
+        await session.send('Input.imeSetComposition',{text:'ni',selectionStart:2,selectionEnd:2});
+        assert.deepEqual(await values(r.locator('.draft:visible textarea')),['ni',...others]);
+        assert.deepEqual(await values(d),['只发甲','ni',...others]);
+        assert.ok(await r.locator('[data-td-add]').isHidden());
+        await p.evaluate(()=>fixture.confirm());await wait(()=>fixture.pending);await frame(p);
+        await session.send('Input.insertText',{text:'你好'});await frame(p);
+        assert.deepEqual(await values(d),['你好',...others]);
+        assert.deepEqual(await sent(),['只发甲']);
+        await p.keyboard.press('Enter');assert.deepEqual(await sent(),['只发甲']);
+      }finally{await session.detach()}
+    }finally{if(n===1)await worker.evaluate(()=>chrome.storage.local.remove('readerOptions'))}
+  });
+  for(const result of ['cancel','failure','late'])check('I150-full-'+result,async env=>{
+    const {p,r,d,open,wait,sent}=env;
+    const visible=r.locator('.draft:visible textarea');
+    if(result==='late')await hold(env,'enter',3);
+    else{
+      await open();await d.fill('只发甲');
+      for(let i=1;i<3;i++){await r.locator('[data-td-add]').click();await d.last().fill('保留'+i)}
+      await p.evaluate(()=>editor.addEventListener('input',()=>send.disabled=true));
+      await d.first().press('Enter');await r.locator('.cancel-upload').waitFor();
+    }
+    await p.keyboard.insertText('新输入');
+    assert.deepEqual(await values(visible),['新输入','保留1','保留2']);
+    if(result==='cancel')await r.locator('.cancel-upload').click();
+    if(result==='failure')await p.evaluate(()=>editor.replaceWith(editor.cloneNode(true)));
+    await r.locator('.draft:visible').nth(3).waitFor({timeout:14000});
+    assert.deepEqual(await values(visible),['只发甲','新输入','保留1','保留2']);
+    assert.deepEqual(await sent(),[]);assert.ok(await r.locator('[data-td-add]').isHidden());
+    if(result==='late'){
+      await p.evaluate(()=>{fixture.confirm();fixture.finish()});
+      await wait(()=>document.querySelector('#turndeck-root').shadowRoot.querySelectorAll('.draft').length===3);
+      assert.deepEqual(await values(d),['新输入','保留1','保留2']);
+      assert.deepEqual(await sent(),['只发甲']);
+    }
+  });
   for(const trigger of ['enter','arrow'])for(const mode of ['direct','keyboard','paste','ime']){
     check('I150-'+trigger+'-'+mode,async env=>{
       const {p,d,r,sent,wait}=env;
@@ -165,7 +224,10 @@ module.exports=check=>{
   });
   check('I151-wrap-last-draft',async({p,d,r,open,sent})=>{
     await p.setViewportSize({width:1270,height:620});
-    await open();await d.fill('第一稿');
+    const worker=p.context().serviceWorkers()[0];
+    await worker.evaluate(()=>chrome.storage.local.set({readerOptions:{draftLimit:4,rememberReading:true}}));
+    try{await open()}finally{await worker.evaluate(()=>chrome.storage.local.remove('readerOptions'))}
+    await d.fill('第一稿');
     for(const text of ['第二稿','第三稿','第四稿']){
       await r.locator('[data-td-add]').click();await d.last().fill(text);
     }

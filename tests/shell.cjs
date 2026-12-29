@@ -70,7 +70,7 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   const ready=root.locator('textarea:visible');
   await eventually(async()=>await ready.count()===1&&await ready.evaluate(t=>
     !t.value&&!t.disabled&&!t.readOnly&&t.getRootNode().activeElement===t),'Continue as soon as the prompt is accepted');
-  assert.equal(await root.locator('[data-td-add]').isVisible(),false);
+  assert.equal(await root.locator('[data-td-add]').isVisible(),true);
   await p.keyboard.insertText('新稿不能丢');
   assert.equal(await ready.inputValue(),'新稿不能丢');
   await p.evaluate(()=>{

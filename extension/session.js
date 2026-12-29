@@ -220,7 +220,15 @@ async function leaseFor(tab,scope,preview=false){
   return {lease,slot};
 }
 // Reading follows the conversation. A draft lease controls edits only.
+const validLimit=n=>Number.isInteger(n)&&n>=1&&n<=4;
+async function readerOptions(){
+  const {readerOptions:stored}=await local.get('readerOptions');
+  if(stored===undefined)return {draftLimit:3,rememberReading:true};
+  if(!validLimit(stored?.draftLimit)||typeof stored.rememberReading!=='boolean')throw Error('Invalid reader preferences');
+  return {draftLimit:stored.draftLimit,rememberReading:stored.rememberReading};
+}
 async function context(scope,slot){
+  if(!(await readerOptions()).rememberReading)return {slot,...await policy(),places:[]};
   const key='reading.'+scope;
   const row=(await local.get(key))[key];
   const places=row?.until>Date.now()?row.list:[];
@@ -250,6 +258,7 @@ async function metadata(tab,message){
     await storage.set({[lease]:target});
     return {...data,drafts:original(next.record)};
   }
+  if(!(await readerOptions()).rememberReading)return place?false:[];
   const key='reading.'+scope;
   const row=(await local.get(key))[key];
   const list=row?.until>Date.now()?row.list:[];
@@ -269,7 +278,15 @@ async function metadata(tab,message){
 }
 async function manage(message){
   const prefs=await policy(true);
-  if(message.op==='status')return {...prefs,split:(await local.get(preferences))[preferences]===true};
+  if(message.op==='draft-limit'||message.op==='reading'){
+    const next=await readerOptions();
+    if(message.op==='draft-limit')next.draftLimit=message.draftLimit;
+    else next.rememberReading=message.rememberReading;
+    await local.set({readerOptions:next});
+    await notifyTabs(await keysOf(storage),{op:'reader-options',...next});
+    return {...prefs,...next};
+  }
+  if(message.op==='status')return {...prefs,...await readerOptions(),split:(await local.get(preferences))[preferences]===true};
   // Changing the next layout is independent of retention, leases and live editors.
   if(message.op==='layout'){
     await local.set({[preferences]:message.split});
@@ -304,7 +321,7 @@ async function finishClear({enabled,epoch},prior){
   const remove=keys.filter(k=>k.startsWith(prefix)||k.startsWith(blockPrefix)||/^(reading|activity)\./.test(k));
   if(remove.length)await local.remove(remove);
   // In-flight generation barriers are not drafts and must survive this action.
-  const temporary=sessionKeys.filter(k=>/^tab\.\d+\./.test(k)||k.startsWith(blockPrefix));
+  const temporary=sessionKeys.filter(k=>/^tab\.\d+\./.test(k)&&!k.endsWith('.options')||k.startsWith(blockPrefix));
   if(temporary.length)await storage.remove(temporary);
   blocked.clear();
   await storePolicy(next);
@@ -439,13 +456,26 @@ function validIds(items,ids){
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if(sender.id===chrome.runtime.id&&local&&chrome.runtime.getURL&&
      sender.url===chrome.runtime.getURL('options.html')&&!sender.tab?.incognito&&
-     (['clear','status'].includes(message?.op)||message?.op==='layout'&&typeof message.split==='boolean'||message?.op==='retention'&&typeof message.enabled==='boolean')){
+     (message?.op==='draft-limit'&&validLimit(message.draftLimit)||
+      message?.op==='reading'&&typeof message.rememberReading==='boolean'||
+      ['clear','status'].includes(message?.op)||message?.op==='layout'&&typeof message.split==='boolean'||message?.op==='retention'&&typeof message.enabled==='boolean')){
     run(serial,()=>manage(message)).then(respond,()=>respond(null));
     return true;
   }
   if (sender.id !== chrome.runtime.id || !Number.isInteger(sender.tab?.id) ||
       sender.frameId !== 0 || sender.origin !== 'https://chatgpt.com') return;
   const privateTab=sender.tab.incognito===true;
+  if(message?.op==='reader-options'&&local){
+    run(serial,async()=>{
+      // Subscribe without observing or broadcasting draft writes.
+      const subscription=tabKey(sender.tab.id)+'options';
+      // Independent of draft reads. A full session store must not prevent
+      // this page from learning its limit or its reading preference.
+      try{await storage.set({[subscription]:true})}catch{}
+      return readerOptions();
+    }).then(respond,()=>respond(null));
+    return true;
+  }
   if (message?.op==='view' && local) {
     const area=privateTab?storage:local;
     if (message.split!==undefined && typeof message.split!=='boolean')return;
