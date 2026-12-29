@@ -96,13 +96,17 @@ test('changing tests or runtime invalidates evidence, and an unexecuted P0 canno
   const review=require(file('scripts/review.cjs')),set=review.records();
   const data={build:review.stamp(),completed:['center','timing',...review.suites,'installed'],integration:require(file('tests/integration.cjs')),browser:require(file('tests/focused.cjs')).browser};
   assert.throws(()=>review.verify({...data,completed:data.completed.slice(0,-1)}),/Missing installation/);
-  const recorded=read('ISSUE_CENTER.md').match(/现场复验包 `([a-f0-9]{64})`/)?.[1];
-  data.zip=recorded;
-  const old=read('ISSUE_CENTER.md').replace(/^\| 现场 .*?\n/gm,'');
-  write('ISSUE_CENTER.md',old);
-  assert.equal(review.verify(data).length,set.states.size,'A header alone grants no live passes');
+  // Never depend on an actual signed-in run existing for a new version.
+  // Only this disposable fixture receives synthetic evidence.
+  data.zip='a'.repeat(64);
+  const base=read('ISSUE_CENTER.md');
   const sample='| 现场 I147 | 通过 | Mac 输入法取消、选词和回车仅交付一次。 |';
-  const live=row=>write('ISSUE_CENTER.md',old.replace(/^(\*\*复验构建\*\* .*)$/m,'$1\n'+row));
+  const live=(row,version=data.build.version)=>write('ISSUE_CENTER.md',
+    '## Test build\n\n**复验构建** · Turndeck '+version+'，现场复验包 `'+data.zip+'`\n'+row+'\n\n## Archive\n'+base);
+  live(sample,Number(data.build.version)-1);
+  assert.equal(review.verify(data).length,set.states.size,'An older version grants no live passes');
+  live('');
+  assert.equal(review.verify(data).length,set.states.size,'A header alone grants no live passes');
   live(sample.replace('通过','部分'));assert.ok(review.verify(data).includes('I147'));
   live(sample);assert.ok(!review.verify(data).includes('I147'));
   live(sample+'\n'+sample);assert.throws(()=>review.verify(data),/duplicate/);
