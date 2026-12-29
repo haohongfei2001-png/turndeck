@@ -78,7 +78,7 @@ namespace TurndeckTheme {
        Short questions hug the text. Long ones can use the full reading width. */
     .card { position:relative; --card:var(--bubble); background-color:var(--card); --vertical:9px;
       width:fit-content; min-width:44px; max-width:100%; margin:0 0 12px auto;
-      border-radius:21px; transition:background-color .08s }
+      border-radius:21px; transition:box-shadow .08s }
     .card:is(.deferred,.clipped,.full),.card:has(.material) { width:100% }
     .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 54px; overflow:clip }
     /* An offscreen row keeps its last height. A fixed inline size also
@@ -91,9 +91,9 @@ namespace TurndeckTheme {
     .card:last-child { margin-bottom:0 }
     .card.selected { --card:color-mix(in srgb,var(--bubble) 93%,var(--bubble-text)) }
     @media (hover:hover) {
-      /* Highlight immediately. Only soften the exit, never the press. */
-      .card:hover { transition:none; --card:color-mix(in srgb,var(--bubble) 96%,var(--bubble-text)) }
-      .card.selected:hover { --card:color-mix(in srgb,var(--bubble) 90%,var(--bubble-text)) }
+      /* Only soften hover exit. A change of selection paints the base color at once. */
+      .card:hover { transition:none; box-shadow:inset 0 0 0 100vw color-mix(in srgb,var(--bubble-text) 4%,transparent) }
+      .card.selected:hover { box-shadow:inset 0 0 0 100vw color-mix(in srgb,var(--bubble-text) 3%,transparent) }
     }
     .card .turn:enabled:active { background-color:color-mix(in srgb,var(--bubble) 87%,var(--bubble-text)); transition:none }
     .card.selected:before { content:""; position:absolute; right:-8px; top:0; bottom:0; margin:auto;
@@ -101,7 +101,9 @@ namespace TurndeckTheme {
     .card.selected.full:before { top:var(--vertical); bottom:auto }
     .turn,.turn:enabled:is(:hover,:active) { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
       color:var(--bubble-text); background:none; font-size:16px; line-height:24px; overflow-wrap:anywhere;
-      border-radius:inherit; line-break:strict; text-wrap:pretty }
+      /* Interpolating the old card and the released button can cost
+         another presentation frame on a 60 Hz display. */
+      border-radius:inherit; line-break:strict; text-wrap:pretty; transition:none }
     .turn span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
       white-space:pre-wrap; overflow:hidden }
     /* Only the last line yields space to the independent disclosure. */
@@ -157,7 +159,8 @@ namespace TurndeckTheme {
       border-radius:26px; flex:none; box-shadow:var(--shadow);
       transition:border-color .14s,box-shadow .14s }
     .draft:hover { border-color:color-mix(in srgb,var(--ink) 18%,transparent) }
-    .draft:focus-within { border-color:var(--focus); box-shadow:var(--shadow) }
+    /* Keep the idle hover fade. Focus and the first typed text paint together. */
+    .draft:focus-within { border-color:var(--focus); box-shadow:var(--shadow); transition:none }
     /* Pending work retains its own place. The next editor uses the same rim,
        without moving the toolbar, dimming text or animating card geometry. */
     .draft[data-submitting] textarea { caret-color:transparent }

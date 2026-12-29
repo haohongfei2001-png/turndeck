@@ -260,7 +260,7 @@ module.exports=check=>{
   });
   // Restore a saved line even if the shell initially mounts only its suffix.
   // A real choice or a replacement answer must beat an old bookmark.
-  for(const mode of ['returned','layout','choice','version','absent','staged','stalled'])check('I157-virtual-prefix-'+mode,async({p,r,open,entry,sent})=>{
+  for(const mode of ['returned','layout','choice','version','absent','staged','stalled','reset'])check('I157-virtual-prefix-'+mode,async({p,r,open,entry,sent})=>{
     await open();
     const cards=r.locator('.turn'),scroll=p.locator('#scroll');
     await cards.first().click();
@@ -276,6 +276,22 @@ module.exports=check=>{
       // Some builds represent the gap with padding and report a zero margin.
       list.style.paddingTop='1200px';list.append(...groups.slice(1));host.scrollTop=1510;
       if(mode==='staged'||mode==='stalled')document.querySelector('main').dataset.appShellMainSurface='';
+      if(mode==='reset'){
+        document.querySelector('main').dataset.appShellMainSurface='';
+        const opened=new MutationObserver(()=>{
+          if(!host.hasAttribute('data-td-resuming'))return;
+          opened.disconnect();
+          // A native end-follow scroll can overwrite the first request
+          // before the browser ever dispatches the scroll event.
+          host.scrollTop=host.scrollHeight;
+        });
+        opened.observe(host,{attributes:true,attributeFilter:['data-td-resuming']});
+      }
+      // A nonselected group is display:none in the signed-in app. It
+      // cannot be the clock for advancing to the next virtual page.
+      const css=document.createElement('style');
+      css.textContent='[data-virtualized-turn][data-suppressed]:not(:has([data-td-answer])){display:none}';
+      document.head.append(css);
       window.paints=[];
       // Sample just before paint, including the native answer's real box.
       // Never count a withheld frame as the first readable result.
@@ -314,11 +330,12 @@ module.exports=check=>{
               for(const attr of ['data-td-answer','data-td-hidden'])row.removeAttribute(attr);
             }
             const y=host.scrollTop;
+            middle.dataset.suppressed='';
             list.prepend(middle);
             // The native layout can restore the old offset at the end
             // of the very same frame in which the new page was indexed.
             const resize=new ResizeObserver(()=>{resize.disconnect();host.scrollTop=y});
-            resize.observe(middle);
+            resize.observe(host);
           },460);
           else if(mode==='staged')setTimeout(prependFirst,55);
           else list.append(document.createElement('span'));
@@ -330,7 +347,7 @@ module.exports=check=>{
           window.released=!host.hasAttribute('data-td-resuming');
           setTimeout(prependFirst,90);
         }
-        if(mode==='returned'||mode==='layout'||mode==='version')setTimeout(prependFirst,90);
+        if(mode==='returned'||mode==='layout'||mode==='version'||mode==='reset')setTimeout(prependFirst,90);
       });
     },{once:true}),mode);
     await p.reload();await require('./enter.cjs')(entry);
@@ -344,7 +361,7 @@ module.exports=check=>{
       assert.equal(await cards.count(),3);
       assert.ok(frames.every(([question,reply])=>question==='turn-5'&&reply==='turn-6'));
       assert.equal(await cards.last().getAttribute('aria-current'),'true');
-    }else if(mode==='returned'||mode==='layout'||mode==='staged'){
+    }else if(mode==='returned'||mode==='layout'||mode==='staged'||mode==='reset'){
       assert.equal(await cards.count(),paged?4:3);
       assert.equal(await cards.first().getAttribute('aria-current'),'true');
       assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-310)<2);

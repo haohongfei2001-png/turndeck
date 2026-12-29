@@ -515,21 +515,38 @@
       deferredCards.add(card);
     }
   }
-  let dragStart=0, startWidth=0;
+  let stopResize:(()=>void)|undefined;
   handle.onpointerdown=e=>{
-    if(e.button!==0)return;
-    handle.setPointerCapture(e.pointerId);dragStart=dragX=e.clientX;startWidth=aside.offsetWidth;
+    if(e.button!==0||!e.isPrimary||stopResize)return;
+    const id=e.pointerId,origin=e.clientX,width=aside.offsetWidth;
+    handle.setPointerCapture(id);
     deferDistantCards();
-  };
-  // Under load the last move can be coalesced. Use the actual release
-  // coordinate without doing a second layout when it is already applied.
-  let dragX=0;
-  handle.onpointermove=e=>{
-    if(!handle.hasPointerCapture(e.pointerId))return;
-    dragX=e.clientX;adjustWidth(startWidth+dragX-dragStart);
-  };
-  handle.onpointerup=e=>{
-    if(handle.hasPointerCapture(e.pointerId)&&e.clientX!==dragX)adjustWidth(startWidth+e.clientX-dragStart);
+    // Edge may drop capture before the physical release. Follow only this
+    // gesture, even if its last event lands outside the divider.
+    const drag=new AbortController(),options={capture:true,signal:drag.signal};
+    const end=()=>{
+      drag.abort();stopResize=undefined;
+      if(handle.hasPointerCapture(id))handle.releasePointerCapture(id);
+    };
+    stopResize=end;
+    let last=origin;
+    const move=(event:PointerEvent)=>{
+      if(event.pointerId!==id)return;
+      if(!active||narrow||!panelOpen||event.type==='pointercancel'||event.type==='pointerdown')return end();
+      // A hover from another pointing device may arrive between moves.
+      // It neither supplies a drag coordinate nor proves release.
+      if(event.type==='pointermove'&&!(event.buttons&1))return;
+      if(event.type==='pointerup')end();
+      if(event.clientX===last)return;
+      last=event.clientX;
+      adjustWidth(width+last-origin);
+    };
+    window.addEventListener('pointerdown',move,options);
+    window.addEventListener('pointermove',move,options);
+    window.addEventListener('pointerup',move,options);
+    window.addEventListener('pointercancel',move,options);
+    window.addEventListener('blur',end,{signal:drag.signal});
+    document.addEventListener('visibilitychange',end,{signal:drag.signal});
   };
   nav.addEventListener('scroll',resumeNearby,{passive:true});
   handle.ondblclick=()=>adjustWidth(0);
@@ -2346,9 +2363,11 @@
   },{...listen,capture:true});
   document.addEventListener('click',event=>{
     const previous=pressedQuote;pressedQuote=undefined;
-    if(!active||!event.isTrusted||!(event.target instanceof Element)||!write.isConnected||!writerAudience||writerAudience!==audience())return;
+    if(!active||!event.isTrusted||!(event.target instanceof Element)||!write.isConnected||!writerAudience)return;
+    // A click inside the reader cannot be a native quote. Do not scan the
+    // entire transcript for project markers unless a quote is being taken.
     const control=event.target.closest<HTMLButtonElement>(quoteButton);
-    if(!control||!quoteControl(control)||control.disabled||control.closest('form')||!visible(control))return;
+    if(!control||writerAudience!==audience()||!quoteControl(control)||control.disabled||control.closest('form')||!visible(control))return;
     const quote=selectedAnswer()||(event.detail?previous:undefined);
     const repair=repairing;
     if((event.detail&&pressedControl&&(pressedControl!==control||pressedRepair!==repair))||(repair&&!editable(repair))){
@@ -3952,6 +3971,15 @@
     // remount, a shrinking range or a reply update cannot retrigger it.
     if(!turns.some((turn,i)=>i>0&&turn.promptId&&wait.heads.has(turn.promptId)))return;
     wait.heads.add(head.promptId);
+    afterPrefixLayout(wait,head);
+  }
+  function startPrefix(){
+    const wait=resuming;
+    if(!wait||pending||viewportRepair||below(turns))return;
+    if(main?.hasAttribute('data-app-shell-main-surface'))afterPrefixLayout(wait,turns[0]);
+    else requestBoundary(turns,'start');
+  }
+  function afterPrefixLayout(wait:NonNullable<typeof resuming>,head:Turn){
     // A native resize callback may still be pinning the previous offset.
     // Let that layout commit before moving the boundary. A gesture, new
     // document or a different front page invalidates the pending probe.
@@ -3967,7 +3995,9 @@
         requestBoundary(turns,'start');
       },0);
     });
-    observer.observe(head.user.closest('[data-virtualized-turn]')||head.user.parentElement||head.user);
+    // Non-selected native groups may be display:none. The viewport itself
+    // still has a layout box when the app shell finishes placing that page.
+    observer.observe(wait.box);
   }
   function publishWhenReady(){
     const wait=resuming;
@@ -4189,28 +4219,27 @@
     const composing=compact&&compactWriting&&!panelOpen;
     const movePassages=passages.isConnected;
     narrow=compact;
-    host.toggleAttribute('data-narrow',compact);
-    html.style.setProperty('--td-top',top+'px');
+    // These reads must precede every inherited CSS variable write.
+    // Otherwise the signed-in shell recomputes the entire page after each.
+    const column=rightInset&&scroller!.closest('[data-app-shell-pane-frame]')||main!;
+    const overlap=rightInset&&!useDoc?Math.max(0,Math.round(column.getBoundingClientRect().right-innerWidth+rightInset)):0;
+    const clear='rgba(0, 0, 0, 0)';
+    const paper=useDoc?clear:getComputedStyle(main!).backgroundColor;
+    const background=paper===clear?getComputedStyle(document.body).backgroundColor:paper;
     // A floating native sidebar may cover the left part of a full-width main.
     const overlay=useDoc?0:Math.max(0,left-Math.round(main!.getBoundingClientRect().left));
     splitBounds=!narrow&&panelOpen?{left,overlay,max,viewport:innerWidth}:undefined;
     // Leave a real gutter for Restore when collapsed. It must not intercept
     // a click on a citation, heading or link at the edge of the answer.
+    host.toggleAttribute('data-narrow',compact);
+    html.style.setProperty('--td-top',top+'px');
     scroller!.style.setProperty('--td-space',(overlay+(narrow?0:panelOpen?width:46))+'px');
     html.style.setProperty('--td-gutter',narrow?'0px':'42px');
     html.style.setProperty('--td-left',left+'px');
     html.style.setProperty('--td-input-left',(left+(narrow?0:panelOpen?width:46))+'px');
     html.style.setProperty('--td-input-bottom',narrow?'60px':'0px');
     html.style.setProperty('--td-right',rightInset+'px');
-    // In the app shell main still spans both panes. Only subtract the
-    // portion not already allocated by the native conversation frame.
-    const column=rightInset&&scroller!.closest('[data-app-shell-pane-frame]')||main!;
-    const overlap=rightInset&&!useDoc?Math.max(0,Math.round(column.getBoundingClientRect().right-innerWidth+rightInset)):0;
     scroller!.style.setProperty('--td-clip',overlap+'px');
-    // The page may draw the conversation on a different surface from its shell.
-    const clear='rgba(0, 0, 0, 0)';
-    const paper=useDoc?clear:getComputedStyle(main!).backgroundColor;
-    const background=paper===clear?getComputedStyle(document.body).backgroundColor:paper;
     html.style.setProperty('--td-bg',background===clear?'':background);
     awaiting.style.left=(left+(!narrow&&panelOpen?width:0)+30)+'px';
     aside.style.width=composing?'auto':width+'px';
@@ -4491,7 +4520,7 @@
              !turns.some(t=>t.promptId===last[0])){
             clearTimeout(placeTimer);placeTimer=0;
             pendingTarget={bookmark:last};awaitReading();
-            if(!pending&&!below(turns)&&!viewportRepair)requestBoundary(turns,'start');
+            startPrefix();
           }
           renderTurns();if(!resume)saveLater();
         }).catch(()=>{});
@@ -4521,7 +4550,7 @@
     const oldScroll=findScroll(turns[0].user);
     useDoc=!oldScroll || oldScroll===main;
     scroller=useDoc?main:oldScroll;
-    if(!scroller || !geometry()){entry.hidden=true;return}
+    if(!scroller){entry.hidden=true;return}
     savedX=Math.max(0,Math.round(main.getBoundingClientRect().left));
     originalDocY=window.scrollY;
     beforeScroll=scroller.scrollTop;
@@ -4552,6 +4581,9 @@
         rememberFor(initial,{y,left:beforeLeft,anchor});
       }
     }
+    // Sample the untouched page and the old reading line before mounting
+    // either column. The next layout can already include the active state.
+    if(!geometry()){entry.hidden=true;return}
     active=true;followOriginal=false;mayResume=false;
     probedViewport=undefined;
     if(below(turns))schedule();
@@ -4588,7 +4620,7 @@
     revealSelected();
     updateControls();
     syncNative();
-    if(omitted&&!pending&&!below(turns))requestBoundary(turns,'start');
+    if(omitted)startPrefix();
 
   }
   // Print the verified native message nodes in place. Never copy the whole
@@ -4625,6 +4657,7 @@
   window.addEventListener('afterprint',endPrint,listen);
 
   function closeReader(focus:boolean) {
+    stopResize?.();
     viewportRepair?.();publishReading();
     if(focus)pendingTarget=undefined;
     editedSize.disconnect();revealEdit=undefined;

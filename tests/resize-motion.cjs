@@ -73,6 +73,29 @@ module.exports = async (page,url,otherUrl,assert,eventually) => {
   await page.mouse.move(start,y);await page.mouse.down();
   await page.mouse.move(start+140,y,{steps:6});await page.mouse.up();
   assert.equal(await jump(),false,'A distant question still used the narrow column');
+  // Edge can lose capture before pointerup while the document stays focused.
+  const begin=async()=>{
+    const box=await handle.boundingBox(),x=box.x+box.width/2;
+    await handle.evaluate(h=>h.addEventListener('pointerdown',e=>h.dataset.pointer=String(e.pointerId),{once:true}));
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x-12,y);
+    await handle.evaluate(h=>h.releasePointerCapture(Number(h.dataset.pointer)));
+    return box.x;
+  };
+  const before=await begin();
+  // A trackpad hover can interrupt a mouse drag without ending it.
+  await handle.evaluate(h=>h.dispatchEvent(new PointerEvent('pointermove',{
+    pointerId:Number(h.dataset.pointer),buttons:0,clientX:145,bubbles:true,composed:true
+  })));
+  assert.ok(Math.abs((await handle.boundingBox()).x-before+12)<2,'Buttonless movement changed the width');
+  await page.mouse.move(before-44,y);await page.mouse.up();
+  assert.ok(Math.abs((await handle.boundingBox()).x-before+48)<2,'Lost capture dropped the final divider position');
+  await begin();
+  await handle.evaluate(h=>h.dispatchEvent(new PointerEvent('pointercancel',{
+    pointerId:Number(h.dataset.pointer),bubbles:true,composed:true
+  })));
+  const cancelled=await handle.boundingBox();
+  await page.mouse.move(before-120,y);await page.mouse.up();
+  assert.equal((await handle.boundingBox()).x,cancelled.x,'Cancelled drag resumed on pointerup');
   await root.locator('.more').click();
   await root.locator('.return-action').click();
   assert.equal(await page.locator('#scroll').evaluate(el=>el.style.getPropertyValue('--td-space')),'');
