@@ -26,8 +26,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert.deepEqual(manifest.content_scripts.map(c=>c.matches),[['https://chatgpt.com/*']]);
     for(const file of [manifest.action.default_popup,manifest.options_ui.page,...[16,32,48,128].map(n=>manifest.icons[n])])
       assert.ok(fs.statSync(path.join(live,file)).size>0,file);
-    ctx=await chromium.launchPersistentContext(path.join(tmp,'profile'),{
-      channel:'chromium',headless:!process.env.TD_VISIBLE,locale:'zh-CN',executablePath:process.env.CHROMIUM_PATH,
+    ctx=await require('./test-window.cjs').launch(chromium,path.join(tmp,'profile'),{
+      channel:'chromium',headless:process.env.TD_VISIBLE!=='1',locale:'zh-CN',executablePath:process.env.CHROMIUM_PATH,
       viewport:{width:1440,height:900},ignoreDefaultArgs:['--disable-extensions'],
       args:['--load-extension='+live,'--host-resolver-rules=MAP * ~NOTFOUND']
     });

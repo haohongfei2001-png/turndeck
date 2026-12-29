@@ -87,7 +87,7 @@ async function task(context,mode,count,reverse){
 async function run(){
   const order=['native','installed','split'];
   for(const reverse of [false,true])for(const mode of reverse?[...order].reverse():order){
-    const ctx=await chromium.launchPersistentContext('',{channel:'chromium',executablePath:process.env.CHROMIUM_PATH,
+    const ctx=await require('./test-window.cjs').launch(chromium,'',{channel:'chromium',executablePath:process.env.CHROMIUM_PATH,
       headless:process.env.TD_HEADFUL!=='1',locale:'zh-CN',viewport:{width:1440,height:900},
       args:['--host-resolver-rules=MAP * ~NOTFOUND',...(mode==='native'?['--disable-extensions']:['--disable-extensions-except='+extension,'--load-extension='+extension])]});
     try{

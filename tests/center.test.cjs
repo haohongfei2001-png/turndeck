@@ -118,3 +118,38 @@ test('changing tests or runtime invalidates evidence, and an unexecuted P0 canno
     const old=read(n);write(n,old+'\n');assert.throws(()=>review.verify(data),/changed/);write(n,old);
   }
 });
+
+test('headless tests never query the desktop and visible tests require a fitting display',async()=>{
+  const {launch,placement}=require('./test-window.cjs');
+  const main={left:0,top:30,width:1920,height:1050};
+  const side={left:-800,top:0,width:800,height:1280};
+  const viewport={width:1440,height:900},screens=[main,side];
+  const options={headless:true,viewport};
+  const stub={launchPersistentContext:async(_,opts)=>opts};
+  assert.equal(await launch(stub,'',options,'darwin',()=>assert.fail()),options);
+  assert.throws(()=>placement([main],viewport),/deferred/);
+  await assert.rejects(launch(stub,'',{...options,headless:false},'darwin',()=>screens,false),/deferred/);
+  assert.equal(placement(screens,viewport,true).area,main);
+  assert.equal(placement(screens,{width:680,height:840}).area,side);
+  const above={left:0,top:-1080,width:1920,height:1080};
+  assert.deepEqual(placement([...screens,above],viewport).args,['--window-position=0,-1080','--window-size=1456,996']);
+});
+
+test('a misplaced Mac window closes before use, without moving other windows',async()=>{
+  const {launch}=require('./test-window.cjs');
+  const area={left:-1920,top:0,width:1920,height:1080};
+  const options={headless:false,viewport:{width:1440,height:900},args:['--load-extension=fixture']};
+  let bounds=area,closed=0;
+  const ctx={pages:()=>[{}],close:async()=>closed++,
+    newCDPSession:async()=>({send:async()=>({bounds}),detach:async()=>{}})};
+  const browser={launchPersistentContext:async(_,opts)=>{
+    assert.deepEqual(opts.args,[...options.args,'--window-position=-1920,0','--window-size=1456,996']);
+    return ctx;
+  }};
+  const open=()=>launch(browser,'',options,'darwin',()=>[{},area],false);
+  assert.equal(await open(),ctx);
+  assert.equal(closed,0);
+  bounds={...area,left:-1000};
+  await assert.rejects(open(),/outside selected display/);
+  assert.equal(closed,1);
+});

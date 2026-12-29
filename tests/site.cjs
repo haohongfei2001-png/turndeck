@@ -5,8 +5,8 @@ const {chromium}=require('playwright');
 const path=require('node:path');
 const ext=path.resolve(__dirname,'../extension');
 async function inspect(){
-  const ctx=await chromium.launchPersistentContext('',{
-    executablePath:process.env.CHROMIUM_PATH,channel:'chromium',headless:process.env.TD_HEADFUL==='0'||(process.platform==='linux'&&!process.env.DISPLAY&&!process.env.WAYLAND_DISPLAY),
+  const ctx=await require('./test-window.cjs').launch(chromium,'',{
+    executablePath:process.env.CHROMIUM_PATH,channel:'chromium',headless:process.env.TD_HEADFUL!=='1',
     locale:'zh-CN',viewport:{width:1350,height:840},
     args:['--disable-extensions-except='+ext,'--load-extension='+ext],
     ignoreDefaultArgs:['--disable-extensions']
@@ -70,4 +70,4 @@ async function inspect(){
     if(!process.exitCode)console.log('PASS · live guest entry remains editable at both widths. No submission tested.');
   }finally{await ctx.close()}
 }
-inspect().catch(e=>{console.error('Guest entry unavailable',e.name);process.exitCode=2});
+inspect().catch(e=>{console.error('Guest entry unavailable',e.code==='TD_DISPLAY'?e.message:e.name);process.exitCode=2});
