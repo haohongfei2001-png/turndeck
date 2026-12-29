@@ -1,6 +1,6 @@
 module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await page.goto(url);
-  const ui=page.locator('#turndeck-root'), entry=ui.locator('.entry'),drafts=ui.locator('textarea');
+  const ui=page.locator('#turndeck-root'), entry=ui.locator('.entry'),drafts=ui.locator('.draft textarea');
   const retry=ui.locator('.check-delivery'),sent=()=>page.evaluate(()=>fixture.sent);
   await require('./enter.cjs')(entry);
   await drafts.first().fill('甲稿');await ui.locator('[data-td-add]').click();await drafts.last().fill('乙稿');

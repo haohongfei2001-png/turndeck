@@ -1,6 +1,6 @@
 // A native selection fixture records the actual quote, not just the chip text.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
-  const root=p.locator('#turndeck-root'),drafts=root.locator('textarea'),turns=root.locator('.turn');
+  const root=p.locator('#turndeck-root'),drafts=root.locator('.draft textarea'),turns=root.locator('.turn');
   const add=root.locator('[data-td-add]'),chip=root.locator('.quote span');
   const install=()=>p.evaluate(()=>{
     const b=document.createElement('button'),f=document.querySelector('form'),submit=f.onsubmit;

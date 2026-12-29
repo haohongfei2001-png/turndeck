@@ -34,7 +34,7 @@ async function run(){
         window.calls=[];
         window.fail=location.search==='?failed';
         window.saved={draftLimit:3,rememberReading:true,enabled:true,epoch:'test',split:true,
-          startMode:'last',mode:'single',width:'standard',position:'last',scale:100,enter:'send',
+          startMode:'last',mode:'continuous',width:'wide',position:'last',scale:120,enter:'send',
           autoNotify:false,attention:true,titles:false,pauseUntil:location.search==='?paused'?-1:0};
         window.granted=false;
         window.permissionRequests=0;
@@ -74,9 +74,9 @@ async function run(){
         }
       }
       await page.emulateMedia({reducedMotion:'reduce',forcedColors:'active'});
-      for(const control of [layout,page.locator('input[name=position]:checked'),page.locator('#adjust'),
-        page.locator('input[name=enter]:checked'),limit,page.locator('#testAlert'),page.locator('#allow'),
-        page.locator('#autoNotify'),page.locator('#attention'),page.locator('#titles'),clear,toggle]){
+      for(const control of [layout,page.locator('input[name=position]:checked'),
+        page.locator('input[name=enter]:checked'),limit,page.locator('#allow'),
+        page.locator('#autoNotify'),page.locator('#attention'),clear,toggle]){
         await page.keyboard.press('Tab');
         assert.equal(await focused(control),true);
       }
@@ -128,31 +128,25 @@ async function run(){
       assert.ok(await toggle.isEnabled());assert.deepEqual(await page.evaluate(()=>window.calls),['status','status']);
       await page.goto(url+'?paused');
       assert.ok(await page.isDisabled('#testAlert')&&await page.isHidden('#allow'));
-      await page.click('#resume');await page.click('#testAlert');
-      assert.match(await status.innerText(),/页内提醒测试|In-page alert test/);
+      await page.click('#resume');assert.ok(await page.isHidden('#testAlert'));
       assert.equal(await page.evaluate(()=>window.permissionRequests),0);
       await page.click('#allow');await page.click('#testAlert');
       assert.equal(await page.evaluate(()=>window.permissionRequests),1);
       assert.equal(await page.evaluate(()=>window.notifications.length),1);
-      await page.click('#adjust');assert.ok(await fits());
+      assert.equal(await page.locator('#adjust,#feedback,#titles,[name=mode],[name=width],#percent').count(),0);assert.ok(await fits());
       await layout.press('ArrowRight');assert.equal(await page.evaluate(()=>saved.startMode),'native');
       await page.check('input[name=position][value=latest]');
       await limit.press('ArrowRight');assert.equal(await page.evaluate(()=>saved.draftLimit),4);
-      await page.check('input[name=width][value=wide]');
-      await page.check('input[name=mode][value=continuous]');
-      await page.click('[data-step="10"]');
-      assert.match(await page.locator('#digest').textContent(),/110%/);
-      await page.click('#percent');assert.match(await page.locator('#digest').textContent(),/100%/);
       await page.check('input[name=enter][value=newline]');
-      await page.check('#titles');await toggle.uncheck();await reading.uncheck();
+      await toggle.uncheck();await reading.uncheck();
       await page.check('#autoNotify');await page.uncheck('#attention');
       await page.click('#reset');await page.click('#cancel');
       assert.deepEqual(await page.evaluate(()=>[saved.mode,saved.enter]),['continuous','newline']);
       await page.click('#reset');await confirm.click();
       assert.deepEqual(await page.evaluate(()=>[saved.mode,saved.width,saved.enter,saved.startMode,saved.position,saved.draftLimit]),
-        ['single','standard','send','last','last',3]);
-      assert.deepEqual(await page.evaluate(()=>[saved.autoNotify,saved.attention,saved.titles,saved.enabled,saved.rememberReading]),
-        [true,false,true,false,false]);
+        ['continuous','wide','send','last','last',3]);
+      assert.deepEqual(await page.evaluate(()=>[saved.autoNotify,saved.attention,saved.scale,saved.enabled,saved.rememberReading]),
+        [true,false,120,false,false]);
       await clear.click();await page.check('#eraseDrafts');
       await page.evaluate(()=>{saved.epoch='another-tab';document.dispatchEvent(new Event('visibilitychange'))});
       await confirm.click();await retry.waitFor();

@@ -1,7 +1,7 @@
 // Track actual text and selection across layout changes, not just scrollTop.
 module.exports = async (p,url,otherUrl,assert,eventually)=>{
   const root=p.locator('#turndeck-root'),entry=root.locator('.entry'),scroll=p.locator('#scroll');
-  const cards=root.locator('.turn'),drafts=root.locator('textarea');
+  const cards=root.locator('.turn'),drafts=root.locator('.draft textarea');
   const settle=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
   for(const [width,phrase] of [[940,'蓝色天空'],[940,'Longer sentences wrap. '],[1400,'蓝色天空']]){
     await p.setViewportSize({width,height:800});await p.goto(url);

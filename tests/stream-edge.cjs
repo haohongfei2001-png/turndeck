@@ -3,7 +3,7 @@
 module.exports = async (p,url,otherUrl,assert,eventually) => {
   await p.goto(url);
   const root=p.locator('#turndeck-root'), entry=root.locator('.entry');
-  const cards=root.locator('.turn'),drafts=root.locator('textarea'),send=root.locator('[data-td-send]');
+  const cards=root.locator('.turn'),drafts=root.locator('.draft textarea'),send=root.locator('[data-td-send]');
   const values=()=>drafts.evaluateAll(els=>els.map(e=>e.value));
   const sent=()=>p.evaluate(()=>window.fixture.sent);
   const settle=()=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))));
@@ -59,7 +59,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await cards.nth(3).waitFor();
   await p.waitForTimeout(180);
   assert.deepEqual(await values(),['第一条','下一条']);
-  assert.deepEqual(await root.locator('textarea:visible').evaluateAll(els=>els.map(el=>el.value)),['下一条'],
+  assert.deepEqual(await root.locator('.draft textarea:visible').evaluateAll(els=>els.map(el=>el.value)),['下一条'],
     'The native echo must not also occupy a read-only editor');
   assert.equal(await root.locator('.draft:visible .send').count(),1,'A native echo must not leave an extra send action');
   assert.ok(await root.locator('[data-td-add]').isVisible());
@@ -79,7 +79,7 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   assert.deepEqual(await values(),['第一条','下一条']);
   assert.equal(await root.locator('.new').count(),0);
   assert.ok(await send.last().isDisabled());
-  assert.equal(await root.locator('textarea:visible').inputValue(),'下一条');
+  assert.equal(await root.locator('.draft textarea:visible').inputValue(),'下一条');
   await p.evaluate(()=>window.fixture.body.querySelector('p').firstChild.data='真实回答');
   await eventually(async()=>(await values()).join()==='下一条','In-place text should confirm only the matching draft');
   await root.locator('.turn.new').waitFor();
@@ -90,8 +90,8 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await cards.nth(4).waitFor();
   await p.evaluate(()=>{window.fixture.body=window.fixture.part('assistant')});
   assert.deepEqual(await values(),['下一条','']);
-  assert.equal(await root.locator('textarea:visible').inputValue(),'');
-  assert.ok(await root.locator('textarea:visible').isEditable());
+  assert.equal(await root.locator('.draft textarea:visible').inputValue(),'');
+  assert.ok(await root.locator('.draft textarea:visible').isEditable());
   assert.ok(await send.last().isDisabled());
   await p.keyboard.press('Escape');
   await require('./enter.cjs')(entry);
@@ -134,13 +134,13 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await p.waitForTimeout(180);
   assert.deepEqual(await values(),['未收回答时停止','']);
   assert.equal(await root.locator('.new').count(),0);
-  assert.equal(await root.locator('textarea:visible').inputValue(),'');
+  assert.equal(await root.locator('.draft textarea:visible').inputValue(),'');
   await p.keyboard.insertText('继续写的另一份');
   assert.equal(await drafts.last().inputValue(),'继续写的另一份');
   assert.equal(await send.last().isDisabled(),true);
   await stop.click();
   await eventually(async()=>(await values()).join()==='继续写的另一份','Stopping must not recreate a delivered question');
-  assert.equal(await root.locator('textarea:visible').count(),1);
+  assert.equal(await root.locator('.draft textarea:visible').count(),1);
   assert.ok(await send.first().isEnabled());
   assert.deepEqual(await sent(),['第一条','下一条','最后一条','未收回答时停止']);
   console.log('PASS · stop after delivery leaves the original question and the independent draft');

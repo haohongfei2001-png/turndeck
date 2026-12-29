@@ -1,7 +1,7 @@
 // Use only synthetic, intercepted forms. Never grant the browser microphone access.
 module.exports = async (page,url,otherUrl,assert,eventually) => {
   const root=page.locator('#turndeck-root'), entry=root.locator('.entry');
-  const drafts=root.locator('textarea'), first=drafts.first(), add=root.locator('[data-td-add]');
+  const drafts=root.locator('.draft textarea'), first=drafts.first(), add=root.locator('[data-td-add]');
   const sent=()=>page.evaluate(()=>window.fixture.sent);
   const start=async path=>{await page.goto(path);await require('./enter.cjs')(entry);await first.waitFor()};
   await page.setViewportSize({width:1440,height:900});

@@ -1,6 +1,6 @@
 // Reproduce the desktop app shell without copying any real conversation.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
-  const root=p.locator('#turndeck-root'),entry=root.locator('.entry'),drafts=root.locator('textarea');
+  const root=p.locator('#turndeck-root'),entry=root.locator('.entry'),drafts=root.locator('.draft textarea');
   await p.goto(url);
   await p.evaluate(()=>{
     const main=document.querySelector('main'),list=document.querySelector('#thread-list');

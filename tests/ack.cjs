@@ -3,7 +3,7 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   await page.goto(url);
   const root = page.locator('#turndeck-root');
   const entry = root.locator('.entry');
-  const drafts = root.locator('textarea');
+  const drafts = root.locator('.draft textarea');
   const send = root.locator('[data-td-send]').first();
   const values = () => drafts.evaluateAll(nodes => nodes.map(node => node.value));
   const sent = () => page.evaluate(() => window.fixture.sent);

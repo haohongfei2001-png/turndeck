@@ -1,6 +1,6 @@
 module.exports=async(page,url,otherUrl,assert,eventually)=>{
   await page.goto(url);
-  const ui=page.locator('#turndeck-root'), drafts=ui.locator('textarea');
+  const ui=page.locator('#turndeck-root'), drafts=ui.locator('.draft textarea');
   const a=drafts.first(),b=drafts.last();
   await require('./enter.cjs')(ui.locator('.entry'));
   await a.click();await page.keyboard.type('Do not send');

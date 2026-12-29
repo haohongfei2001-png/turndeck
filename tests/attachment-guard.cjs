@@ -1,7 +1,7 @@
 // The fixture keeps native file identities and upload IDs separate from display names.
 // Synthetic files only. These checks never call a server.
 module.exports=async(p,url,otherUrl,assert,eventually)=>{
-  const root=p.locator('#turndeck-root'),input=root.locator('textarea'),send=root.locator('.send');
+  const root=p.locator('#turndeck-root'),input=root.locator('.draft textarea'),send=root.locator('.send');
   const enter=()=>require('./enter.cjs')(root.locator('.entry'));
   const choose=async names=>{
     const select=p.waitForEvent('filechooser');

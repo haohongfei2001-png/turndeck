@@ -19,6 +19,41 @@ async function hold({p,d,r,open,wait},trigger,count){
   await wait(()=>!!fixture.confirm);
 }
 module.exports=check=>{
+  for(const phase of ['before','after'])check('I150-preserve-empty-'+phase,async({r,d,p,open,sent,wait})=>{
+    await open();
+    const add=r.locator('[data-td-add]');
+    await add.click();await d.last().fill('甲');
+    const blank=await d.first().elementHandle();
+    await p.evaluate(()=>{
+      const f=document.querySelector('form'),send=f.onsubmit;
+      f.onsubmit=e=>{e.preventDefault();fixture.confirm=()=>send(e)};
+    });
+    await d.last().press('Enter');await wait(()=>fixture.confirm);
+    if(phase==='before')await p.keyboard.insertText('续稿');
+    await p.evaluate(()=>fixture.confirm());await wait(()=>fixture.pending);await p.waitForTimeout(220);
+    if(phase==='after'){
+      assert.deepEqual(await values(d),['']);
+      await p.keyboard.insertText('续稿');
+    }
+    assert.equal(await blank.evaluate(n=>n.isConnected&&!n.value),true);
+    assert.deepEqual(await values(d),['','续稿']);assert.deepEqual(await sent(),['甲']);
+    await p.reload();await require('./enter.cjs')(r.locator('.entry'));await d.first().waitFor();
+    assert.deepEqual(await values(d),['续稿']);
+  });
+  check('I152-read-before-composer',async({p,r,open,d,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelector('main').dataset.conversationId=location.pathname.split('/').pop();
+      window.missing=document.querySelector('form');missing.remove();
+    },{once:true}));
+    await open();await r.locator('.turn').first().click();
+    assert.equal(await r.locator('.turn').first().getAttribute('aria-current'),'true');
+    assert.equal(await d.count(),0);
+    await p.evaluate(()=>document.querySelector('#thread-bottom-container').append(missing));
+    await d.waitFor();await d.fill('新内容');
+    assert.equal(await r.locator('.turn').first().getAttribute('aria-current'),'true');
+    assert.deepEqual(await sent(),[]);
+  });
+
   check('I150-option-first',async env=>{
     const {p,d,sent,wait}=env;
     await require('./mac-input.cjs')(p);await hold(env,'enter',1);
@@ -113,17 +148,17 @@ module.exports=check=>{
         },text);
         assert.equal(await r.locator('.draft-file').count(),1);
         await p.keyboard.press('Control+z');assert.equal(await r.locator('.draft-file').count(),0);
-        assert.equal(await d.last().inputValue(),'');
+        assert.equal(await d.nth(1).inputValue(),'');
         await p.keyboard.press('Control+Shift+z');assert.equal(await r.locator('.draft-file').count(),1);
       }
-      assert.deepEqual(await values(d),['只发甲',...rest,text]);
+      assert.deepEqual(await values(d),['只发甲',text,...rest]);
       assert.ok(await d.first().evaluate(n=>n.readOnly));
       assert.deepEqual(await sent(),[]);
       await p.evaluate(()=>fixture.confirm());await wait(()=>fixture.pending);
       await wait(()=>document.querySelector('#turndeck-root').shadowRoot.querySelector('textarea').value!=='只发甲');
       await p.keyboard.insertText('。');
       assert.deepEqual(await sent(),['只发甲']);
-      assert.deepEqual(await values(d),[...rest,text+'。']);
+      assert.deepEqual(await values(d),[text+'。',...rest]);
       assert.equal(await r.locator('.draft-file').count(),mode==='paste'?1:0);
     });
   }
@@ -141,25 +176,25 @@ module.exports=check=>{
       for(const text of ['n','ni','nihao']){
         await session.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
         assert.ok(await field.evaluate(n=>n.getRootNode().activeElement===n));
-        assert.equal(await d.last().inputValue(),text);
+        assert.equal(await field.evaluate(n=>n.value),text);
         if(text==='ni'){await p.evaluate(()=>fixture.confirm());await frame(p)}
       }
       await session.send('Input.insertText',{text:'你好'});await frame(p);
-      assert.deepEqual(await values(d),['保留1','你好']);
+      assert.deepEqual(await values(d),['你好','保留1']);
       assert.deepEqual(await sent(),['只发甲']);
-      await p.keyboard.press('Control+z');assert.deepEqual(await values(d),['保留1','']);
+      await p.keyboard.press('Control+z');assert.deepEqual(await values(d),['','保留1']);
     }finally{await field.dispose();await session.detach()}
   });
   for(const trigger of ['enter','arrow'])check('I150-'+trigger+'-input-only',async env=>{
     const {p,r,d,sent}=env;
     await hold(env,trigger,2);
     assert.ok(await p.evaluate(()=>document.execCommand('insertText',false,'下一句')));
-    assert.deepEqual(await values(d),['只发甲','保留1','下一句']);
+    assert.deepEqual(await values(d),['只发甲','下一句','保留1']);
     await p.evaluate(()=>fixture.confirm());await frame(p);
-    assert.deepEqual(await sent(),['只发甲']);assert.deepEqual(await values(d),['保留1','下一句']);
-    await p.keyboard.press('Control+z');assert.deepEqual(await values(d),['保留1','']);
-    await p.keyboard.press('Control+Shift+z');assert.deepEqual(await values(d),['保留1','下一句']);
-    assert.ok(await r.locator('.draft textarea').last().evaluate(n=>n===n.getRootNode().activeElement));
+    assert.deepEqual(await sent(),['只发甲']);assert.deepEqual(await values(d),['下一句','保留1']);
+    await p.keyboard.press('Control+z');assert.deepEqual(await values(d),['','保留1']);
+    await p.keyboard.press('Control+Shift+z');assert.deepEqual(await values(d),['下一句','保留1']);
+    assert.ok(await r.locator('.draft textarea').first().evaluate(n=>n===n.getRootNode().activeElement));
   });
   check('I150-upload-during-composition',async({p,r,d,open,sent,wait})=>{
     await open();await d.fill('图片说明');
@@ -202,8 +237,13 @@ module.exports=check=>{
       editor.addEventListener('input',()=>{send.disabled=true;fixture.held=true},{once:true});
     });
     await d.press('Enter');await wait(()=>fixture.held);
-    await p.keyboard.press('Backspace');await p.keyboard.press('Control+z');
+    await p.keyboard.press('Backspace');
     assert.equal(await d.inputValue(),'提交快照');
+    for(const keys of ['Control+z','Meta+z','Control+Shift+z']){
+      await p.keyboard.press(keys);
+      assert.equal(await d.inputValue(),'提交快照');
+      assert.equal(await p.evaluate(()=>readText()),'提交快照');
+    }
     await p.keyboard.press('Shift+Enter');await p.keyboard.insertText('下一问');
     const handoff=await d.evaluateAll(ns=>({
       drafts:ns.map(n=>n.value),locked:ns[0].readOnly,

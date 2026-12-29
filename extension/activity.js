@@ -34,8 +34,7 @@
     }));
   }
   async function persist(db,changed=true){
-    // Keep a short read history for undo and duplicate suppression. Live
-    // reminders and intentionally deferred items always take precedence.
+    // Keep a short history to suppress duplicate notifications.
     const cutoff=Date.now()-86400000;
     const history=db.rows.filter(r=>r.seen&&r.stamp>cutoff).slice(-128);
     db.rows=db.rows.filter(r=>!r.seen||history.includes(r));
@@ -64,8 +63,8 @@
   async function list(db,owner,active,ok=true){
     const tasks=await Promise.all(db.rows.filter(r=>!r.seen&&r.owner===owner).map(async r=>{
       const {info}=await resolve(db,r);
-      const {uid,channel,state,stamp,started,ring,deferred,ordinal}=r;
-      return {uid,channel,state:info&&info.state===state?state:'lost',stamp,started,ring,deferred,ordinal:info?.ordinal||ordinal,
+      const {uid,channel,state,stamp,started,ring,ordinal}=r;
+      return {uid,channel,state:info&&info.state===state?state:'lost',stamp,started,ring,ordinal:info?.ordinal||ordinal,
         title:info?.title||t('对话暂不可用','Chat unavailable'),question:info?.question||''};
     }));
     const last=db.stack.at(-1);
@@ -80,16 +79,27 @@
     if(!from||from.incognito||r.seen)return false;
     const {page,info}=await resolve(db,r,'inspect');
     if(!info||info.blocked||info.state!==r.state)return false;
-    const origin=db.pages[from.id];
-    const saved=await send(origin,'hold',null);
-    if(origin&&!saved?.token)return false;
+    // Visiting several replies is a single detour. A failed visit must
+    // neither consume the source nor turn an intermediate page into it.
+    const prior=db.stack.at(-1);
+    const continuing=prior?.owner===r.owner&&prior.target===from.id;
+    let checkpoint=prior;
+    if(!continuing){
+      const origin=db.pages[from.id];
+      const saved=await send(origin,'hold',null);
+      if(origin&&!saved?.token)return false;
+      checkpoint={owner:r.owner,tab:from.id,token:saved?.token};
+    }
     if((await current())?.id!==from.id)return false;
-    const checkpoint={owner:r.owner,target:page.tab,tab:from.id,token:saved?.token};
     if(page.tab!==from.id)await focus(page.tab);
+    if((await current())?.id!==page.tab)return false;
     const moved=await send(page,'open',r,{state:r.state});
-    if(!moved?.ok)return false;
-    db.stack.push(checkpoint);db.stack=db.stack.slice(-8);
-    r.deferred=false;
+    if(!moved?.ok){
+      if(page.tab!==from.id&&(await current())?.id===page.tab)await focus(from.id);
+      return false;
+    }
+    if(prior&&prior.target!==page.tab)await send(db.pages[prior.target],'back-state',null,{available:false});
+    db.stack=[{...checkpoint,target:page.tab}];
     await persist(db);return true;
   }
   async function goBack(db,tab,owner){
@@ -97,15 +107,18 @@
     if(!item||item.target!==tab||item.owner!==owner)return false;
     const source=db.pages[item.tab];
     if(item.token&&!(await send(source,'check',null,{token:item.token}))?.ok){
-      db.stack.pop();await persist(db);return false;
+      db.stack=[];
+      await send(db.pages[tab],'back-state',null,{available:false});
+      await persist(db);return false;
     }
+    if((await current())?.id!==tab)return false;
+    const original=await chrome.tabs.get(item.tab).catch(()=>null);
+    if(!original||original.incognito)return false;
     if((await current())?.id!==tab)return false;
     if(item.tab!==tab)await focus(item.tab);
     const ok=!item.token||!!(await send(source,'restore',null,{token:item.token}))?.ok;
-    db.stack.pop();
+    db.stack=[];
     await send(db.pages[tab],'back-state',null,{available:false});
-    const next=db.stack.at(-1);
-    if(next?.target===item.tab)await send(source,'back-state',null,{available:true});
     await persist(db);return ok;
   }
   const quiet=p=>p.pauseUntil===-1||p.pauseUntil>Date.now();
@@ -137,14 +150,11 @@
       if(origin?.id!==front.id||origin.incognito)return;
       const fresh=(await resolve(db,first)).info;
       if(!fresh||fresh.visible||fresh.state!==first.state)return;
-      const [policy,scopePrefs,active]=await Promise.all([
-        globalPreferences(),conversationOptions(first.channel),current()
-      ]);
+      const [policy,active]=await Promise.all([globalPreferences(),current()]);
       if(ports.size||!active||active.id!==front.id||active.incognito||quiet(policy)||
          (db.pages[active.id]?.owner||db.owner)!==r.owner||
          !(urgent(first)?policy.attention:first.ring??policy.autoNotify))return;
-      const label=!multi&&prefs.titles&&policy.titles&&!scopePrefs.noStore?fresh.notificationTitle:'';
-      return {message:label||'Turndeck'};
+      return {message:'Turndeck'};
     }
     const notice={id:noticeId+'-'+crypto.randomUUID(),owner:r.owner,ids:pending.map(x=>x.uid),at:now,uid:multi?'':first.uid};
     if(chrome.notifications&&await chrome.permissions.contains({permissions:['notifications']})){
@@ -189,18 +199,11 @@
     const row=db.rows.findLast(r=>r.channel===m.scope&&r.prompt===m.prompt&&
       (r.reply===m.reply||!r.reply&&['running','ask'].includes(r.state)));
     if(m.action==='read'){
-      if(row&&!row.seen&&!ports.size&&!row.deferred&&['done','failed'].includes(row.state)){
+      if(row&&!row.seen&&!ports.size&&['done','failed'].includes(row.state)){
         row.seen=true;await persist(db);
       }
       return {ok:!ports.size};
     }
-    if(m.action==='later'){
-      if(!m.prompt||!m.reply||m.state!=='done')return;
-      const item=row||makeRow(db,m,tab);
-      item.deferred=!item.deferred;item.seen=!item.deferred;
-      await persist(db);return {ok:true,deferred:item.deferred};
-    }
-    if(m.action==='probe')return {ok:true,deferred:!!row?.deferred};
     if(m.stopped&&m.state!=='running'){
       if(row){row.seen=true;row.state='failed';await persist(db)}
       return {ok:true};
@@ -229,7 +232,7 @@
       // Even if a site reuses a message id, a regeneration is a new reply.
       item.uid=crypto.randomUUID();item.started=Date.now();delete item.ring;
     }
-    Object.assign(item,{tab,reply:m.reply,state:m.state,stamp:Date.now(),seen:false,deferred:false});
+    Object.assign(item,{tab,reply:m.reply,state:m.state,stamp:Date.now(),seen:false});
     await persist(db);
     if(item.state!=='running')await announce(db,item);
     return {ok:true};
@@ -241,7 +244,7 @@
   }
   async function handle(m,s,fromPopup){
     const db=await load();
-    if(!fromPopup&&['update','detach','later','probe','read'].includes(m.action))return report(db,m,s);
+    if(!fromPopup&&['update','detach','read'].includes(m.action))return report(db,m,s);
     const active=await current();
     if(!active||active.incognito)return {ok:false,tasks:[]};
     const page=db.pages[active.id],owner=page?.owner||db.owner;
@@ -260,23 +263,7 @@
     }
     if(m.action==='ring'&&row?.state==='running'&&typeof m.ring==='boolean'&&
        (await resolve(db,row)).info?.state==='running'){row.ring=m.ring;ok=true}
-    if((m.action==='seen'||m.action==='undo')&&Array.isArray(m.ids)){
-      for(const r of db.rows)if(r.owner===owner&&m.ids.includes(r.uid)&&r.state==='done'){
-        if(m.action==='seen'&&(!r.deferred||m.ids.length===1)&&!r.seen){
-          r.undo={until:Date.now()+8000,deferred:r.deferred};r.seen=true;r.deferred=false;ok=true;
-        }else if(m.action==='undo'&&r.seen&&r.undo?.until>Date.now()){
-          r.seen=false;r.deferred=r.undo.deferred;delete r.undo;ok=true;
-        }
-      }
-    }
-    if(ok&&m.action!=='list'){
-      await persist(db);
-      if(m.action==='seen'||m.action==='undo'){
-        for(const r of db.rows.filter(r=>r.owner===owner&&m.ids.includes(r.uid)&&r.state==='done'))
-          for(const target of Object.values(db.pages))if(target.scope===r.channel)
-            void send(target,'mark',r,{seen:r.seen,deferred:!!r.deferred});
-      }
-    }
+    if(ok&&m.action!=='list')await persist(db);
     return list(db,owner,active,ok);
   }
   const serial=fn=>run('activity',fn);

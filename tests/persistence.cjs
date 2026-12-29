@@ -29,7 +29,7 @@ async function check(ctx,worker,phase){
       });
     }),account);
     await page.goto('https://chatgpt.com/c/td-recovery-'+name);
-    const root=page.locator('#turndeck-root'),drafts=root.locator('textarea');
+    const root=page.locator('#turndeck-root'),drafts=root.locator('.draft textarea');
     const values=()=>drafts.evaluateAll(ns=>ns.map(n=>n.value));
     const open=async()=>{await require('./enter.cjs')(root.locator('.entry'));await drafts.first().waitFor()};
     const reload=async()=>{await page.reload();await open()};

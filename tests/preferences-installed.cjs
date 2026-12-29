@@ -59,12 +59,19 @@ async function run(){
     await shown('main[aria-busy=false]');
     await click('input[value=continuous] + span');
     await a.page.waitForFunction(()=>document.querySelectorAll('[data-td-answer]').length===3);
-    assert.equal(await b.page.locator('[data-td-answer]').count(),1,'A conversation override leaked into B');
-    await shown('main[aria-busy=false]');await click('#restore');
+    assert.equal(await b.page.locator('[data-td-answer]').count(),1,'An open second reader must not reflow');
+    const globalOptions=()=>worker.evaluate(async()=>(await chrome.storage.local.get('readerOptions')).readerOptions);
+    assert.equal((await globalOptions()).mode,'continuous');
+    assert.equal((await globalOptions()).scale,110);
+    await close();
+    await b.page.reload();await b.draft.waitFor();
+    await b.page.waitForFunction(()=>document.querySelectorAll('[data-td-answer]').length===3&&
+      document.documentElement.style.getPropertyValue('--td-zoom')==='1.1');
+    await popup(a.page);await shown('main[aria-busy=false]');await click('#restore');
     await a.page.waitForFunction(()=>document.querySelectorAll('[data-td-answer]').length===1&&
       !document.documentElement.style.getPropertyValue('--td-zoom'));
     await close();
-    console.log('PASS · real popup changes the reader, continuous mode, local zoom and reset');
+    console.log('PASS · global popup layout, next open adoption, current view and reset');
     await settings.evaluate(()=>chrome.runtime.sendMessage({op:'preferences',patch:{enter:'newline'}}));
     await a.page.bringToFront();
     await a.draft.fill('第一行');await a.draft.press('Enter');
@@ -86,7 +93,19 @@ async function run(){
     assert.doesNotMatch(preview,/跨页合成问题|明天继续|合成对话/);
     await popup(a.page);await click('.event.done [data-uid]');
     await b.page.waitForFunction(()=>!document.hidden&&document.getElementById('turndeck-root').shadowRoot.querySelectorAll('.turn')[3]?.getAttribute('aria-current')==='true');
-    await popup(b.page);await click('#return');
+    const c=await open('three');
+    await b.page.bringToFront();
+    await c.page.evaluate(submit);
+    await popup(b.page);await shown('.event.running [data-uid]');await close();
+    await c.page.evaluate(()=>fixture.finish());
+    await popup(b.page);
+    await shown('.event.done [data-uid]');
+    await settings.waitForFunction(()=>[...chrome.extension.getViews({type:'popup'})[0].document.querySelectorAll('.event.done [data-uid]')]
+      .some(el=>el.textContent.includes('three')));
+    await settings.evaluate(()=>[...chrome.extension.getViews({type:'popup'})[0].document.querySelectorAll('.event.done [data-uid]')]
+      .find(el=>el.textContent.includes('three')).click());
+    await c.page.waitForFunction(()=>!document.hidden);
+    await popup(c.page);await click('#return');
     await a.page.waitForFunction(()=>!document.hidden);
     await a.page.waitForFunction(()=>{const r=document.getElementById('turndeck-root').shadowRoot;return r.activeElement===r.querySelector('textarea')});
     assert.deepEqual(await a.draft.evaluate(n=>[n.value,n.selectionStart,n.selectionEnd,n.selectionDirection]),
@@ -95,14 +114,12 @@ async function run(){
     await a.page.keyboard.insertText('已复核');
     assert.equal(await a.draft.inputValue(),'明天已复核这句话');
     assert.deepEqual(await a.page.evaluate(()=>fixture.sent),[]);
-    console.log('PASS · background answer, per-reply bell, private fallback, restore source, caret and next input');
-    await a.root.locator('.more').click();await a.root.locator('.later').click();
-    await popup(a.page);await click('.event.later [data-seen]');
-    await click('#undoRead');await shown('.event.later');await close();
-    await a.page.waitForTimeout(1350);await popup(a.page);await shown('.event.later');await close();
+    await c.page.close();
+    console.log('PASS · two answers, one return, per-reply bell, private fallback, restore source, caret and next input');
+    assert.equal(await a.root.locator('.later').count(),0);
     await a.page.reload();await a.draft.waitFor();
     await a.page.waitForFunction(()=>document.getElementById('turndeck-root').shadowRoot.querySelector('textarea')?.value==='明天已复核这句话');
-    console.log('PASS · explicit read later, mark/undo protection, reload after a cross-tab round trip');
+    console.log('PASS · reload after a cross-tab round trip');
     // Scope and expiry are tested with actual tab leases, not only the
     // in-memory store. Never include private data in test failure logs.
     const storage=async()=>JSON.stringify(await worker.evaluate(()=>chrome.storage.local.get(null)));

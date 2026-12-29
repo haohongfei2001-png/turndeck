@@ -3,7 +3,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
   const rest=['乙还要改','丙不发'];
   for(const trigger of ['arrow','Enter','delayed','delete']){
     const tab=await page.context().newPage();
-    const ui=tab.locator('#turndeck-root'), rows=ui.locator('textarea');
+    const ui=tab.locator('#turndeck-root'), rows=ui.locator('.draft textarea');
     try{
       await tab.goto(url);await require('./enter.cjs')(ui.locator('.entry'));
       await rows.first().fill('只问甲');
@@ -40,21 +40,27 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
           }
         },true);
       });
+      if(trigger!=='delete'){
+        // Empty Return never repeats a click. The first real character
+        // creates an independent editor precisely where the sender was.
+        await tab.keyboard.press('Enter');
+        assert.equal(await rows.count(),2);
+      }
       await tab.keyboard.press('t');
       assert.equal((await tab.locator('#prompt-textarea').innerText()).trim(),'','Neutral keys reached the hidden composer');
       if(trigger==='arrow'||trigger==='delete')await tab.keyboard.insertText('abc');
-      else await tab.keyboard.press('Enter');
+      else await tab.keyboard.press('Shift+Enter');
       await tab.waitForTimeout(230);
       assert.deepEqual(await tab.evaluate(()=>fixture.sent),trigger==='delete'?[]:['只问甲'],trigger);
-      assert.deepEqual(await rows.evaluateAll(xs=>xs.map(n=>n.value)),rest,trigger);
-      assert.equal(await rows.evaluateAll(xs=>xs.some(n=>n===n.getRootNode().activeElement)),false);
+      const expected=trigger==='delete'?rest:[trigger==='arrow'?'tabc':'t\n',...rest];
+      assert.deepEqual(await rows.evaluateAll(xs=>xs.map(n=>n.value)),expected,trigger);
+      assert.equal(await rows.evaluateAll(xs=>xs.findIndex(n=>n===n.getRootNode().activeElement)),trigger==='delete'?-1:0);
       if(trigger==='arrow'){
         await tab.setViewportSize({width:700,height:800});
         const pencil=ui.locator('.pencil');
         await pencil.waitFor();
-        assert.equal(await pencil.getAttribute('aria-expanded'),'false','Neutral focus opened the writer');
-        await pencil.click();
-        assert.deepEqual(await ui.locator('textarea:visible').evaluateAll(xs=>xs.map(n=>n.value)),rest);
+        if(await pencil.getAttribute('aria-expanded')==='false')await pencil.click();
+        assert.deepEqual(await ui.locator('.draft textarea:visible').evaluateAll(xs=>xs.map(n=>n.value)),expected);
         await tab.setViewportSize({width:1440,height:900});
       }
       await ui.locator('.more').focus();
@@ -67,7 +73,7 @@ module.exports=async(page,url,otherUrl,assert,eventually)=>{
       await tab.keyboard.press('Escape');
       await tab.reload();await require('./enter.cjs')(ui.locator('.entry'));
       await rows.nth(1).waitFor();
-      assert.deepEqual(await rows.evaluateAll(xs=>xs.map(n=>n.value)),rest);
+      assert.deepEqual(await rows.evaluateAll(xs=>xs.map(n=>n.value)),expected);
     }finally{await tab.close()}
   }
   console.log('PASS · I68 arrow, Enter, deletion, independent selection and reload');
