@@ -260,7 +260,7 @@ module.exports=check=>{
   });
   // Restore a saved line even if the shell initially mounts only its suffix.
   // A real choice or a replacement answer must beat an old bookmark.
-  for(const mode of ['returned','layout','choice','version','absent'])check('I157-virtual-prefix-'+mode,async({p,r,open,entry,sent})=>{
+  for(const mode of ['returned','layout','choice','version','absent','staged','stalled'])check('I157-virtual-prefix-'+mode,async({p,r,open,entry,sent})=>{
     await open();
     const cards=r.locator('.turn'),scroll=p.locator('#scroll');
     await cards.first().click();
@@ -275,6 +275,21 @@ module.exports=check=>{
       });
       // Some builds represent the gap with padding and report a zero margin.
       list.style.paddingTop='1200px';list.append(...groups.slice(1));host.scrollTop=1510;
+      if(mode==='staged'||mode==='stalled')document.querySelector('main').dataset.appShellMainSurface='';
+      window.paints=[];
+      // Sample just before paint, including the native answer's real box.
+      // Never count a withheld frame as the first readable result.
+      window.stopSample=false;
+      const sample=()=>{
+        if(window.stopSample)return;
+        const answer=document.querySelector('[data-td-answer]'),root=document.getElementById('turndeck-root')?.shadowRoot;
+        if(answer?.checkVisibility({visibilityProperty:true,opacityProperty:true})&&answer.offsetHeight){
+          const current=root.querySelector('.turn[aria-current=true]');
+          window.paints.push([current?.dataset.tdTurn,answer.dataset.turnId,Math.round(host.scrollTop)]);
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
       window.attempts=0;
       window.prependFirst=()=>{
         if(mode==='version')groups[0].querySelector('[data-message-author-role=assistant]').dataset.messageId='different-answer';
@@ -288,25 +303,66 @@ module.exports=check=>{
       host.addEventListener('scroll',()=>{
         if(host.scrollTop!==0||!groups.some(g=>g.style.translate))return;
         window.attempts++;
+        if(mode==='staged'||mode==='stalled'){
+          if(window.attempts===1)setTimeout(()=>{
+            // The shell first mounts an earlier page which still does
+            // not include the saved question. Never retry the same head.
+            const middle=groups[1].cloneNode(true);
+            for(const [i,row] of Array.from(middle.children).entries()){
+              row.dataset.turnId='turn-'+(7+i);row.dataset.testid='conversation-turn-'+(7+i);
+              row.querySelector('[data-message-id]').dataset.messageId='message-'+(7+i);
+              for(const attr of ['data-td-answer','data-td-hidden'])row.removeAttribute(attr);
+            }
+            const y=host.scrollTop;
+            list.prepend(middle);
+            // The native layout can restore the old offset at the end
+            // of the very same frame in which the new page was indexed.
+            const resize=new ResizeObserver(()=>{resize.disconnect();host.scrollTop=y});
+            resize.observe(middle);
+          },460);
+          else if(mode==='staged')setTimeout(prependFirst,55);
+          else list.append(document.createElement('span'));
+        }
+        if(mode==='choice'){
+          const root=document.getElementById('turndeck-root').shadowRoot;
+          window.duringRestore=host.hasAttribute('data-td-resuming');
+          root.querySelectorAll('.turn')[1].click();
+          window.released=!host.hasAttribute('data-td-resuming');
+          setTimeout(prependFirst,90);
+        }
         if(mode==='returned'||mode==='layout'||mode==='version')setTimeout(prependFirst,90);
       });
     },{once:true}),mode);
     await p.reload();await require('./enter.cjs')(entry);
-    await p.waitForTimeout(360);
-    assert.equal(await p.evaluate(()=>window.attempts),1);
+    const paged=mode==='staged'||mode==='stalled';
+    await p.waitForTimeout(paged?(mode==='staged'?930:1850):360);
+    assert.equal(await p.evaluate(()=>window.attempts),paged?2:1);
+    const frames=await p.evaluate(()=>{window.stopSample=true;return window.paints});
+    assert.ok(frames.length,'Restoration must not leave the article suppressed');
     if(mode==='choice'){
-      await cards.last().click();await p.evaluate(()=>prependFirst());await frame(p);
-      assert.equal(await cards.last().getAttribute('aria-current'),'true');
-    }else if(mode==='returned'||mode==='layout'){
+      assert.ok(await p.evaluate(()=>window.duringRestore&&window.released));
       assert.equal(await cards.count(),3);
+      assert.ok(frames.every(([question,reply])=>question==='turn-5'&&reply==='turn-6'));
+      assert.equal(await cards.last().getAttribute('aria-current'),'true');
+    }else if(mode==='returned'||mode==='layout'||mode==='staged'){
+      assert.equal(await cards.count(),paged?4:3);
       assert.equal(await cards.first().getAttribute('aria-current'),'true');
       assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-310)<2);
+      assert.deepEqual(frames.filter(([question,reply,top])=>
+        question!=='turn-1'||reply!=='turn-2'||Math.abs(top-310)>1),[],
+        'Do not present a provisional turn or its zero position');
     }else if(mode==='version'){
       assert.equal(await cards.count(),3);
       assert.equal(await cards.first().getAttribute('aria-current'),'false');
+    }else if(mode==='stalled'){
+      assert.equal(await cards.count(),3);
+      const current=await r.locator('.turn[aria-current=true]').getAttribute('data-td-turn');
+      await p.evaluate(()=>prependFirst());await frame(p);
+      assert.equal(await cards.count(),4);
+      assert.equal(await r.locator('.turn[aria-current=true]').getAttribute('data-td-turn'),current);
     }else assert.equal(await cards.count(),2);
     assert.deepEqual(await sent(),[]);
-    assert.ok(await p.evaluate(()=>window.attempts===1&&[...document.querySelectorAll('[data-virtualized-turn]')].every(g=>!g.style.translate)));
+    assert.ok(await p.evaluate(()=>[...document.querySelectorAll('[data-virtualized-turn]')].every(g=>!g.style.translate)));
   });
   for(const mode of ['returned','batch','absent'])check('I157-virtual-tail-'+mode,async({p,r,d,open,sent})=>{
     await open();await r.locator('.turn').first().click();await d.fill('未发');

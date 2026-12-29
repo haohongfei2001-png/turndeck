@@ -58,8 +58,16 @@ module.exports=async(p,url,other,assert,eventually)=>{
   await setting.click();await p.locator('[data-model-selector][aria-expanded=true]').waitFor();
   const a=await setting.boundingBox(),b=await target.boundingBox();
   assert.ok(Math.abs(a.x-b.x)<2&&Math.abs(a.y-b.y)<2,'Native menu anchored offscreen');
+  // The real shell can finish translating *after* the popover opens.
+  await p.evaluate(()=>document.querySelector('form').parentElement.style.transform='translate3d(13px,31px,0)');
+  await eventually(async()=>{
+    const a=await setting.boundingBox(),b=await target.boundingBox();
+    return a&&b&&Math.abs(a.x-b.x)<2&&Math.abs(a.y-b.y)<2;
+  },'Native menu drifted after shell translation');
   await target.evaluate(el=>el.ariaExpanded='false');
   await p.locator('[data-td-anchor]').waitFor({state:'detached'});
+  await p.evaluate(()=>document.querySelector('form').parentElement.style.transform='translate3d(0,6px,0)');
+  assert.ok(await target.evaluate(el=>!el.style.getPropertyValue('--td-x')&&!el.style.getPropertyValue('--td-y')));
   await drafts.first().fill('甲稿');await ui.locator('[data-td-add]').click();
   await drafts.last().fill('乙旧稿');
   await drafts.last().evaluate(el=>{

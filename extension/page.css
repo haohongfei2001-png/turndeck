@@ -3,6 +3,11 @@
 @property --td-space { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @media screen {
 html[data-td-active] [data-td-hidden] { display: none !important; }
+/* A partial virtual range is usable for measuring the site, but does not
+   identify the saved answer yet. Keep the draft and navigation interactive. */
+html[data-td-active] [data-td-resuming] [data-td-answer] {
+  visibility: hidden !important;
+}
 html[data-td-active] [data-td-answer] {
   min-height: 0 !important;
   scroll-margin-top: 0 !important;

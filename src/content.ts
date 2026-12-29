@@ -8,7 +8,7 @@
   }
   if(document.documentElement.hasAttribute('data-td-active')) {
     document.documentElement.removeAttribute('data-td-active');
-    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','paper']){
+    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper']){
       const attr='data-td-'+name;
       document.querySelectorAll('['+attr+']').forEach(el=>el.removeAttribute(attr));
     }
@@ -813,7 +813,7 @@
     return false;
   }
   function rememberPosition(){
-    if(viewportRepair)return;
+    if(viewportRepair||resuming)return;
     // Detached / emptied scroll hosts report zero during a site remount.
     if(!main?.isConnected||!scroller?.isConnected||!selected||!active)return;
     const selectedTurn=turns[rows.get(selected)?.index??-1];
@@ -920,6 +920,7 @@
   // changing the column width. Never rewind a scroll the user has just made.
   const answerSize=new ResizeObserver(()=>{
     if(viewportRepair||followEnd())return;
+    if(resuming){publishWhenReady();return}
     if(!active||!scroller||(!positions.get(selected)?.anchor&&!settling?.bookmark))return;
     if(scroller.scrollTop===appliedScroll||clampedByLayout(scroller))restorePosition();
   });
@@ -1139,7 +1140,7 @@
     rememberReading=value.rememberReading;
     if(!rememberReading){
       bookmarks=[];clearTimeout(placeTimer);placeTimer=0;
-      if(pendingTarget&&'bookmark' in pendingTarget)pendingTarget=undefined;
+      if(pendingTarget&&'bookmark' in pendingTarget){pendingTarget=undefined;publishReading()}
     }
     refreshAdd(drafts.filter(d=>!d.row.hidden));
   }
@@ -1824,23 +1825,43 @@
     }
   };
   const {configSelector,configControls,configName,configState,voiceButton,composerText,sameInput,afterNativeInput}=TurndeckComposer;
-  const openingSettings=new WeakSet<El>();
+  // A transformed ancestor establishes the native popover's fixed origin.
+  // The shell may move it again after the opening click. Track only the
+  // live anchor's two chains, and never observe the offsets we write.
+  let pin:{target:El;control:El;opening:boolean;stop:()=>void}|undefined;
+  function alignSetting(){
+    if(!pin)return;
+    const {target,control}=pin;
+    if(!active||!composer?.contains(target)||!target.isConnected||!control.isConnected||
+       !pin.opening&&!target.matches('[aria-expanded=true],[data-state=open]')){
+      unpin(target);return;
+    }
+    const anchor=control.getBoundingClientRect(),origin=target.getBoundingClientRect();
+    if(!anchor.width||!anchor.height){unpin(target);return}
+    const shift=(key:string,delta:number)=>{
+      if(Math.abs(delta)>.5)target.style.setProperty(key,((parseFloat(target.style.getPropertyValue(key))||0)+delta)+'px');
+    };
+    shift('--td-x',anchor.left-origin.left);shift('--td-y',anchor.top-origin.top);
+  }
   function pinSetting(target:El,control:El){
-    // An ancestor with a transform establishes a fixed-position origin.
-    // Correct the measured offset, including the hidden composer's inset.
-    const anchor=control.getBoundingClientRect();
+    if(pin)unpin(pin.target);
+    const changed=new MutationObserver(alignSetting),size=new ResizeObserver(alignSetting);
+    for(let el=target.parentElement;el;el=el.parentElement)
+      changed.observe(el,{attributes:true,attributeFilter:['style','class']});
+    size.observe(control);size.observe(write);size.observe(target);
+    const current=pin={target,control,opening:true as boolean,stop:()=>{
+      changed.disconnect();size.disconnect();
+    }};
     target.setAttribute('data-td-anchor','');
     target.style.setProperty('--td-x','0px');target.style.setProperty('--td-y','0px');
-    const origin=target.getBoundingClientRect();
-    target.style.setProperty('--td-x',anchor.left-origin.left+'px');
-    target.style.setProperty('--td-y',anchor.top-origin.top+'px');
-    openingSettings.add(target);
+    alignSetting();
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      openingSettings.delete(target);
-      if(!target.matches('[aria-expanded=true],[data-state=open]'))unpin(target);
+      if(pin!==current)return;
+      current.opening=false;alignSetting();
     }));
   }
   function unpin(target:El){
+    if(pin?.target===target){pin.stop();pin=undefined}
     target.removeAttribute('data-td-anchor');
     target.style.removeProperty('--td-x');target.style.removeProperty('--td-y');
   }
@@ -1852,9 +1873,6 @@
     !otherAction(b)&&!isStop(b);
   function syncConfig(){
     if(deliveryReview&&deliveryReview.configuration!==configState())dismissReview();
-    for(const target of all('[data-td-anchor]:not([aria-expanded=true]):not([data-state=open])')){
-      if(!openingSettings.has(target))unpin(target);
-    }
     const controls=configControls().filter(configName);
     const e=editor();
     nativeTools.hidden=!nativeOpen&&(!e||!contextButton(e));
@@ -1888,6 +1906,10 @@
         }
       };
     });
+    if(pin){
+      if(nativeOpen||controls[Array.from(config.children).indexOf(pin.control)]!==pin.target)unpin(pin.target);
+      else alignSetting();
+    }
   }
   const needs='[data-requires-user-action="true"],[data-message-status="requires_action"],[data-testid="approval-request"],[data-testid="user-input-request"]';
   const need=create('button','need');
@@ -3465,7 +3487,9 @@
     row.type='button';row.dataset.tdTurn=id;row.dir='auto';
     row.append(heading);
     row.onclick=()=>{
-      pendingTarget=undefined;
+      const confirmed=id===selected&&pendingTarget&&'bookmark' in pendingTarget;
+      pendingTarget=undefined;publishReading();
+      if(confirmed)saveLater();
       const at=foundHits.findIndex(m=>m.id===id);
       if(at!==-1)goToMatch(at);
       else{
@@ -3670,9 +3694,9 @@
       if(batch&&turns.length>near*3&&i>=near&&Math.abs(i-origin)>near){
         card.classList.add('deferred');deferredCards.add(card);
       }
-      const current=String(id===selected);
+      const current=String(id===selected&&!resuming);
       if(row.getAttribute('aria-current')!==current)row.setAttribute('aria-current',current);
-      card.classList.toggle('selected',id===selected);
+      card.classList.toggle('selected',id===selected&&!resuming);
       if(id===selected&&source.parentElement!==card)card.append(source);
       const unread=unseen.has(id),generating=(busy||waitingForAnswer)&&turns[i].answers===turns.at(-1)?.answers;
       row.classList.toggle('new',unread);
@@ -3778,6 +3802,82 @@
   // evidence: both identities must return before it can be restored.
   type DeferredTarget={link:string}|{bookmark:Bookmark}|{prompt:string;reply:string;question:string};
   let pendingTarget:DeferredTarget|undefined;
+  // The virtualizer can supply a provisional suffix before the saved pair,
+  // and then an empty box before the answer. Publish selection and text in
+  // one layout. A missing prefix must never block a readable fallback.
+  let resuming:{box:El;until:number;timer:number;frame:number;heads:Set<string>}|undefined;
+  function publishReading(){
+    if(!resuming)return;
+    const {box,timer,frame}=resuming;
+    resuming=undefined;
+    cancelAnimationFrame(frame);clearTimeout(timer);
+    box.removeAttribute('data-td-resuming');
+    const target=rows.get(selected);
+    if(target){
+      target.row.setAttribute('aria-current','true');
+      target.card.classList.add('selected');
+    }
+  }
+  function awaitReading(){
+    if(!scroller||resuming)return;
+    const box=scroller;
+    box.setAttribute('data-td-resuming','');
+    const target=rows.get(selected);
+    target?.row.setAttribute('aria-current','false');
+    target?.card.classList.remove('selected');
+    // A busy renderer may deliver the deadline before the queued frame.
+    // Reconcile an already mounted target before revealing the fallback.
+    const finish=()=>{
+      if(resuming?.box!==box)return;
+      if(refreshFrame&&!viewportRepair){cancelAnimationFrame(refreshFrame);refresh()}
+      if(resuming?.box!==box)return;
+      if(!pendingTarget&&!viewportRepair&&active)restorePosition();
+      // A late page must not replace an answer already handed to the reader.
+      if(pendingTarget&&'bookmark' in pendingTarget)pendingTarget=undefined;
+      publishReading();
+    };
+    // The signed-in shell may deliver its first history page several
+    // hundred milliseconds after the scroll. This is a single deadline
+    // for missing content, never restarted by a mutation or by progress.
+    const limit=main?.hasAttribute('data-app-shell-main-surface')?1500:260;
+    resuming={box,until:performance.now()+limit,timer:window.setTimeout(finish,limit),
+      frame:0,heads:new Set([turns[0].promptId??''])};
+  }
+  function advancePrefix(){
+    const wait=resuming,head=turns[0];
+    if(!wait||!head?.virtualized||!head.promptId||head.ambiguous||wait.heads.has(head.promptId)||
+       wait.heads.size>=3||performance.now()>=wait.until||pending||viewportRepair||below(turns))return;
+    // Only an actual prepend authorizes another boundary request. A
+    // remount, a shrinking range or a reply update cannot retrigger it.
+    if(!turns.some((turn,i)=>i>0&&turn.promptId&&wait.heads.has(turn.promptId)))return;
+    wait.heads.add(head.promptId);
+    // A native resize callback may still be pinning the previous offset.
+    // Let that layout commit before moving the boundary. A gesture, new
+    // document or a different front page invalidates the pending probe.
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(resuming!==wait||!pendingTarget||!('bookmark' in pendingTarget)||pending||viewportRepair||
+         !active||key!==route()||!validReader()||head.promptId!==turns[0]?.promptId||
+         !head.user.isConnected||below(turns)||performance.now()>=wait.until)return;
+      requestBoundary(turns,'start');
+    }));
+  }
+  function publishWhenReady(){
+    const wait=resuming;
+    if(!wait||wait.frame||!active||viewportRepair||pendingTarget)return;
+    const turn=turns[rows.get(selected)?.index??-1];
+    if(!turn||turn.id!==selected||!turn.assistant?.offsetHeight)return;
+    restorePosition();
+    const place=positions.get(selected);
+    if(place&&place.y>appliedScroll+1&&performance.now()<wait.until)return;
+    // One paint lets the shell finish its own scroll adjustment. The
+    // ResizeObserver will recheck an incomplete or clamped layout.
+    wait.frame=requestAnimationFrame(()=>{
+      if(wait!==resuming)return;
+      wait.frame=0;
+      if(!active||viewportRepair||turn.id!==selected||!turn.assistant?.offsetHeight)return;
+      restorePosition();publishReading();
+    });
+  }
   const linkedId=()=>location.hash.slice(1)||new URLSearchParams(location.search).get('message_id')||'';
   function resolveTarget(){
     const target=pendingTarget;
@@ -3787,15 +3887,16 @@
       // clone. The saved destination is a pair of IDs, not an array identity.
       const b=bookmarks[0];
       if(!rememberReading||!b||b[0]!==target.bookmark[0]||b[1]!==target.bookmark[1]||linkedId()){
-        pendingTarget=undefined;return;
+        pendingTarget=undefined;publishReading();return;
       }
       const found=turns.find(t=>t.promptId===b[0]);
-      if(!found||!found.replyId)return;
+      if(!found){advancePrefix();return}
+      if(!found.replyId)return;
       pendingTarget=undefined;
-      if(found.ambiguous||version(found)!==b[1])return;
+      if(found.ambiguous||version(found)!==b[1]){publishReading();return}
       rememberFor(found,bookmarkPlace(found,b));
       choose(found.id,false);
-      keepLine(undefined,b);
+      keepLine(undefined,b);publishWhenReady();
       revealSelected();return;
     }
     const match='link' in target?target.link===linkedId()&&linkedTurn(target.link):
@@ -3805,6 +3906,7 @@
     if(match.id!==selected){rememberPosition();choose(match.id);revealSelected()}
   }
   function choose(id:string,record=true) {
+    if(record)publishReading();
     viewportRepair?.();
     pendingTarget=undefined;
     if(!active||!scroller)return;
@@ -3838,8 +3940,8 @@
           tag(answer,'answer',turn.id===id);
         }
         const item=rows.get(turn.id)!;
-        item.row.setAttribute('aria-current',String(turn.id===id));
-        item.card.classList.toggle('selected',turn.id===id);
+        item.row.setAttribute('aria-current',String(turn.id===id&&!resuming));
+        item.card.classList.toggle('selected',turn.id===id&&!resuming);
         if(turn.id===id&&source.parentElement!==item.card)item.card.append(source);
         item.row.classList.toggle('new',unseen.has(turn.id));
         if(turn.id===id&&!item.row.classList.contains('busy'))item.row.removeAttribute('aria-description');
@@ -4237,8 +4339,9 @@
       if(!e.isTrusted)return;
       viewportRepair?.();
       if(active)readingIntent++;
-      if(!e.composedPath().some(n=>n instanceof HTMLTextAreaElement&&drafts.some(d=>n===d.input)))
-        pendingTarget=undefined;
+      if(!e.composedPath().some(n=>n instanceof HTMLTextAreaElement&&drafts.some(d=>n===d.input))){
+        pendingTarget=undefined;publishReading();
+      }
     },{...listen,capture:true,passive:true});
   }
   async function identify(user:string,path:string,epoch:number){
@@ -4278,7 +4381,7 @@
           if(!resume&&last&&intent===readingIntent&&!linkedId()&&!pendingTarget&&turns[0]?.virtualized&&
              !turns.some(t=>t.promptId===last[0])){
             clearTimeout(placeTimer);placeTimer=0;
-            pendingTarget={bookmark:last};
+            pendingTarget={bookmark:last};awaitReading();
             if(!pending&&!below(turns)&&!viewportRepair)requestBoundary(turns,'start');
           }
           renderTurns();if(!resume)saveLater();
@@ -4358,7 +4461,7 @@
     selected='';
     const deferred=pendingTarget;
     choose(initial.id,!omitted&&(!automatic||!resumed));
-    if(omitted)pendingTarget={bookmark:last};
+    if(omitted){pendingTarget={bookmark:last};awaitReading()}
     else if(direct&&!explicit)pendingTarget={link:direct};
     else if(automatic&&!explicit)pendingTarget=deferred;
     resolveTarget();
@@ -4412,11 +4515,11 @@
   window.addEventListener('afterprint',endPrint,listen);
 
   function closeReader(focus:boolean) {
-    viewportRepair?.();
+    viewportRepair?.();publishReading();
     if(focus)pendingTarget=undefined;
     editedSize.disconnect();revealEdit=undefined;
     unpinMic();releaseVoice();
-    for(const target of all('[data-td-anchor]'))unpin(target);
+    if(pin)unpin(pin.target);
     if(!active)return;
     composerSize.disconnect();nativeOpen=false;
     endPrint();sharedLabel=undefined;clearQuoteChoice();
@@ -4436,7 +4539,7 @@
     delete html.dataset.tdActive;
     for(const el of tagged) for(const name of ['document','classic','scroll','form','native','hidden','answer','shared'])el.removeAttribute('data-td-'+name);
     tagged.clear();
-    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','paper']){
+    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper']){
       const attr='data-td-'+name;
       for(const el of all('['+attr+']'))el.removeAttribute(attr);
     }
@@ -4741,7 +4844,7 @@
       if(changes||stateChanged) {
         renderTurns();updateControls();
       }
-      resolveTarget();syncNative();
+      resolveTarget();publishWhenReady();syncNative();
       // A resize can suspend and reopen the reader with only a short
       // prefix. No previous tail is available for comparison in that case.
       // Each view gets one probe. A failed probe alone cannot trigger a retry.
@@ -4937,6 +5040,7 @@
     if(active&&key===route()){
       const id=linkedId();
       pendingTarget=id?{link:id}:undefined;
+      publishReading();
       if(id)linkFrame=requestAnimationFrame(()=>{
         if(disposed||!active||key!==route()||account!==identity(key))return;
         resolveTarget();
@@ -4998,6 +5102,7 @@
   });
   panelSize.observe(nav);
   document.addEventListener('transitionend',event=>{
+    if(pin&&event.target instanceof HTMLElement&&event.target.contains(pin.target))alignSetting();
     if(event.target instanceof HTMLElement && event.target.matches('#ds-sidebar, :has(> #ds-sidebar)'))resizeReader();
   },listen);
   window.addEventListener('popstate',onNavigation,listen);
