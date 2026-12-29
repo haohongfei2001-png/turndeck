@@ -62,10 +62,9 @@ function prune(record,now=Date.now()){
 }
 // Rebuild every aligned field together. In particular a delivered original
 // must never reappear as an editable draft after a sibling is filtered out.
-function project(record,keep,staged){
+function project(record,keep,staged,until=staged?.until||0){
   const expires=record.expires??record.items.map(()=>record.until);
   const ids=idsOf(record);
-  let until=staged?.until||0;
   for(const i of keep)if(record.items[i]||record.quotes?.includes(i)||record.files?.includes(i))until=Math.max(until,expires[i]);
   if(!until)return;
   const result={...(record.from?{from:record.from}:{}),items:keep.map(i=>record.items[i]),expires:keep.map(i=>expires[i]),
@@ -76,6 +75,112 @@ function project(record,keep,staged){
   for(const key of flags)result[key]=(record[key]||[]).filter(i=>indexes.has(i)).map(i=>indexes.get(i));
   return result;
 }
+// A long editor gets its own ordinary draft record. Its pending, receipt,
+// quote, file and expiry fields travel with the text. An older extension
+// can read, edit, expire and clear it as an independent recovery group.
+// The owner holds only ordered references in addition to its inline rows.
+// A legacy edit strips the relationship on that side, so never infer one
+// from a matching text, identity, slot prefix or position alone.
+let recent;
+async function claims(scope){
+  const leases=(await keysOf(storage)).filter(k=>k.endsWith('.lease.'+scope));
+  return new Set(leases.length?Object.values(await storage.get(leases)):[]);
+}
+function pieces(slot,head){
+  return (head?.parts||[]).map(([index,id,token])=>({index,id,token,key:slot+'~'+token}));
+}
+function linked(part,row){
+  return row?.piece===part.token&&row?.ids?.length===1&&row.ids[0]===part.id&&
+    row.items?.length===1&&typeof row.items[0]==='string'&&!row.staged&&!row.parts;
+}
+async function joinGroup(slot,head,data,claimed){
+  const attached=new Map();
+  const order=pieces(slot,head);
+  if(order.length){
+    data??=await local.get(order.map(p=>p.key));
+    claimed??=await claims(slot.split('.')[1]);
+    const merged={items:[...head.items],ids:[...head.ids],expires:[...head.expires],sources:sourceList(head)};
+    for(const key of flags)merged[key]=[...(head[key]||[])];
+    const indexes=head.items.map((_,i)=>i);
+    const kept=[];
+    let detached=0;
+    for(const part of order){
+      const row=data[part.key];
+      if(!linked(part,row)||claimed.has(part.key)){detached++;continue}
+      kept.push([part.index-detached,part.id,part.token]);
+      attached.set(part.id,{...part,row});
+      const i=merged.items.length;
+      indexes.splice(part.index-detached,0,i);
+      merged.items.push(row.items[0]);merged.ids.push(part.id);
+      merged.expires.push(row.expires[0]);merged.sources.push(row.sources?.[0]??null);
+      for(const key of flags)for(const n of row[key]||[])if(n===0)merged[key].push(i);
+    }
+    // A separately leased piece belongs to a tab from an older build. Once
+    // detached it must not be reclaimed when that tab subsequently closes.
+    if(detached){
+      await local.set({[slot]:{...head,parts:kept}});
+    }
+    head=project(merged,indexes,head.staged,head.until);
+    if(head)for(const key of flags)head[key].sort((a,b)=>a-b);
+  }
+  // Only cache the last transaction's external rows. No read is needed
+  // per keystroke. A worker restart or a lease change rechecks ownership.
+  recent={slot,attached};
+  return head;
+}
+async function readGroup(slot){
+  return joinGroup(slot,(await local.get(slot))[slot]);
+}
+function sameDraft(a,i,b,j){
+  return a.items[i]===b.items[j]&&a.expires[i]===b.expires[j]&&
+    flags.every(k=>(a[k]||[]).filter(n=>n===i).length===(b[k]||[]).filter(n=>n===j).length)&&
+    JSON.stringify(a.sources?.[i]??null)===JSON.stringify(b.sources?.[j]??null);
+}
+async function writeGroup(slot,record){
+  if(recent?.slot!==slot)await readGroup(slot);
+  const old=recent.attached,attached=new Map();
+  if(!record){
+    await local.remove(old.size?[slot,...[...old.values()].map(p=>p.key)]:slot);
+  }else{
+    const writes={},inline=[],parts=[];
+    let head=record;
+    // Interrupted provisional saves can overlap identities. Keep these
+    // inline until the active document resolves the overlap.
+    if(record.ids&&(record.items.length>1||old.size)&&new Set(record.ids).size===record.ids.length){
+      for(const [i,text] of record.items.entries()){
+        if(text.length<4096){inline.push(i);continue}
+        const id=record.ids[i],previous=old.get(id);
+        const token=previous?.token??crypto.randomUUID(),key=slot+'~'+token;
+        let row=previous?.row;
+        if(!row||!sameDraft(row,0,record,i)){
+          row={...compact(project(record,[i])),piece:token};
+          writes[key]=row;
+        }
+        attached.set(id,{key,row,token});
+        parts.push([i,id,token]);
+      }
+      if(parts.length){
+        // Keep the legacy group's native deadline so merely reopening it
+        // in an older build does not trigger a rewrite of the head.
+        const base=project(record,inline,record.staged)??project(record,inline,record.staged,record.until);
+        head={...compact(base),parts};
+      }
+    }
+    // Replacing the owner and its changed records is a single transaction.
+    // Retired keys are already empty if the worker stops before removal.
+    const retired=[...old].filter(([id])=>!attached.has(id)).map(([,p])=>p.key);
+    for(const key of retired)writes[key]={items:[],until:0};
+    writes[slot]=head;
+    try{await local.set(writes)}
+    catch(error){
+      // Extra metadata must not cost a previously valid inline save at quota.
+      if(old.size||!parts.length)throw error;
+      await local.set({[slot]:record});attached.clear();
+    }
+    if(retired.length)await local.remove(retired).catch(()=>{});
+  }
+  recent={slot,attached};
+}
 // If even a shrinking write fails, quarantine only the obsolete identities.
 // No message text is copied. A surviving marker is retried before any read,
 // including a read by a different tab after the original lease is released.
@@ -85,10 +190,16 @@ async function withhold(slot,ids){
   if(!blockedIds.length)return;
   blocked.set(slot,blockedIds);
   const marker={[blockPrefix+slot]:blockedIds};
+  // A rollback reads each piece separately. Fence its own key as well.
+  if(recent?.slot===slot)for(const id of blockedIds){
+    const part=recent.attached.get(id);
+    if(part){blocked.set(part.key,[id]);marker[blockPrefix+part.key]=[id]}
+  }
   try{await local.set(marker)}
   catch{await storage.set(marker)}
 }
-async function cleaned(key,record){
+async function cleaned(key,record,data,claimed){
+  record=await joinGroup(key,record,data,claimed);
   const excluded=blocked.get(key);
   if(excluded){
     let next;
@@ -101,9 +212,9 @@ async function cleaned(key,record){
   }
   if(!record)return;
   const next=prune(record);
-  if(!next)await local.remove(key);
+  if(!next)await writeGroup(key);
   else if(next.until!==record.until||next.items.length!==record.items.length||next.staged?.items.length!==record.staged?.items.length)
-    await local.set({[key]:next});
+    await writeGroup(key,next);
   return next;
 }
 async function cleanup() {
@@ -128,6 +239,11 @@ async function cleanup() {
       const slot=key.slice(blockPrefix.length);
       blocked.set(slot,[...(blocked.get(slot)||[]),...ids]);
     }
+  }
+  // Apply physical withdrawal markers first. Never process a stale piece
+  // from a batch that was read before its owner finished a withdrawal.
+  for(const key of [...blocked.keys()].sort((a,b)=>b.length-a.length)){
+    if(key.startsWith(prefix))await cleaned(key,(await local.get(key))[key]);
   }
   // Bound peak memory on wake-up even with many independent conversations.
   const records=[...new Set([...all,...blocked.keys()])].filter(k=>k.startsWith(prefix)||/^(reading|activity)\./.test(k));
@@ -178,14 +294,18 @@ async function policy(reserve=false){
   return settings;
 }
 async function available(scope){
-  const leases=(await keysOf(storage)).filter(k=>k.endsWith('.lease.'+scope));
-  const claimed=new Set(leases.length?Object.values(await storage.get(leases)):[]);
-  const keys=await keysOf(local);
-  const choices=keys.filter(k=>k.startsWith(prefix+scope+'.')&&!claimed.has(k));
+  const claimed=await claims(scope);
+  const choices=(await keysOf(local)).filter(k=>k.startsWith(prefix+scope+'.')&&!claimed.has(k));
   if(!choices.length)return [];
-  const data=await local.get(choices),groups=[];
+  // An editor on another tab may own the head, but not a separate lease
+  // for each piece. Check the heads too, without offering them for recovery.
+  const parents=choices.filter(k=>k.includes('~')).map(k=>k.slice(0,k.lastIndexOf('~')));
+  const data=await local.get([...new Set([...choices,...parents])]),groups=[],hidden=new Set();
+  for(const [slot,record] of Object.entries(data))for(const part of pieces(slot,record))
+    if(linked(part,data[part.key]))hidden.add(part.key);
   for(const slot of choices){
-    const record=await cleaned(slot,data[slot]);
+    if(hidden.has(slot))continue;
+    const record=await cleaned(slot,data[slot],data,claimed);
     if(record)groups.push({slot,record});
   }
   return groups.sort((a,b)=>b.record.until-a.record.until);
@@ -238,6 +358,7 @@ async function finishRemoval(scope,kind,leases,keys){
     await storage.set({[marker]:true});
     conversations.delete(scope);
   }
+  if(drafts&&recent?.slot.startsWith(draft))recent=undefined;
   if(drafts)for(const k of blocked.keys())if(k.startsWith(draft))blocked.delete(k);
   await notifyTabs(owners,{op:'retention',erased:scope,localOnly,category});
 }
@@ -494,7 +615,7 @@ async function finishClear({enabled,epoch,wipe},prior){
     drafts&&(k.startsWith(blockPrefix)||/^tab\.\d+\.(?:\/|[0-9a-f]{64}$)/.test(k))||
     category==='all'&&(/^tab\.\d+\.(?:lease\.|preview$)/.test(k)||k.startsWith('readAfter.')));
   if(temporary.length)await storage.remove(temporary);
-  if(drafts)blocked.clear();
+  if(drafts){blocked.clear();recent=undefined}
   await storePolicy(next);
   await notifyTabs(sessionKeys,{op:'retention',prior,clear:true,category,...next});
   return next;
@@ -508,18 +629,21 @@ function compact(record){
   return result;
 }
 async function commitGroup(slot,next){
-  if(next)await local.set({[slot]:next});
-  else await local.remove(slot);
-  if(blocked.has(slot)){
-    await Promise.all([local.remove(blockPrefix+slot),storage.remove(blockPrefix+slot)]);
-    blocked.delete(slot);
+  const cleared=blocked.has(slot)?[slot]:[];
+  if(cleared.length&&recent?.slot===slot)for(const {key} of recent.attached.values())
+    if(blocked.has(key))cleared.push(key);
+  await writeGroup(slot,next);
+  if(cleared.length){
+    const keys=cleared.map(k=>blockPrefix+k);
+    await Promise.all([local.remove(keys),storage.remove(keys)]);
+    for(const key of cleared)blocked.delete(key);
   }
 }
 // Once a full write fails, persist the unaffected rows and retire obsolete
 // copies first. Then try changed rows independently, smallest first. The usual
 // successful typing path still needs just one write and no extra reads.
 async function recoverSpace(slot,record,staged,originalIds){
-  const old=prune((await local.get(slot))[slot]);
+  const old=prune(await readGroup(slot));
   const previous=staged?old?.staged:old;
   const current=staged?record?.staged:record;
   if(!current)return false;
@@ -527,9 +651,7 @@ async function recoverSpace(slot,record,staged,originalIds){
   const keep=[],attempt=[];
   current.ids.forEach((id,i)=>{
     const j=oldIds.indexOf(id);
-    const same=j>=0&&previous.items[j]===current.items[i]&&previous.expires[j]===current.expires[i]&&
-      flags.every(k=>(previous[k]||[]).filter(n=>n===j).length===current[k].filter(n=>n===i).length)&&
-      JSON.stringify(previous.sources?.[j]??null)===JSON.stringify(current.sources[i]);
+    const same=j>=0&&sameDraft(previous,j,current,i);
     (same?keep:attempt).push(i);
   });
   const selected=()=>{
@@ -571,7 +693,7 @@ async function durable(tab, scope, op, value, sender, resume, message) {
   value.expires=value.items.map((_,i)=>Math.min(value.expires?.[i]??now+ttl,now+ttl));
   value.until=Math.max(0,...value.expires);
   if (op === 'stage') {
-    const record = (await local.get(slot))[slot];
+    const record=await readGroup(slot);
     const old = original(prune(record),sender.documentId);
     const base = Array.isArray(old) ? {items:old,pending:[]} : old;
     // original() flattens staged data. Keep the original deadlines even
@@ -582,7 +704,7 @@ async function durable(tab, scope, op, value, sender, resume, message) {
   if(!prefs.enabled||conversation.noStore){
     // The document sends only unmodified draft identities when disabled.
     // Also enforce the boundary here, even for a delayed or malformed sender.
-    const prior=prune((await local.get(slot))[slot]);
+    const prior=prune(await readGroup(slot));
     if(!prior||op==='stage')return true;
     const old=original(prior),ids=value?.ids||[];
     const keep=old.ids.flatMap((id,i)=>ids.includes(id)?[i]:[]);
@@ -600,9 +722,9 @@ async function durable(tab, scope, op, value, sender, resume, message) {
     if(!value){
       // An overwrite can succeed even if remove failed. Never restore a
       // draft whose deletion could not be confirmed as an ordinary send.
-      try{await local.set({[slot]:{items:[],until:0}})}
+      try{await writeGroup(slot,{items:[],until:0})}
       catch(error){
-        const old=(await local.get(slot))[slot];
+        const old=await readGroup(slot);
         if(old)await withhold(slot,original(old).ids);
         throw error;
       }
@@ -744,14 +866,30 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }).then(respond,()=>respond(false));
     return true;
   }
-  if(scope&&!privateTab&&['flight-read','flight-start','flight-end'].includes(op)){
-    const {token,prompt}=message,marker='flight.'+scope;
-    if(typeof token!=='string'||token.length!==36||typeof prompt!=='string'||prompt.length>256)return;
+  // A Web Lock dies with its page. Acknowledge the reservation before the
+  // native click, then promote that exact token when a prompt ID arrives.
+  // An interrupted owner's late reply cannot revive or retire a newer send.
+  if(scope&&!privateTab&&['flight-read','flight-arm','flight-start','flight-end'].includes(op)){
+    const {token,prompt,after,reply,proof}=message,marker='flight.'+scope;
+    const id=value=>typeof value==='string'&&value.length<=256;
+    if(typeof token!=='string'||token.length!==36||!id(prompt))return;
     run(serial,async()=>{
       const state=(await storage.get(marker))[marker];
       if(op==='flight-read')return state||false;
-      if(op==='flight-start'&&prompt)await storage.set({[marker]:{token,prompt}});
-      if(op==='flight-end'&&state?.token===token)await storage.remove(marker);
+      if(op==='flight-arm'){
+        if(state||!currentRoute()||prompt||!id(after)||!id(reply)||
+           typeof proof!=='string'||proof&&!/^[a-f0-9]{64}$/.test(proof))return false;
+        await storage.set({[marker]:{token,prompt,after,reply,proof,since:Date.now()}});
+      }else{
+        if(!state||state.token!==token)return false;
+        if(op==='flight-start'){
+          if(!prompt||state.prompt)return false;
+          await storage.set({[marker]:{...state,prompt}});
+        }else{
+          if(state.prompt!==prompt)return false;
+          await storage.remove(marker);
+        }
+      }
       return true;
     }).then(respond,()=>respond(null));
     return true;

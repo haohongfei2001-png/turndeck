@@ -43,6 +43,153 @@ module.exports=check=>{
     assert.deepEqual(await sent(),['第一问']);
     assert.deepEqual(await d.evaluateAll(ns=>ns.map(n=>n.value)),['nextlater']);
   });
+  // A different client can append its own completed turn while this page
+  // is submitting. The new turn is visible to both pages, not our receipt.
+  for(const mode of ['absent','no-id','idle-review','wrong-echo','changed-id','missing-tail','wrong-file'])check('I126-unidentified-'+mode,async({p,d,r,open,sent,wait,entry})=>{
+    await open();
+    // A completed, identical older question in this chat is deliberately
+    // present on both pages. It must not clear the new in-flight submission.
+    const text=await p.evaluate(()=>examples[0][0]);
+    const owner=await p.context().newPage();
+    try{
+      await owner.goto(p.url());const other=owner.locator('#turndeck-root');
+      await require('./enter.cjs')(other.locator('.entry'));
+      await d.fill('保留乙稿');
+      await owner.evaluate(mode=>{
+        document.querySelector('form').onsubmit=e=>{
+          e.preventDefault();
+          const text=readText();fixture.sent.push(text);editor.replaceChildren();send.disabled=true;
+          if(mode==='no-id')delete append('user',text).parentElement.dataset.messageId;
+          if(mode==='changed-id')append('user',text).parentElement.dataset.messageId='temporary-client-id';
+          if(mode==='wrong-echo'){
+            append('user','另一端的问题').parentElement.dataset.messageId='another-request';
+            append('assistant','另一端的回答').parentElement.dataset.messageId='another-answer';
+          }
+        };
+      },mode);
+      const source=other.locator('textarea').first();
+      await source.fill(text);await source.press('Enter');
+      await owner.waitForFunction(()=>fixture.sent.length===1);
+      assert.deepEqual(await owner.evaluate(()=>fixture.sent),[text]);
+      const remote=mode==='wrong-echo'&&await owner.evaluate(()=>
+        [...list.children].slice(-2).map(node=>node.outerHTML).join(''));
+      await owner.close();
+      if(remote){
+        await p.evaluate(pair=>list.insertAdjacentHTML('beforeend',pair),remote);
+        await p.waitForTimeout(350);
+      }
+      if(mode==='wrong-file'){
+        await p.evaluate(text=>{
+          const other=append('user',text);
+          const file=document.createElement('span');
+          file.dataset.fileName='other.txt';file.textContent='other.txt';
+          other.parentElement.append(file);append('assistant','另一端的回答');
+        },text);
+        await p.waitForTimeout(350);
+      }
+      for(let i=0;i<2;i++){
+        await d.press('Enter');await p.waitForTimeout(400);
+        assert.deepEqual(await sent(),[],'Missing identity cannot release the previous submission');
+        assert.equal(await p.evaluate(()=>readText()),'');
+        assert.equal(await d.inputValue(),'保留乙稿');
+      }
+      if(mode==='missing-tail'){
+        await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+          if(sessionStorage.partial)return;
+          sessionStorage.partial='1';list.lastElementChild.remove();list.lastElementChild.remove();
+        },{once:true}));
+        await p.reload();await require('./enter.cjs')(entry);
+        await d.press('Enter');await p.waitForTimeout(400);
+        assert.equal(await r.locator('.check-delivery').count(),0);
+        assert.deepEqual(await sent(),[]);
+      }
+      if(mode==='idle-review'){
+        assert.equal(await r.locator('.check-delivery').count(),0);
+        await p.reload();await require('./enter.cjs')(entry);
+        await d.press('Enter');
+        const review=r.locator('.check-delivery');
+        await review.waitFor();assert.deepEqual(await sent(),[]);
+        // A new edit invalidates the old unlock action. Unlock never clicks Send.
+        await d.fill('核实后的乙稿');assert.equal(await review.count(),0);
+        await d.press('Enter');await review.click();await p.waitForTimeout(180);
+        assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'核实后的乙稿');
+        await d.press('Enter');await wait(()=>fixture.pending);
+        assert.deepEqual(await sent(),['核实后的乙稿']);return;
+      }
+      if(mode==='absent'){
+        const independent=await p.context().newPage();
+        try{
+          await independent.goto(p.url()+'-separate');
+          const root=independent.locator('#turndeck-root');
+          await require('./enter.cjs')(root.locator('.entry'));
+          const field=root.locator('textarea').first();
+          await field.fill('另一条对话');await field.press('Enter');
+          await independent.waitForFunction(()=>fixture.pending);
+          assert.deepEqual(await independent.evaluate(()=>fixture.sent),['另一条对话']);
+          await independent.evaluate(()=>fixture.finish());
+        }finally{await independent.close()}
+      }
+      // The next server snapshot supplies one completed turn directly after
+      // the pre-click tail. Recovery must never replay either rejected key.
+      await p.addInitScript(text=>document.addEventListener('DOMContentLoaded',()=>{
+        append('user',text);append('assistant','本次回答结束');
+      },{once:true}),text);
+      await p.reload();await require('./enter.cjs')(entry);
+      await p.waitForTimeout(350);
+      assert.equal(await d.inputValue(),'保留乙稿');assert.deepEqual(await sent(),[]);
+      if(mode==='changed-id'){
+        await d.press('Enter');await r.locator('.check-delivery').click();
+        await p.waitForTimeout(180);assert.deepEqual(await sent(),[]);
+      }
+      await d.press('Enter');await wait(()=>fixture.pending);
+      assert.deepEqual(await sent(),['保留乙稿']);
+    }finally{if(!owner.isClosed())await owner.close()}
+  });
+  for(const exit of ['immediate','close','leave','navigate'])check('I126-waiting-'+exit,async({p,d,open,sent,wait})=>{
+    await open();const owner=await p.context().newPage();
+    try{
+      await owner.goto(p.url());const other=owner.locator('#turndeck-root');
+      await require('./enter.cjs')(other.locator('.entry'));
+      await d.fill('乙稿');
+      await owner.evaluate(immediate=>{
+        // The site accepted a question before mounting its stop control or response.
+        document.querySelector('form').onsubmit=e=>{
+          e.preventDefault();
+          const text=readText();fixture.sent.push(text);editor.replaceChildren();send.disabled=true;
+          if(immediate)append('user',text);else setTimeout(()=>append('user',text),150);
+        };
+      },exit==='immediate');
+      await other.locator('textarea').first().fill('甲在等首字');
+      await other.locator('textarea').first().press('Enter');
+      await owner.waitForFunction(()=>fixture.sent.length===1);
+      await owner.waitForFunction(()=>list.lastElementChild.textContent.includes('甲在等首字'));
+      const prompt=await owner.evaluate(()=>list.lastElementChild.outerHTML);
+      if(exit!=='immediate')await owner.waitForTimeout(420);
+      if(exit==='close'||exit==='immediate')await owner.close();
+      else if(exit==='leave')await owner.keyboard.press('Escape');
+      else await owner.evaluate(()=>{history.pushState({},'','/c/other-project-123');fixture.loadThread()});
+      await p.waitForTimeout(500);await d.press('Enter');await p.waitForTimeout(650);
+      assert.deepEqual(await sent(),[],'The pending prompt has no verified reply');
+      assert.equal(await d.inputValue(),'乙稿');
+      if(exit==='immediate'){
+        // Identical text in another turn is not the previous submission.
+        await p.evaluate(()=>{
+          const question=append('user','甲在等首字'),answer=append('assistant','其他回答');
+          question.parentElement.dataset.messageId='different-prompt';
+          question.closest('section').dataset.turnId='different-turn';
+          list.prepend(question.closest('section'),answer.closest('section'));
+        });
+        await p.waitForTimeout(300);await d.press('Enter');await p.waitForTimeout(450);
+        assert.deepEqual(await sent(),[],'An unrelated answer must never release this prompt');
+      }
+      await p.evaluate(saved=>{
+        list.insertAdjacentHTML('beforeend',saved);append('assistant','完成');
+      },prompt);
+      await p.waitForTimeout(450);assert.deepEqual(await sent(),[]);
+      await d.press('Enter');await wait(()=>fixture.pending);
+      assert.deepEqual(await sent(),['乙稿']);
+    }finally{if(!owner.isClosed())await owner.close()}
+  });
   for(const exit of ['close','navigate','history'])check('I126-owner-'+exit,async({p,d,open,sent,wait})=>{
     await open();const owner=await p.context().newPage();
     try{
@@ -233,6 +380,19 @@ module.exports=check=>{
       const notices=await r.locator('.status,.composer-note,.check-delivery').allTextContents();
       assert.doesNotMatch(notices.join(' '),/另一页正在发送或生成|Another tab is busy/);
     }finally{await owner.close()}
+  });
+  check('I136-option-return-selection',async({p,d,r,open,sent})=>{
+    await require('./mac-input.cjs')(p);await open();
+    await d.fill('单独保留');await r.locator('[data-td-add]').click();
+    const edit=d.last();
+    await edit.fill('甲替换乙');await edit.evaluate(n=>n.setSelectionRange(1,3,'backward'));
+    await p.keyboard.press('Alt+Enter');
+    const state=()=>edit.evaluate(n=>[n.value,n.selectionStart,n.selectionEnd]);
+    assert.deepEqual(await state(),['甲\n乙',2,2]);
+    await p.keyboard.press(undo+'+z');assert.deepEqual(await state(),['甲替换乙',1,3]);
+    await p.keyboard.press(undo+'+Shift+z');assert.deepEqual(await state(),['甲\n乙',2,2]);
+    await p.keyboard.press('Shift+Enter');assert.deepEqual(await state(),['甲\n\n乙',3,3]);
+    assert.equal(await d.first().inputValue(),'单独保留');assert.deepEqual(await sent(),[]);
   });
   check('I136-modified-return',async({p,d,open,sent})=>{
     await open();await d.fill('保留组合键');
