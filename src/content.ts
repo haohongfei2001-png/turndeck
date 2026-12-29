@@ -3558,7 +3558,21 @@
   }
   // Never enqueue a submit, take focus, or change a draft here. The action
   // belongs to a scoped reservation, not to whatever the user types next.
+  // Two notifications can arrive while the first check owns the Web Lock.
+  // Superseding it mid-check would abandon the receipt and fail to acquire
+  // its lock on the second pass. Only rescan evidence, never queue a submit.
+  let inspectingPrevious=false,inspectAgain=false;
   async function inspectPrevious(){
+    if(inspectingPrevious){inspectAgain=true;return}
+    inspectingPrevious=true;
+    try{
+      do{
+        inspectAgain=false;
+        await checkPrevious();
+      }while(inspectAgain&&!disposed);
+    }finally{inspectingPrevious=false}
+  }
+  async function checkPrevious(){
     if(!active||disposed||!runtime||!scope||privateTab||pending||held||!writerAudience)return;
     const check=++previousCheck,epoch=scopeEpoch,user=account,destination=writerAudience;
     const request={scope,key,token:crypto.randomUUID(),prompt:''};
@@ -3569,8 +3583,9 @@
     try{
       const state=await runtime.sendMessage({...request,op:'flight-read'}) as Reservation|false|null;
       if(!current())return;
-      if(!state){forgetPrevious();return}
+      if(state===false){forgetPrevious();return}
       previousUnresolved=true;
+      if(!state){previousAction.remove();return}
       const flight={...request,token:state.token,prompt:state.prompt};
       const evidence=await inspectEvidence(state,current);
       if(!current())return;

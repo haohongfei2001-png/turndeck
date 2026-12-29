@@ -234,7 +234,15 @@ module.exports=check=>{
         const body=list.lastElementChild.querySelector('.markdown');
         body.classList.remove('result-streaming');body.textContent='完成';
       },pair);
-      if(exit==='history')await p.evaluate(()=>{append('user','丙');append('assistant','已结束')});
+      if(exit==='history')await p.evaluate(async()=>{
+        append('user','丙');append('assistant','已结束');
+        // Activation, network recovery and a later turn can land on top of
+        // the same receipt. No further user action should be necessary.
+        for(const type of ['online','pageshow','online']){
+          window.dispatchEvent(new Event(type));
+          await new Promise(ok=>requestAnimationFrame(()=>ok()));
+        }
+      });
       await p.waitForFunction(()=>!document.querySelector('#turndeck-root').shadowRoot.querySelector('.flight-review'));
       for(let i=0;i<60&&(await markers()).includes(added[0]);i++)await p.waitForTimeout(50);
       assert.ok(!(await markers()).includes(added[0]),'No passive receipt');
