@@ -27,6 +27,15 @@ html[data-td-active] [data-td-scroll] {
   overflow-anchor: none !important;
   overscroll-behavior-y: contain;
 }
+/* Give a short native scroll host just enough range to reach its boundary.
+   Applied and released synchronously. No nodes enter the site transcript. */
+html[data-td-active] [data-td-scroll][data-td-range]::after {
+  content: "" !important;
+  display: block !important;
+  min-height: calc(100% + 2px) !important;
+  flex-shrink: 0 !important;
+  pointer-events: none !important;
+}
 html[data-td-active] [data-td-classic] {
   box-sizing: border-box !important;
   min-width: 0 !important;

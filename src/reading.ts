@@ -4,12 +4,24 @@ namespace TurndeckReading {
   type Answer={answers:HTMLElement[];assistant?:HTMLElement};
   // Ask the shell to mount one boundary while keeping the selected
   // native group at its screen coordinates. Never clone or reparent it.
-  export function recoverViewport(turn:Answer,scroll:HTMLElement,done:()=>void,edge:'start'|'end'='end'){
-    const group=turn.assistant?.closest<HTMLElement>('[data-virtualized-turn]');
+  export function recoverViewport(turn:Answer,scroll:HTMLElement,done:()=>void,edge:'start'|'end'='end',continuous=false){
+    const wrapper=turn.assistant?.closest<HTMLElement>('[data-virtualized-turn]');
+    const group=continuous&&wrapper?.parentElement!==scroll?wrapper?.parentElement:wrapper;
     if(!group||!scroll.contains(group)||!group.offsetHeight||group.style.translate||
        getComputedStyle(group).translate!=='none'||!turn.answers.every(a=>group.contains(a)))return;
     const y=scroll.scrollTop;
-    if(edge==='start'?y<2:scroll.scrollHeight-scroll.clientHeight-y<2)return;
+    if(edge==='end'&&scroll.scrollHeight-scroll.clientHeight-y<2)return;
+    if(edge==='start'&&y===0){
+      // Reaching zero must produce a real scroll event even when the reply
+      // fits in one screen. Both writes happen before the next layout paint.
+      const short=scroll.scrollHeight<=scroll.clientHeight;
+      if(short)scroll.setAttribute('data-td-range','');
+      try{
+        scroll.scrollTop=2;
+        if(!scroll.scrollTop)return;
+        scroll.scrollTop=0;
+      }finally{if(short)scroll.removeAttribute('data-td-range')}
+    }
     scroll.scrollTop=edge==='start'?0:scroll.scrollHeight;
     const end=scroll.scrollTop;
     group.style.translate='0 '+(end-y)+'px';
