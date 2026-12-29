@@ -2081,7 +2081,7 @@
   // movement can authorize the next request after a prepend.
   type HistoryLine={turn:Turn;top:number};
   type HistoryMotion={region:El;last:number;speed:number;remaining:number;covered:number;supplied?:number;heads:Set<string>};
-  let earlier:{head:string;line?:HistoryLine;timer:number;touched?:boolean;started:number;motion?:HistoryMotion}|undefined;
+  let earlier:{head:string;retry?:boolean;line?:HistoryLine;timer:number;touched?:boolean;started:number;motion?:HistoryMotion}|undefined;
   let historyMotion:HistoryMotion|undefined,historyLatency=110;
   let offscreen:{prompt:string;reply:string;question:string;place?:Place}|undefined;
   let tailProbe:{tail:string;until:number}|undefined;
@@ -2094,6 +2094,7 @@
   function endEarlier(){
     clearTimeout(earlier?.timer);earlier=undefined;
   }
+  let lastUp=0,lastRetry=-Infinity;
   function historyBlocked(root:El,button:El|null){
     // A disabled or ambiguous history action must not be bypassed by
     // probing the scroll host. Do not interpret text inside a reply.
@@ -2103,25 +2104,36 @@
       !el.closest(selector)&&visible(el)&&(el.dataset.rateLimited==='true'||
         /\b429\b|too many requests|rate limit|请求过于频繁|请求过多|操作过于频繁/i.test(el.textContent??'')));
   }
-  function requestEarlier(origin:'rail'|'answer'|'natural'|'button'|'saved'){
+  function requestEarlier(origin:'rail'|'answer'|'natural'|'button'|'saved',gesture=false){
     const box=scroller,head=turns[0];
-    if(!active||!box||!main||earlier||resuming||viewportRepair||pending||nativeOpen||voice||
+    if(!active||!box||!main||resuming||viewportRepair||pending||nativeOpen||voice||
        document.hidden||!head?.promptId||head.ambiguous||!head.user.isConnected||!box.isConnected||
        key!==route()||account!==identity(key)||account==='conflict'||main!==conversation()||
        window.getSelection()?.isCollapsed===false||$('dialog[open],[aria-modal=true]')||!validReader())return;
-    const button=historyButton();
-    if(button!==historyControl||(!button&&origin==='button')||historyBlocked(main,button)){
+    if(earlier&&!gesture&&origin!=='button')return;
+    const retry=TurndeckComposer.historyRetry(main),normal=historyButton();
+    const button=retry||normal;
+    if(retry===false||retry&&normal||button!==historyControl||(!button&&origin==='button')||
+       historyBlocked(main,retry?null:button)){
       cancelHistoryIntent();return;
     }
+    // A retry is a distinct user action. Scroll events, residual motion,
+    // bookmark restores and selecting a saved answer never authorize one.
+    if(retry){
+      if((!gesture&&origin!=='button')||performance.now()-lastRetry<1000||earlier?.retry)return;
+    }else if(earlier)return;
     if(!button&&(!head.virtualized||head.user.closest('[data-virtualized-turns-above=false]')))return;
     const turn=turns[rows.get(selected)?.index??-1];
     if(!offscreen&&(!turn||turn.id!==selected||turn.ambiguous))return;
     const line=turn?.answers[0]&&{turn,top:turn.answers[0].getBoundingClientRect().top};
+    if(retry){
+      endEarlier();cancelHistoryIntent();lastRetry=performance.now();
+    }
     const motion=origin==='saved'||origin==='button'?undefined:historyMotion;
     if(motion?.heads.has(head.promptId))return;
     motion?.heads.add(head.promptId);
     railIntent=readerIntent=0;
-    earlier={head:head.promptId,line,motion,started:performance.now(),
+    earlier={head:head.promptId,retry:!!retry,line,motion,started:performance.now(),
       timer:window.setTimeout(()=>{endEarlier();cancelHistoryIntent()},2200)};
     if(button){
       button.click();
@@ -2151,6 +2163,24 @@
       if(first)return nav.getBoundingClientRect().top-first.getBoundingClientRect().top;
     }
     return region.scrollTop;
+  }
+  // Only accelerate a direct prepend at the outstanding native boundary.
+  // Keep the normal frame queued for partial mounts, replacements and
+  // cancellations. refresh() still verifies every identity and reply.
+  function flushHistoryPrefix(records:MutationRecord[]){
+    const page=earlier,motion=page?.motion;
+    if(!page||!motion||motion!==historyMotion||motion.region!==nav||!refreshFrame||
+       viewportRepair||busy||pending||document.hidden||page.head!==turns[0]?.promptId)return;
+    const first=turns[0].user.closest('[data-virtualized-turn]');
+    if(!first?.isConnected||!records.some(r=>r.nextSibling===first&&r.addedNodes.length&&
+       [...r.addedNodes].every(n=>n instanceof Element&&n.isConnected&&n.matches('[data-virtualized-turn]')&&
+         n.querySelector('[data-message-author-role=user],[data-accepted-prompt-id]')&&
+         n.querySelector('[data-message-author-role=assistant],[data-chatgpt-assistant-response]'))))return;
+    queueMicrotask(()=>{
+      if(disposed||!refreshFrame||earlier!==page||motion!==historyMotion||
+         viewportRepair||busy||pending||document.hidden||!first.isConnected)return;
+      cancelAnimationFrame(refreshFrame);refresh();
+    });
   }
   function continueHistory(result:ReturnType<typeof settleEarlier>){
     if(!result)return;
@@ -2188,6 +2218,19 @@
       }
     }
     const head=turns[0];
+    if(rail)historyOffset.set(region,region.scrollTop);
+    // A new upward input during the request can consume the supplied
+    // batch before the next one arrives. Reuse that input once, only
+    // while the gesture is live and the site confirms another page.
+    // Prediction never changes the rail offset or creates scroll debt.
+    const projected=Math.min(region.clientHeight*3,motion.speed*(historyLatency+50));
+    if(rail&&motion.last>page.started&&performance.now()-motion.last<80&&
+       projected>=supplied&&nativeDistance(region)<=projected&&
+       turns.slice(0,at).every(t=>t.promptId&&t.replyId&&t.assistant&&!t.shared&&!t.ambiguous)&&
+       !historyControl&&head.virtualized&&head.user.closest('[data-virtualized-turns-above=true]')){
+      requestEarlier('rail');
+      return;
+    }
     if(motion.remaining+motion.covered<1)return;
     // Let native size observers finish rebasing the old offset. Recheck
     // intent and identity immediately afterwards, before another probe.
@@ -2232,6 +2275,12 @@
     }
     const now=performance.now(),height=region.clientHeight;
     if(!height)return;
+    const fresh=!lastUp||now-lastUp>180;
+    lastUp=now;
+    if(fresh&&nativeDistance(region)+delta<=Math.min(height*1.05,600)){
+      syncHistoryControl();
+      if(retryControl){requestEarlier(rail?'rail':'answer',true);return}
+    }
     if(!historyMotion||historyMotion.region!==region||(!earlier&&now-historyMotion.last>180))
       historyMotion={region,last:0,speed:0,remaining:0,covered:0,heads:new Set()};
     const motion=historyMotion,interval=now-motion.last;
@@ -2303,7 +2352,23 @@
     return rect.width>0&&rect.height>0&&rect.right>0&&rect.left<innerWidth&&rect.bottom>0&&rect.top<innerHeight;
   }
   const configPending=()=>navigationActive()||nativeMenu()||configControls().some(b=>b.matches('[aria-expanded=true],[aria-busy="true"],[data-loading="true"]'))||!!nativeNotice(needs);
-  let historyControl:El|null=null;
+  let historyControl:El|null=null,retryControl=false;
+  function syncHistoryControl(){
+    const retry=TurndeckComposer.historyRetry(main),normal=historyButton();
+    const load=retry===false||retry&&(!main||normal||historyBlocked(main,null))?null:retry||normal;
+    // An inserted error row can move the visible answer even though the
+    // message list did not change. Restore it before exposing the retry.
+    if(retry&&!retryControl&&!continuous()&&!viewportRepair){
+      if(earlier?.line)restoreHistoryLine(earlier.line);
+      else if(scroller&&scroller.scrollTop===appliedScroll&&positions.get(selected)?.anchor?.node.isConnected)
+        restorePosition();
+    }
+    retryControl=!!retry&&!!load;
+    const label=retryControl?t('重试加载更早的问题','Retry loading earlier questions'):t('加载更早的问题','Load earlier questions');
+    if(older.textContent!==label)older.textContent=label;
+    historyControl=load&&visible(load)&&load.closest('main')===main&&!load.closest('form')?load:null;
+    syncHistory();
+  }
   function syncHistory(){
     older.hidden=!historyControl||(!query.value.trim()&&nav.scrollTop>2);
   }
@@ -2330,9 +2395,7 @@
     syncStop(busy||!!pending||waitingForAnswer);
     if(!config.isConnected)dock.append(config);
     syncConfig();
-    const load=historyButton();
-    historyControl=load&&visible(load)&&load.closest('main')===main&&!load.closest('form')?load:null;
-    syncHistory();
+    syncHistoryControl();
     const notice=nativeNotice(needs)||nativeNotice(failure);
     const turn=notice&&turns.find(t=>t.answers.some(a=>a.contains(notice)));
     const action=notice&&notice.matches(needs);
@@ -3924,7 +3987,7 @@
     row.type='button';row.dataset.tdTurn=id;row.dir='auto';
     row.append(heading);
     const activate=()=>{
-      if(archive.showing){
+      if(archive.showing||archive.selecting){
         if(placeTimer)storePlace();
         archive.dismiss();
         if(id===selected)saveLater();
@@ -4223,7 +4286,7 @@
     const hit=foundHits[index],item=hit&&rows.get(hit.id);
     if(hit?.saved){atMatch=index;archive.find(hit.saved,hit.part==='answer');markAnswers();return}
     if(!item)return;
-    if(archive.showing)archive.dismiss();
+    if(archive.showing||archive.selecting)archive.dismiss();
     const answer=hit.part==='answer';
     if(answer&&!hit.range?.startContainer.isConnected){updateSearch();return}
     atMatch=index;
@@ -4388,7 +4451,7 @@
     if(match.id!==selected){rememberPosition();choose(match.id);revealSelected()}
   }
   function choose(id:string,record=true) {
-    if(archive.showing)archive.dismiss();
+    if(archive.showing||archive.selecting)archive.dismiss();
     cancelHistoryIntent();
     offscreen=undefined;
     if(earlier)earlier.line=undefined;
@@ -4942,9 +5005,17 @@
       entry.hidden=true;
       return;
     }
+    if(!lostTail&&shiftedHistory(next))lostTail=turns.at(-1)?.promptId;
+    const prior=automatic&&lostTail?turns.find(t=>t.id===selected):undefined;
+    const movedTurn=prior?.promptId&&prior.replyId&&middleRange(next,true)?
+      next.find(t=>t.promptId===prior.promptId&&t.replyId===prior.replyId&&t.question===prior.question):undefined;
+    const priorPlace=movedTurn&&positions.get(selected);
     reconcile(next);
-
     replaceTurns(next);
+    if(movedTurn){
+      selected=movedTurn.id;
+      if(priorPlace)rememberFor(movedTurn,priorPlace);
+    }
     const oldScroll=findScroll(turns[0].user);
     useDoc=!oldScroll || oldScroll===main;
     scroller=useDoc?main:oldScroll;
@@ -4984,7 +5055,7 @@
     // Sample the untouched page and the old reading line before mounting
     // either column. The next layout can already include the active state.
     if(!geometry(area)){entry.hidden=true;return}
-    active=true;followOriginal=false;mayResume=false;
+    active=true;followOriginal=false;mayResume=false;browsingHistory=!!lostTail;
     probedViewport=undefined;
     if(below(turns))schedule();
     if(!automatic)void view(true);
@@ -5062,6 +5133,7 @@
     if(archive.showing&&placeTimer)storePlace();
     archive.reset();press=undefined;lastWheel=-Infinity;
     stopResize?.();
+    lastUp=0;lastRetry=-Infinity;retryControl=false;
     endEarlier();cancelHistoryIntent();historyLatency=110;offscreen=tailProbe=undefined;browsingHistory=false;
     viewportRepair?.();publishReading();
     if(focus)pendingTarget=undefined;
@@ -5147,7 +5219,7 @@
     query.placeholder=t('查找问题和回答','Find questions and answers');
     query.setAttribute('aria-label',query.placeholder);
     empty.textContent=t('已加载内容中未找到','Not found in loaded messages');
-    older.textContent=t('加载更早的问题','Load earlier questions');
+    older.textContent=retryControl?t('重试加载更早的问题','Retry loading earlier questions'):t('加载更早的问题','Load earlier questions');
     describeUndo();
     retryRead.textContent=t('重新读取此前草稿','Retry loading drafts');
     if(sendNotice.textContent)sendNotice.textContent=t(...noticeCopy);
@@ -5217,13 +5289,34 @@
   function below(snapshot:Turn[]){
     return !!snapshot.at(-1)?.user.closest('[data-virtualized-turns-below=true]');
   }
+  // Following a message link or traversing session history can replace both
+  // ends of the mounted range without a scroll gesture. Only accept an exact
+  // interior slice of the previous native messages, never matching by index,
+  // a recycled wrapper or the URL alone.
+  function middleRange(next:Turn[],remount=false){
+    const first=next[0],tail=turns.at(-1);
+    if(!first?.virtualized||!first.promptId||!tail?.promptId||tail.ambiguous||tail.shared)return false;
+    // A replacement scroll host may remount exactly the already verified
+    // middle. Never relax the bounds for an ordinary missing suffix.
+    const margin=remount&&lostTail&&lostTail!==tail.promptId?0:1;
+    if(next.length+2*margin>turns.length)return false;
+    const start=turns.findIndex(t=>t.promptId===first.promptId);
+    return start>=margin&&start+next.length<=turns.length-margin&&next.every(t=>!!t.replyId)&&overlappingRange(next);
+  }
   // A sliding window can have exactly the same size as its predecessor.
   // A detached suffix does not identify the current delivery destination.
-  function shiftedHistory(next:Turn[]){
+  function shiftedHistory(next:Turn[],middle=middleRange(next)){
     const first=turns[0],last=turns.at(-1);
-    return !!(first?.promptId&&last?.promptId&&next.length&&(first.virtualized||earlier)&&
-      first.promptId!==next[0].promptId&&!next.some(t=>t.promptId===last.promptId)&&
-      (earlier||next.some((t,i)=>i>0&&t.promptId===first.promptId)));
+    if(middle)return true;
+    if(!first?.promptId||!last?.promptId||!next.length||!(first.virtualized||earlier)||
+       next.at(-1)?.promptId===last.promptId||next.some(t=>t.promptId===last.promptId))return false;
+    // Missing replies and cloned wrappers can only weaken the evidence
+    // for sending. A formerly interior prompt cannot become the delivery
+    // destination just because the site remounted it as the last row.
+    const end=next.at(-1)!;
+    if(last.virtualized&&end.promptId&&turns.some(t=>t.promptId===end.promptId))return true;
+    return first.promptId!==next[0].promptId&&
+      (!!earlier||next.some((t,i)=>i>0&&t.promptId===first.promptId));
   }
   function isEvictedTail(next:Turn[]){
     const last=turns.at(-1);
@@ -5318,8 +5411,14 @@
         if(!entry.hidden){
           const snapshot=collect(m);
           observeReplies(snapshot);
-          if(!snapshot.length||lostTail&&!snapshot.some(t=>t.promptId===lostTail)){entry.hidden=true;return}
-          lostTail=undefined;
+          if(!snapshot.length){entry.hidden=true;return}
+          if(lostTail&&!snapshot.some(t=>t.promptId===lostTail&&!t.ambiguous)){
+            const prior=turns.find(t=>t.id===selected);
+            if(!mayResume||!prior?.promptId||!prior.replyId||!middleRange(snapshot,true)||
+               !snapshot.some(t=>t.promptId===prior.promptId&&t.replyId===prior.replyId&&t.question===prior.question)){
+              entry.hidden=true;return;
+            }
+          }else lostTail=undefined;
         }
         if(!entry.hidden&&mayResume&&preferSplit){
           const focused=document.activeElement;
@@ -5354,13 +5453,15 @@
       trackSidebar();
       if(viewportRepair)return;
       const next=collect(m);
-      const paging=!!(earlier||browsingHistory)&&!pending&&!resuming&&!continuous()&&overlappingRange(next);
+      const middle=middleRange(next);
+      const paging=!pending&&!resuming&&!continuous()&&
+        (middle||!!(earlier||browsingHistory)&&overlappingRange(next));
       if(lostTail&&next.some(x=>x.promptId===lostTail&&!x.ambiguous)){
         lostTail=tailProbe=undefined;browsingHistory=false;updateControls();
       }
-      if(!lostTail&&shiftedHistory(next)){
+      if(!lostTail&&shiftedHistory(next,middle)){
         // Losing the suffix alone (e.g. a resize) is not a request for old
-        // messages. Only a verified prepend may keep the reader in history.
+        // messages. A verified middle range or prepend can stay in history.
         browsingHistory=paging;
         lostTail=turns.at(-1)?.promptId;updateControls();
       }
@@ -5396,7 +5497,7 @@
         }else if(!paging||back||!lostTail)offscreen=undefined;
       }
       if(paging&&lostTail&&priorSelection?.promptId&&priorSelection.replyId&&
-         !priorSelection.ambiguous&&!priorSelection.shared&&!priorSelection.user.isConnected&&
+         !priorSelection.ambiguous&&!priorSelection.shared&&(middle||!priorSelection.user.isConnected)&&
          !next.some(t=>t.promptId===priorSelection.promptId)){
         // No clone, placeholder turn or automatic switch to a neighbour.
         // Keep only the identity and offsets, never the detached answer tree.
@@ -5589,6 +5690,10 @@
       if(!node)continue;
       if(earlier&&node.closest(selector))earlier.touched=true;
       const attr=record.attributeName;
+      if(active&&(record.type==='characterData'||attr==='hidden'||attr==='aria-hidden')&&
+         scroller?.contains(node)&&!node.closest(selector)&&node.parentElement?.querySelector('button')&&
+         !node.querySelector(selector)&&turns[0]?.user.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_PRECEDING)
+        schedule();
       if(active&&!archiveCheck&&boundaryChanged(record,node)){
         archive.reset();archiveCheck=true;schedule();
       }else if(active&&!busy&&(!attr||attr==='data-message-complete'||attr==='data-message-status')){
@@ -5684,6 +5789,7 @@
       }
       schedule();
     }
+    if(earlier)flushHistoryPrefix(records);
     // An Enter or click can arrive after native completion but before the
     // next paint. Reconcile both controls together, never replay a busy key.
     // Only inspect the transcript on an end signal, not on each token.

@@ -20,7 +20,7 @@ async function resume(dir,errors,warm){
         }else await p.reload();
         await require('./enter.cjs')(p.locator('#turndeck-root .entry'));
         await p.waitForFunction(()=>probe.shown>0);
-        const time=await p.evaluate(()=>[probe.shown,probe.shown-probe.fixture,probe.shown-probe.open]);
+        const time=await p.evaluate(()=>[probe.shown,probe.shown-probe.fixture,probe.shown-probe.open,probe.shown-probe.active]);
         assert.ok(time.every(Number.isFinite));
         times.push(time);
         assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
@@ -33,7 +33,7 @@ async function resume(dir,errors,warm){
 }
 function summary(series){
   if(process.argv.includes('--raw'))console.log('samples',JSON.stringify(series));
-  return [0,1,2].map(i=>{
+  return series[0].map((_,i)=>{
     const sorted=series.map(r=>r[i]).sort((a,b)=>a-b);
     return [sorted[9],sorted[18],sorted[19]].map(n=>+n.toFixed(1));
   });
@@ -45,13 +45,15 @@ async function preempt(dir,errors){
     const sw=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
     await sw.evaluate(()=>{
       const original=historyStore.content;
-      const delayed=new Set(['p1','p3','p4']);
+      const delayed=new Set(['p1','p3','p5']);
       self.needed=[];
       historyStore.content=async m=>{
         const r=await original(m);
-        if(m.action==='get'&&delayed.has(m.prompt)){
-          self.needed.push(m.prompt);
+        const waiting=m.action==='get'&&[m,...m.near??[]].find(r=>delayed.has(r.prompt));
+        if(waiting){
+          self.needed.push(waiting.prompt);
           await new Promise(done=>setTimeout(done,1450));
+          self.firstReturned=true;
         }
         return r;
       };
@@ -63,8 +65,10 @@ async function preempt(dir,errors){
     const hit=async n=>nav.locator('.saved-question[data-saved-prompt=p'+n+']').click();
     await hit(1);
     assert.equal(await root.locator('.saved-answer[aria-busy=true]').count(),1);
+    assert.ok(await p.locator('[data-td-answer]:visible').count(),'First pending read cleared the web answer');
     await hit(2);
     await root.locator('.saved-answer[data-prompt=p2] p').waitFor();
+    assert.ok(!await sw.evaluate(()=>self.firstReturned),'A delayed first answer blocked the second');
     await p.waitForTimeout(1550);
     assert.equal(await root.locator('.saved-answer[data-prompt=p2] p').innerText(),'回答 2');
     assert.ok((await sw.evaluate(()=>self.needed)).includes('p1'));
@@ -74,8 +78,8 @@ async function preempt(dir,errors){
       const original=historyStore.content;
       historyStore.content=async m=>{
         const r=await original(m);
-        if(m.action==='get'&&m.prompt==='p327'){
-          self.needed.push(m.prompt);
+        if(m.action==='get'&&[m,...m.near??[]].some(r=>r.prompt==='p327')){
+          self.needed.push('p327');
           await new Promise(done=>setTimeout(done,950));
         }
         return r;
@@ -84,6 +88,8 @@ async function preempt(dir,errors){
     await nav.evaluate(el=>el.scrollTop=325*60);
     await hit(327);
     assert.equal(await root.locator('.saved-answer[aria-busy=true]').count(),1);
+    assert.equal(await root.locator('.saved-answer[data-prompt=p2] p').innerText(),'回答 2');
+    assert.equal(await root.locator('.saved-answer').getAttribute('aria-label'),'相同的问题');
     await p.evaluate(()=>{document.documentElement.dataset.workspaceId='workspace-2'});
     await p.waitForTimeout(1150);
     assert.ok((await sw.evaluate(()=>self.needed)).includes('p327'));

@@ -4,7 +4,7 @@ namespace TurndeckArchive {
   type Turn=TurndeckTranscript.Turn;
   export type Meta={prompt:string;reply:string;version:string;question:string;prev:string|null;next:string|null};
   type Row=Meta & {body:string;at:number};
-  type Result={ok:boolean;error?:string;mode?:string;historyEpoch?:string;items?:Meta[];item?:Row};
+  type Result={ok:boolean;error?:string;mode?:string;historyEpoch?:string;items?:Meta[];item?:Row;rows?:Row[]};
   export type Access={scope:string;branch:string;key:string;epoch:string;slot:string;previewToken:string;revision?:string};
   type Hooks={
     access:()=>Access|undefined;send:(request:object)=>Promise<unknown>|undefined;
@@ -102,11 +102,15 @@ namespace TurndeckArchive {
     const sum=await crypto.subtle.digest('SHA-256',bytes);
     return Array.from(new Uint8Array(sum),b=>b.toString(16).padStart(2,'0')).join('');
   }
-  function chain(live:Turn[],index:Map<string,Meta>,side:'prev'|'next'){
+  function chain(live:Turn[],index:Map<string,Meta>,side:'prev'|'next',prior?:Meta[]){
     const result:Meta[]=[],edge=side==='prev'?live[0]:live.at(-1);
     if(!edge?.promptId||edge.ambiguous||!edge.replyId)return result;
     let point=index.get(edge.promptId);
-    if(!point||point.reply!==edge.replyId||point.question!==edge.question)return result;
+    if(!point||point.question!==edge.question)return result;
+    // A newly mounted revision at a previously verified question changes
+    // its answer, never its ancestors. Keep only that already proven prefix
+    // during capture. Never extend a suffix through a changed reply.
+    if(point.reply!==edge.replyId&&(side!=='prev'||!prior?.includes(point)||!valid(edge)))return result;
     const reverse=side==='prev'?'next':'prev';
     const seen=new Set(live.map(t=>t.promptId));
     while(point?.[side]){
@@ -181,6 +185,7 @@ namespace TurndeckArchive {
     notice.className='saved-issue';notice.setAttribute('role','status');root.append(pane,notice);
     let access:Access|undefined,token=0,historyEpoch='',persistent=false,indexed=false;
     let live:Turn[]=[],busy=false,chosen:Meta|undefined,choice=0,search:RegExp|undefined;
+    let requested:{target:Meta;y:number;automatic:boolean}|undefined;
     const index=new Map<string,Meta>(),hot=new Map<string,Row>(),loads=new Map<string,Promise<Row|undefined>>();
     const positions=new Map<string,{y:number;inner:[number,number,number][]}>();
     let pumping=false,collecting=false;
@@ -219,12 +224,42 @@ namespace TurndeckArchive {
         if(indexed&&!persistent)index.delete(id);
       }
     }
+    let windows=0,pointReads=0;
+    async function matches(m:Meta,row:Row|undefined){
+      return row&&row.prompt===m.prompt&&row.reply===m.reply&&row.question===m.question&&
+        row.version===m.version&&await fingerprint(row)===m.version?row:undefined;
+    }
+    const ref=({prompt,version}:Meta)=>({prompt,version});
     function pump(){
-      while(prefetch.size&&loads.size<3){
-        const m=prefetch.values().next().value!;
-        prefetch.delete(m.version);
-        if(index.get(m.prompt)?.version===m.version)void warm(m);
+      if(!prefetch.size||windows>=2)return;
+      // Interleave adjacent rows across two independent requests. A slow
+      // first answer cannot hold the very next choice behind its disk read.
+      const count=2-windows,batches:Meta[][]=Array.from({length:count},()=>[]);
+      let n=0;
+      for(const [version,m] of prefetch){
+        prefetch.delete(version);
+        if(!loads.has(version)&&hot.get(m.prompt)?.version!==version&&index.get(m.prompt)?.version===version)
+          batches[n++%count].push(m);
+        if(n===count*12)break;
       }
+      for(const group of batches)if(group.length)prefetchGroup(group);
+    }
+    function prefetchGroup(group:Meta[]){
+      const epoch=token,[first,...rest]=group;
+      windows++;
+      const batch=request('get',{...ref(first),near:rest.map(ref)}).then(async result=>{
+        if(!result?.ok||epoch!==token)return;
+        const rows=new Map(result.rows?.map(r=>[r.prompt,r]));
+        const checked=await Promise.all(group.map(m=>matches(m,rows.get(m.prompt))));
+        if(!allowed(epoch))return;
+        for(const row of checked)if(row&&index.get(row.prompt)?.version===row.version)putHot(row);
+        return checked;
+      }).catch(()=>undefined).finally(()=>{
+        if(epoch!==token)return;
+        for(const m of group)loads.delete(m.version);
+        windows--;pump();
+      });
+      group.forEach((m,i)=>loads.set(m.version,batch.then(rows=>rows?.[i])));
     }
     function prepare(m:Meta){
       if(!persistent||hot.get(m.prompt)?.version===m.version||loads.has(m.version))return;
@@ -232,23 +267,31 @@ namespace TurndeckArchive {
     }
     function focus(m:Meta){
       if(!persistent||index.get(m.prompt)?.version!==m.version||hot.get(m.prompt)?.version===m.version)return;
-      // Reserve one extra slot for the pointer or keyboard. Explicit
-      // selections always skip the speculative queue, even on a slow disk.
-      if(loads.size<4){prefetch.delete(m.version);void warm(m)}
+      if(!loads.has(m.version)&&pointReads<1){prefetch.delete(m.version);void warm(m)}
     }
     function warm(m:Meta):Promise<Row|undefined>{
       const found=hot.get(m.prompt);
       if(found?.version===m.version)return Promise.resolve(found);
       if(!persistent)return Promise.resolve(undefined);
-      const existing=loads.get(m.version);
-      if(existing)return existing;
+      const existing=loads.get(m.version),epoch=token;
+      // Oversized rows are skipped by the viewport budget. A deliberate
+      // selection can still read that one row at its full size.
+      if(existing)return existing.then(row=>{
+        if(row||requested?.target!==m||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return row;
+        return pointRead(m);
+      });
+      return pointRead(m);
+    }
+    function pointRead(m:Meta):Promise<Row|undefined>{
+      const current=loads.get(m.version);
+      if(current)return current;
+      pointReads++;
       const epoch=token;
-      const req=request('get',{prompt:m.prompt,version:m.version}).then(async value=>{
-        const row=value?.item;
-        if(!row||row.prompt!==m.prompt||row.question!==m.question||row.reply!==m.reply||
-           row.version!==m.version||await fingerprint(row)!==m.version||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
+      const req=request('get',{...ref(m),preview:true}).then(async value=>{
+        const row=await matches(m,value?.item);
+        if(!row||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
         putHot(row);return row;
-      }).catch(()=>undefined).finally(()=>{if(epoch===token){loads.delete(m.version);pump()}});
+      }).catch(()=>undefined).finally(()=>{if(epoch===token){loads.delete(m.version);pointReads--;pump()}});
       loads.set(m.version,req);return req;
     }
     function layout(){
@@ -280,8 +323,10 @@ namespace TurndeckArchive {
     nav.addEventListener('scroll',redraw,{passive:true});
     const sizes=new ResizeObserver(()=>{layout();redraw()});sizes.observe(nav);
     function dismiss(){
-      choice++;
-      if(chosen&&!pane.hidden&&!pane.hasAttribute('aria-busy')){
+      choice++;requested=undefined;releaseDisplay();
+    }
+    function releaseDisplay(){
+      if(chosen&&!pane.hidden){
         const inner:[number,number,number][]=[];
         pane.querySelectorAll<HTMLElement>('pre,table,math').forEach((el,i)=>{
           if(el.scrollLeft||el.scrollTop)inner.push([i,el.scrollLeft,el.scrollTop]);
@@ -290,12 +335,13 @@ namespace TurndeckArchive {
       }
       if(chosen)h.cover(false);
       chosen=undefined;pane.hidden=true;pane.replaceChildren();
-      pane.removeAttribute('aria-busy');pane.removeAttribute('aria-label');delete pane.dataset.prompt;
+      if(!requested)pane.removeAttribute('aria-busy');
+      pane.removeAttribute('aria-label');delete pane.dataset.prompt;
       host.removeAttribute('data-saved-answer');redraw();
     }
     pane.addEventListener('scroll',()=>{if(chosen&&!pane.hidden)h.remember()},{passive:true});
     function place(){
-      if(chosen&&!pane.hidden&&!pane.hasAttribute('aria-busy')&&allowed())
+      if(chosen&&!pane.hidden&&allowed())
         return {prompt:chosen.prompt,reply:chosen.reply,y:pane.scrollTop};
     }
     function display(row:Row,y:number,look?:RegExp){
@@ -333,41 +379,83 @@ namespace TurndeckArchive {
         }
       }
     }
+    function stillWanted(m:Meta,automatic:boolean){
+      if(!automatic)return true;
+      const place=h.resume();
+      return place?.prompt===m.prompt&&place.reply===m.reply&&(!place.question||place.question===m.question);
+    }
     function select(m:Meta,side:'prev'|'next',y=positions.get(m.version)?.y??0,automatic=false,look?:RegExp){
       if(!allowed()||index.get(m.prompt)?.version!==m.version||live.some(t=>t.promptId===m.prompt))return;
-      dismiss();chosen=m;
-      const stamp=choice,epoch=token;
-      h.cover(true);host.setAttribute('data-saved-answer','');
+      const stamp=++choice,epoch=token;
+      if(chosen?.version===m.version&&!look&&!pane.hidden){
+        // Re-selecting the still visible answer cancels a slower choice
+        // without rebuilding its DOM, losing a selection or rewinding it.
+        requested=undefined;pane.removeAttribute('aria-busy');
+        if(!automatic){h.remember();h.start(side)}
+        return;
+      }
+      requested={target:m,y,automatic};
       const read=(row?:Row)=>{
-        if(stamp!==choice||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
-        try{if(row&&row.version===m.version){display(row,y,look);if(!automatic)h.remember();return}}catch{}
-        dismiss();index.delete(m.prompt);message();rebuild();
+        if(stamp!==choice||!allowed(epoch))return;
+        if(!stillWanted(m,automatic)||index.get(m.prompt)?.version!==m.version){
+          requested=undefined;pane.removeAttribute('aria-busy');return;
+        }
+        try{
+          if(row&&row.version===m.version){
+            // Publish selection and body together. Until verification completes
+            // the old selection keeps its own label, contents and position.
+            dismiss();chosen=m;
+            h.cover(true);host.setAttribute('data-saved-answer','');
+            display(row,y,look);paint();
+            if(!automatic)h.remember();
+            if(persistent)void request('touch',ref(m));
+            return;
+          }
+        }catch{}
+        // Failure of this read does not disprove its verified neighbours or
+        // revoke the current selection. Leave the same target retryable.
+        requested=undefined;pane.removeAttribute('aria-busy');message();
       };
       const ready=hot.get(m.prompt);
       if(ready?.version===m.version)read(ready);
       else{
-        pane.replaceChildren();layout();pane.hidden=false;pane.setAttribute('aria-busy','true');
-        void warm(m).then(row=>{if(stamp===choice)pane.removeAttribute('aria-busy');read(row)});
+        pane.setAttribute('aria-busy','true');
+        void warm(m).then(read);
       }
-      paint();
       if(!automatic)h.start(side);
     }
     function rebuild(){
       if(!access)return;
       const old=head.items.length;
-      const before=chain(live,index,'prev'),after=chain(live,index,'next');
+      const before=chain(live,index,'prev',head.items),after=chain(live,index,'next');
       const delta=(before.length-old)*60;
       head.set(before);tail.set(after);
       if(delta)nav.scrollTop+=delta;
+      if(requested){
+        const {target:dest,y,automatic}=requested,native=live.find(t=>t.promptId===dest.prompt);
+        if(!stillWanted(dest,automatic)){
+          choice++;requested=undefined;pane.removeAttribute('aria-busy');
+        }else if(native){
+          dismiss();
+          if(!native.ambiguous&&native.question===dest.question)h.live(dest,native.replyId===dest.reply?y:0);
+        }else if(!before.includes(dest)&&!after.includes(dest)){
+          choice++;requested=undefined;pane.removeAttribute('aria-busy');
+        }
+      }
       if(chosen){
         const native=live.find(t=>t.promptId===chosen!.prompt);
         if(native){
           const dest=chosen,y=native.replyId===dest.reply&&native.question===dest.question?pane.scrollTop:0;
-          dismiss();
-          if(!native.ambiguous&&native.question===dest.question)h.live(dest,y);
-        }else if(!before.some(t=>t.prompt===chosen!.prompt)&&!after.some(t=>t.prompt===chosen!.prompt))dismiss();
+          // A native refresh of A can arrive while B is being read. The
+          // automatic handoff of A is not a third selection cancelling B.
+          const pending=requested,stamp=choice;
+          releaseDisplay();requested=undefined;
+          try{
+            if(!native.ambiguous&&native.question===dest.question)h.live(dest,y);
+          }finally{if(choice===stamp)requested=pending}
+        }else if(!before.some(t=>t.prompt===chosen!.prompt)&&!after.some(t=>t.prompt===chosen!.prompt))releaseDisplay();
       }
-      if(!chosen){
+      if(!chosen&&!requested){
         const target=h.resume();
         if(target){
           const m=index.get(target.prompt);
@@ -394,7 +482,7 @@ namespace TurndeckArchive {
       access=undefined;memory=0;historyEpoch='';persistent=indexed=false;notice.hidden=true;
       head.set([]);tail.set([]);seen.clear();dirty.clear();hot.clear();index.clear();loads.clear();positions.clear();outbox.clear();
       live=[];search=undefined;notice.textContent='';
-      lastScroll=lastAt=lookahead=0;prefetch.clear();pumping=collecting=false;
+      lastScroll=lastAt=lookahead=windows=pointReads=0;prefetch.clear();pumping=collecting=false;
     }
     function flush(){
       if(pumping||!persistent||!outbox.size||!allowed())return;
@@ -459,7 +547,9 @@ namespace TurndeckArchive {
       if(!access||access.scope!==now.scope||access.branch!==now.branch){
         reset();access=now;
         const epoch=token;
-        void request('index').then(result=>{
+        const place=h.resume();
+        const resume=place&&{prompt:place.prompt,reply:place.reply};
+        void request('index',{resume}).then(async result=>{
           if(!allowed(epoch))return;
           indexed=true;
           persistent=!!(result?.ok&&result.historyEpoch&&['limited','forever'].includes(result.mode||''));
@@ -471,8 +561,16 @@ namespace TurndeckArchive {
             else if(recent.question===m.question){
               recent.prev??=m.prev;
               if(recent.version===m.version)recent.next??=m.next;
-              const pending=outbox.get(m.prompt);if(pending)Object.assign(pending,recent);
+              const pending=outbox.get(m.prompt);
+              if(pending&&recent.version===m.version&&recent.prev===m.prev&&recent.next===m.next)outbox.delete(m.prompt);
+              else if(pending)Object.assign(pending,recent);
             }
+          }
+          if(resume&&result?.item){
+            const m=index.get(resume.prompt);
+            const row=m&&await matches(m,result.item).catch(()=>undefined);
+            if(!allowed(epoch))return;
+            if(row&&index.get(row.prompt)?.version===row.version)putHot(row);
           }
           rebuild();flush();
         });
@@ -529,7 +627,7 @@ namespace TurndeckArchive {
       select(m,side,positions.get(m.version)?.y??0,false,body?search:undefined);
     }
     return {refresh,invalidate,dismiss,reset,pause,hits,find,layout,place,
-      get showing(){return !!chosen},get prefix(){return head.box.isConnected?1:0},
+      get showing(){return !!chosen},get selecting(){return !!requested},get prefix(){return head.box.isConnected?1:0},
       get end(){return tail.box.isConnected?tail.box:null},
       dispose(){reset();sizes.disconnect();nav.removeEventListener('scroll',redraw)}};
   }

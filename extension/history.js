@@ -112,17 +112,51 @@ historyStore=(()=>{
       typeof item.question==='string'&&!!item.question.trim()&&
       typeof item.body==='string'&&!!item.body.trim()&&Number.isFinite(item.at)&&item.at>=0;
   }
-  const list=(scope,branch)=>transaction(['index'],true,async({state,data,index})=>{
+  const list=(scope,branch,resume)=>transaction(resume?stores:['index'],true,async({state,data,index,bodies})=>{
     if(data.mode==='session')return {ok:true,mode:data.mode,historyEpoch:data.historyEpoch,items:[]};
     let nonce=await read(state.get(scope));
     if(!nonce){nonce=crypto.randomUUID();state.put(nonce,scope)}
-    const items=await read(index.getAll(range(scope,branch)));
-    return {ok:true,mode:data.mode,historyEpoch:stamp(data,nonce),items:items.map(metadata)};
+    // The bookmark and its manifest must describe the same snapshot.
+    const [items,body]=await Promise.all([read(index.getAll(range(scope,branch))),
+      resume&&read(bodies.get([scope,branch,resume.prompt]))]);
+    const row=resume&&items.find(r=>r.prompt===resume.prompt&&r.reply===resume.reply);
+    const item=row&&valid({...row,body})?{...metadata(row),body,at:row.at}:undefined;
+    return {ok:true,mode:data.mode,historyEpoch:stamp(data,nonce),items:items.map(metadata),item};
   });
   async function authorised({state,data},m){
     if(data.mode==='session')return false;
     const nonce=await read(state.get(m.scope));
     return !!nonce&&m.historyEpoch===stamp(data,nonce);
+  }
+  // One read-only transaction per small viewport slice. Bound bytes as
+  // well as rows, even when the first answer is too large to speculate on.
+  async function windowRows(m){
+    if(!Array.isArray(m.near)||m.near.length>=12)return error('invalid');
+    const wanted=[m,...m.near];
+    if(!wanted.every(r=>id(r?.prompt)&&id(r.version))||
+       new Set(wanted.map(r=>r.prompt)).size!==wanted.length)return error('invalid');
+    return transaction(stores,false,async ctx=>{
+      if(!await authorised(ctx,m))return error('stale');
+      const keys=wanted.map(r=>[m.scope,m.branch,r.prompt]);
+      const meta=await Promise.all(keys.map(k=>read(ctx.index.get(k))));
+      let left=1024*1024;
+      const rows=await Promise.all(meta.map(async(row,i)=>{
+        if(!row||row.version!==wanted[i].version||!Number.isSafeInteger(row.bytes)||row.bytes<1||row.bytes>left)return;
+        left-=row.bytes;
+        const body=await read(ctx.bodies.get(keys[i]));
+        if(valid({...row,body}))return {...metadata(row),body,at:row.at};
+      }));
+      return {ok:true,rows:rows.filter(Boolean)};
+    });
+  }
+  function touch(m){
+    return transaction(['index'],true,async ctx=>{
+      if(!await authorised(ctx,m))return error('stale');
+      const key=[m.scope,m.branch,m.prompt],row=await read(ctx.index.get(key));
+      if(row?.version!==m.version)return error('missing');
+      ctx.index.put({...row,seen:Date.now()},key);
+      return {ok:true};
+    });
   }
   async function get(m){
     const key=[m.scope,m.branch,m.prompt];
@@ -134,11 +168,7 @@ historyStore=(()=>{
     });
     // Updating recency is best effort. A full disk must not block reads, and
     // a late access marker must never resurrect a deleted or replaced record.
-    if(result.ok)void transaction(['index'],true,async ctx=>{
-      if(!await authorised(ctx,m))return;
-      const row=await read(ctx.index.get(key));
-      if(row?.version===m.version)ctx.index.put({...row,seen:Date.now()},key);
-    }).catch(()=>{});
+    if(result.ok&&!m.preview)void touch(m).catch(()=>{});
     return result;
   }
   async function put(m){
@@ -182,7 +212,12 @@ historyStore=(()=>{
   }
   async function content(m){
     if(!id(m.branch))return error('invalid');
-    if(m.action==='index')return list(m.scope,m.branch);
+    if(m.action==='index'){
+      if(m.resume!==undefined&&(!id(m.resume?.prompt)||!id(m.resume.reply)))return error('invalid');
+      return list(m.scope,m.branch,m.resume);
+    }
+    if(m.action==='touch'&&id(m.prompt)&&id(m.version))return touch(m);
+    if(m.action==='get'&&m.near!==undefined)return windowRows(m);
     if(m.action==='get'&&id(m.prompt)&&id(m.version))return get(m);
     if(m.action==='put')return put(m);
     if(m.action==='clear-scope'&&m.confirmed===true&&id(m.historyEpoch)){

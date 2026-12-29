@@ -18,8 +18,19 @@ function bootstrap(){
       async sendMessage(tab,msg){if(msg.op==='history-reset')notices.push([tab,msg])}}
   };
   importScripts('/session.js');
+  // A matching body from a second transaction can already belong to a
+  // different revision. Observe the real transaction boundaries in this
+  // disposable worker without replacing the IndexedDB operations.
+  const accesses=[],transaction=IDBDatabase.prototype.transaction;
+  IDBDatabase.prototype.transaction=function(...args){
+    const tx=transaction.apply(this,args),names=tx.objectStoreNames;
+    if(names.contains('index')||names.contains('bodies'))
+      accesses.push({mode:tx.mode,index:names.contains('index'),bodies:names.contains('bodies')});
+    return tx;
+  };
   self.onmessage=({data:{request,sender}})=>{
     if(request.op==='notices')return postMessage(notices.splice(0));
+    if(request.op==='accesses')return postMessage(accesses.splice(0));
     if(request.inject){
       const original=IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put=function(...args){
@@ -59,6 +70,7 @@ async function main(){
     const settings={url:'chrome-extension://unit/options.html'};
     const admin=(action,props={})=>call({op:'history',action,...props},settings);
     const notices=()=>call({op:'notices'},settings);
+    const accesses=()=>call({op:'accesses'},settings);
     const scope='a'.repeat(64),key='/c/test-chat',branch='ordinary';
     const sender={tab:{id:1},frameId:0,origin:'https://chatgpt.com',url:'https://chatgpt.com'+key};
     let proof={scope,key};
@@ -75,6 +87,9 @@ async function main(){
     const row=n=>({prompt:'p'+n,reply:'a'+n,question:'同文',body:'body '+n,version:'v'+n,at:n,prev:null,next:null});
     const put=(historyEpoch,...items)=>query('put',{historyEpoch,items});
     const get=(historyEpoch,n,props={})=>query('get',{historyEpoch,prompt:'p'+n,version:'v'+n,...props});
+    const ref=n=>({prompt:'p'+n,version:'v'+n});
+    const touch=(historyEpoch,n,props={})=>query('touch',{historyEpoch,...ref(n),...props});
+    const resume=(n,props={})=>query('index',{resume:{prompt:'p'+n,reply:'a'+n},...props});
     assert.equal((await put(policy.historyEpoch,row(1))).ok,false);
     assert.equal((await settingsCall('forever',{confirmed:false})).ok,false);
     assert.equal((await settingsCall('forever',{historyEpoch:'other'})).ok,false);
@@ -100,20 +115,63 @@ async function main(){
     assert.deepEqual((await query('index',{branch:'fork'})).items,[]);
     assert.equal((await get(token,12,{branch:'fork'})).ok,false);
     assert.deepEqual((await get(token,509)).item,row(509));
+    const neighbors=Array.from({length:11},(_,i)=>ref(i+2));
+    await accesses();
+    assert.deepEqual(await get(token,1,{near:neighbors}),{ok:true,rows:records.slice(0,12)});
+    assert.deepEqual(await accesses(),[{mode:'readonly',index:true,bodies:true}]);
+    assert.deepEqual((await get(token,1,{preview:true})).item,row(1));
+    assert.deepEqual(await accesses(),[{mode:'readonly',index:true,bodies:true}]);
+    for(const near of [[...neighbors,ref(13)],[ref(1)],[ref(2),ref(2)],
+      [ref(2),{...ref(2),version:'other'}],[null],[{...ref(3),version:''}],ref(3)]){
+      assert.equal((await get(token,1,{near})).error,'invalid');
+    }
+    assert.deepEqual(await get(token,1,{near:[ref(2)],branch:'fork'}),{ok:true,rows:[]});
+    for(const resume of [null,{prompt:'p1'},{prompt:'p1',reply:'x'.repeat(2049)}])
+      assert.equal((await query('index',{resume})).error,'invalid');
+    assert.equal((await resume(1,{branch:'fork'})).item,undefined);
+    assert.equal((await resume(1,{resume:{prompt:'p1',reply:'a2'}})).item,undefined);
     assert.equal((await put(token,{...row(12),at:600,version:'changed',body:'新回答'})).stored,1);
     assert.equal((await put(token,row(12))).stored,0);
     assert.equal((await get(token,12)).ok,false);
+    assert.deepEqual(await get(token,12,{near:[ref(13),ref(999)]}),{ok:true,rows:[row(13)]});
+    assert.deepEqual(await get(token,13,{near:[ref(12),ref(999)]}),{ok:true,rows:[row(13)]});
+    assert.equal((await touch(token,12)).error,'missing');
+    assert.equal((await touch(token,13,{branch:'fork'})).error,'missing');
+    await accesses();
+    const restored=await resume(12);
+    assert.deepEqual(restored.item,{...row(12),at:600,version:'changed',body:'新回答'});
+    assert.equal(restored.items.find(x=>x.prompt==='p12').version,restored.item.version);
+    assert.equal(restored.items.some(x=>'body' in x),false);
+    const reads=await accesses();
+    assert.equal(reads.length,1);
+    assert.ok(reads[0].index&&reads[0].bodies);
     assert.equal((await get(token,12,{version:'changed'})).item.body,'新回答');
     assert.equal((await put(token,{...row(14),prev:'p13',next:'p15'})).stored,1);
     assert.equal((await put(token,{...row(14),at:17})).stored,1);
     assert.deepEqual((await get(token,14)).item,{...row(14),prev:'p13',next:'p15',at:17});
     const changed={...row(14),reply:'new14',at:18,version:'new14',body:'revised'};
     assert.equal((await put(token,changed)).stored,1);
+    assert.equal((await resume(14)).item,undefined);
     assert.deepEqual((await get(token,14,{version:'new14'})).item,{...changed,prev:'p13'});
     await restart();await context();
     token=(await query('index')).historyEpoch;
     assert.deepEqual((await get(token,509)).item,row(509));
     console.log('PASS · opt-in, trusted owner, atomic pairs, branch and version checks, 512 rows and worker restart');
+
+    // Use multibyte bodies to distinguish a byte budget from a character
+    // count. Trimming must favor the actual reader over speculative reads.
+    const body='文'.repeat(200000);
+    assert.equal((await put(token,{...row(513),body},{...row(514),body},
+      {...row(515),body:body+body},row(516))).stored,4);
+    const batch=await get(token,513,{near:[ref(514),ref(515)]});
+    assert.ok(batch.ok&&batch.rows.length===1&&batch.rows[0].prompt==='p513');
+    assert.equal(batch.rows[0].body===body,true);
+    assert.deepEqual(await get(token,515,{near:[ref(516)]}),{ok:true,rows:[row(516)]});
+    await accesses();
+    assert.equal((await touch(token,509)).ok,true);
+    assert.deepEqual(await accesses(),[{mode:'readwrite',index:true,bodies:false}]);
+    assert.deepEqual(await get(token,1,{near:neighbors}),{ok:true,rows:records.slice(0,11)});
+    console.log('PASS · one-snapshot resume, bounded read-only batches and mismatched records');
 
     const meter=await admin('status');
     assert.ok(meter.used>0);
@@ -122,6 +180,8 @@ async function main(){
     policy=await settingsCall('limited',{limit:750,allowTrim:true});
     assert.ok(policy.ok&&policy.used<=750&&policy.count>0&&policy.count<512);
     assert.equal((await put(token,row(18))).ok,false);
+    assert.equal((await get(token,509,{near:[ref(1)]})).error,'stale');
+    assert.equal((await touch(token,509)).error,'stale');
     token=(await query('index')).historyEpoch;
     assert.ok((await get(token,509)).ok,'the last read row should survive trimming');
     assert.equal((await put(token,{...row(3),body:'🔍'.repeat(800)})).error,'quota');
@@ -136,6 +196,7 @@ async function main(){
     assert.ok((await get(token,509)).ok);
     policy=await settingsCall('session');
     assert.deepEqual((await query('index')).items,[]);
+    assert.equal((await resume(509)).item,undefined);
     assert.equal((await get(token,509)).ok,false);
     policy=await settingsCall('forever');
     assert.equal((await put(token,row(18))).ok,false);
@@ -148,6 +209,8 @@ async function main(){
     const pause=await change('conversation',{patch:{noStore:true}});
     assert.deepEqual(await notices(),[[1,{op:'history-reset',reason:'pause',scope}]]);
     assert.equal((await get(token,509)).ok,false);
+    assert.equal((await get(token,509,{near:[ref(1)]})).ok,false);
+    assert.equal((await touch(token,509)).ok,false);
     proof.revision=pause.revision;
     assert.equal((await query('index')).ok,false);
     proof.revision=(await change('conversation',{patch:{noStore:false}})).revision;
@@ -164,11 +227,16 @@ async function main(){
     assert.deepEqual(await notices(),[[1,{op:'history-reset',reason:'clear'}]]);
     assert.equal(cleared.epoch,proof.epoch);assert.equal(cleared.historyCleared,true);
     assert.equal((await put(token,row(1))).ok,false);
+    assert.equal((await get(token,509,{near:[ref(1)]})).error,'stale');
+    assert.equal((await touch(token,509)).error,'stale');
     assert.equal((await admin('status')).count,0);
     assert.deepEqual((await change('read')).items,['尚未发出']);
     assert.deepEqual(await change('place'),[mark]);
+    const oldToken=token;
     token=(await query('index')).historyEpoch;
     assert.ok((await put(token,row(1))).ok);
+    assert.equal((await get(oldToken,1,{near:[ref(2)]})).error,'stale');
+    assert.equal((await touch(oldToken,1)).error,'stale');
     assert.equal(await change('clear-local-copy',{category:'history',confirmed:true}),true);
     assert.deepEqual(await notices(),[[1,{op:'history-reset',reason:'clear',scope}]]);
     assert.equal((await put(token,row(1))).ok,false);

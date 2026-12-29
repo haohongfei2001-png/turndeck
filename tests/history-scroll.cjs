@@ -384,6 +384,120 @@ module.exports=check=>{
     assert.equal(await p.evaluate(()=>fixture.wrong),0);
     assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'不能误发');
   });
+  for(const mode of ['delayed','present','reveal'])check('I157-history-retry-'+mode,async({p,r,d,open,sent,wait})=>{
+    await p.addInitScript(mode=>document.addEventListener('DOMContentLoaded',()=>{
+      const nodes=Array.from(list.children),host=document.querySelector('#scroll');
+      const [head,...rest]=[0,2,4].map(i=>{
+        const g=document.createElement('div');g.dataset.virtualizedTurn='';
+        g.append(nodes[i],nodes[i+1]);return g;
+      });
+      list.append(...rest);
+      fixture.requests=fixture.retries=0;
+      const row=document.createElement('div');
+      row.innerHTML=mode==='delayed'
+        ?'<span>未能加载更早的消息。</span> <button type="button"><span>重试</span></button>'
+        :'<div role="alert">Failed to load earlier messages. <button>Retry</button></div>';
+      row.querySelector('button').onclick=()=>{
+        fixture.retries++;
+        // A slow, still clickable error must not trigger a second request.
+        fixture.release=()=>{row.remove();list.prepend(head)};
+      };
+      if(mode!=='delayed'){
+        row.hidden=mode==='reveal';
+        list.before(row);
+        fixture.reveal=()=>{row.hidden=false};
+      }
+      host.addEventListener('scroll',()=>{
+        if(host.scrollTop>0||!fixture.armed)return;
+        fixture.requests++;
+        if(!row.isConnected)setTimeout(()=>list.prepend(row),40);
+      });
+    },{once:true}),mode);
+    await open();
+    const nav=r.locator('nav'),cards=nav.locator('.turn');
+    await cards.first().click();await d.fill('重试期间保留草稿');
+    await d.evaluate(el=>el.setSelectionRange(1,4,'backward'));
+    await p.locator('#scroll').evaluate(el=>el.scrollTop=380);await frame(p);
+    const answer=p.locator('[data-td-answer]:visible');
+    const line=await answer.evaluate(el=>el.getBoundingClientRect().top);
+    if(mode==='delayed'){
+      await p.evaluate(()=>fixture.armed=true);
+      await up(p,nav);await wait(()=>fixture.requests===1);
+      await p.waitForTimeout(2350); // Past the no-progress deadline.
+    }
+    assert.equal(await cards.count(),2);
+    assert.equal(await p.evaluate(()=>fixture.retries),0,'No unsolicited retry');
+    if(mode==='reveal'){
+      // No child-list mutation. Recover when the host reveals an existing row.
+      await p.evaluate(()=>fixture.reveal());await frame(p);
+    }else{
+      await r.locator('.older').waitFor();
+      assert.match(await r.locator('.older').innerText(),/重试|retry/i);
+    }
+    assert.ok(Math.abs(await answer.evaluate(el=>el.getBoundingClientRect().top)-line)<2,'Error row moved the reader');
+    if(mode==='present')await r.locator('.older').click();
+    else await up(p,nav);
+    await wait(()=>!!fixture.release);
+    await up(p,nav);await up(p,nav);await frame(p);
+    assert.equal(await p.evaluate(()=>fixture.retries),1);
+    assert.equal(await p.evaluate(()=>fixture.requests),mode==='delayed'?1:0);
+    await p.evaluate(()=>{fixture.armed=false;fixture.release()});
+    await cards.nth(2).waitFor();await frame(p);
+    assert.deepEqual(await cards.evaluateAll(es=>es.map(e=>e.dataset.tdTurn)),['turn-1','turn-3','turn-5']);
+    assert.equal(await nav.locator('.turn[aria-current=true]').getAttribute('data-td-turn'),'turn-3');
+    assert.equal(await answer.getAttribute('data-turn-id'),'turn-4');
+    assert.ok(Math.abs(await answer.evaluate(el=>el.getBoundingClientRect().top)-line)<2,'Lost reading position after retry');
+    assert.deepEqual(await d.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd,el.selectionDirection]),
+      ['重试期间保留草稿',1,4,'backward']);
+    assert.deepEqual(await sent(),[]);
+  });
+  check('I157-history-retry-reject',async({p,r,d,open,sent})=>{
+    await open();await d.fill('不能误发');
+    await p.evaluate(()=>{
+      fixture.wrong=0;
+      document.addEventListener('click',e=>{
+        if(e.target.closest('[data-test-recovery]')){e.preventDefault();fixture.wrong++}
+      },true);
+    });
+    for(const hazard of ['reply','editor','unrelated','ambiguous','duplicate','form','submit','conflict',
+                         'command','hidden','transparent','blocked','disabled','limit','rate','mixed','other','action']){
+      await p.evaluate(hazard=>{
+        document.querySelectorAll('[data-test-recovery]').forEach(row=>row.remove());
+        const row=document.createElement('div');row.dataset.testRecovery='';
+        row.innerHTML='<span>未能加载更早的消息</span> <button type="button">重试</button>';
+        const b=row.querySelector('button');
+        list.prepend(row);
+        if(hazard==='reply')list.querySelectorAll('.markdown')[2].append(row);
+        if(hazard==='editor')row.contentEditable='true';
+        if(hazard==='unrelated')row.firstChild.textContent='生成回复时发生错误。';
+        if(hazard==='ambiguous')row.append(b.cloneNode(true));
+        if(hazard==='duplicate')row.after(row.cloneNode(true));
+        if(hazard==='form'){
+          const f=editor.closest('form');f.id='receiver';b.setAttribute('form',f.id);
+        }
+        if(hazard==='submit')b.type='submit';
+        if(hazard==='conflict')b.setAttribute('aria-label','重新生成回答');
+        if(hazard==='command')b.setAttribute('commandfor','receiver');
+        if(hazard==='hidden')row.hidden=true;
+        if(hazard==='transparent')row.style.opacity='0';
+        if(hazard==='blocked')b.style.pointerEvents='none';
+        if(hazard==='disabled')b.setAttribute('aria-disabled','true');
+        if(hazard==='limit')row.dataset.rateLimited='true';
+        if(hazard==='rate'){
+          const limit=document.createElement('div');limit.dataset.testRecovery='';
+          limit.setAttribute('role','alert');limit.textContent='429 Too many requests';row.before(limit);
+        }
+        if(hazard==='mixed')row.append(' 请求过于频繁');
+        if(hazard==='other')b.dataset.testid='regenerate-response';
+        if(hazard==='action')b.dataset.composerSubmit='';
+      },hazard);
+      await frame(p);
+      assert.equal(await r.locator('.older').isVisible(),false,hazard);
+      await up(p,r.locator('nav'));await frame(p);
+      assert.equal(await p.evaluate(()=>fixture.wrong),0,hazard);
+    }
+    assert.deepEqual(await sent(),[]);assert.equal(await d.inputValue(),'不能误发');
+  });
   check('I157-history-scroll-continuous',async({p,r,d,open,sent})=>{
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
       const list=document.querySelector('#thread-list'),nodes=Array.from(list.children);

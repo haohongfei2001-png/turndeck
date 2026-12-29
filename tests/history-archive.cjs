@@ -69,6 +69,14 @@ function install({first,total,resuming=false}){
     }
     const state=window.probe={clicks:[],fixture:performance.now()};
 
+    if(resuming){
+      const active=new MutationObserver(()=>{
+        if(!document.documentElement.hasAttribute('data-td-active'))return;
+        state.active=performance.now();active.disconnect();
+      });
+      active.observe(document.documentElement,{attributes:true,attributeFilter:['data-td-active']});
+      if(document.documentElement.hasAttribute('data-td-active')){state.active=state.fixture;active.disconnect()}
+    }
     const shown=el=>{
       if(!el||!el.checkVisibility({visibilityProperty:true,opacityProperty:true}))return false;
       const box=el.getBoundingClientRect();
@@ -202,7 +210,7 @@ async function reopen(dir,errors,clearCopies=false){
         };
         const watch=m=>{
           if(m?.op==='history'&&m.action==='get'&&/^p\d+$/.test(m.prompt))
-            gets.push([m.prompt,performance.timeOrigin+performance.now()]);
+            for(const item of [m,...m.near??[]])gets.push([item.prompt,performance.timeOrigin+performance.now()]);
         };
         chrome.runtime.onMessage.addListener(watch);
         self.finishSample=()=>{
@@ -306,7 +314,7 @@ async function reopen(dir,errors,clearCopies=false){
     console.log('PASS · identity change quarantined the open answer and question list');
   }finally{await ctx.close()}
 }
-async function refreshNative(dir,errors){
+async function refreshNative(dir,errors,overlap=false){
   const ctx=await launch(dir);
   try{
     const p=await chat(ctx,total-tail+1,errors),root=p.locator('#turndeck-root');
@@ -317,6 +325,20 @@ async function refreshNative(dir,errors){
     await root.locator('.saved-answer[data-prompt="p504"] p').waitFor();
     assert.equal(await root.locator('.saved-answer p').innerText(),'回答 504');
     const draft=root.locator('.draft textarea');
+    if(overlap){
+      const sw=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
+      await sw.evaluate(()=>{
+        const original=historyStore.content;
+        const hold=new Promise(done=>self.resumeClick=done);
+        historyStore.content=async m=>{
+          if(m.action==='get'&&[m,...(m.near||[])].some(r=>r.prompt==='p252'))await hold;
+          return original(m);
+        };
+      });
+      await root.locator('nav').evaluate(nav=>nav.scrollTop=250*60);
+      await root.locator('[data-saved-prompt=p252]').click();
+      assert.equal(await root.locator('.saved-answer[data-prompt=p504][aria-busy=true]').count(),1);
+    }
     await draft.fill('正文更新时保留');
     await p.evaluate(()=>{
       const list=document.getElementById('thread-list');
@@ -331,6 +353,16 @@ async function refreshNative(dir,errors){
     assert.equal(await draft.inputValue(),'正文更新时保留');
     assert.ok(await draft.evaluate(d=>d.getRootNode().activeElement===d));
     assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    if(overlap){
+      const sw=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
+      await sw.evaluate(()=>self.resumeClick());
+      await root.locator('.saved-answer[data-prompt=p252] p').waitFor();
+      assert.equal(await root.locator('.saved-answer p').innerText(),'回答 252');
+      assert.equal(await draft.inputValue(),'正文更新时保留');
+      assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+      console.log('PASS · native handoff of previous answer does not cancel latest selection');
+      return;
+    }
     await root.locator('nav').evaluate(nav=>nav.scrollTop=0);
     await root.locator('.saved-question[data-saved-prompt="p1"]').waitFor();
     await root.locator('.saved-question[data-saved-prompt="p1"]').click();
@@ -346,6 +378,11 @@ async function main(){
     await populate(dir,errors);
     await reopen(dir,errors);
     await refreshNative(dir,errors);
+    // The first run persists a revised 504. Start the second from the
+    // exact same old body so a stale version cannot make the race pass.
+    const fresh=path.join(dir,'separate-profile');
+    await populate(fresh,errors);
+    await refreshNative(fresh,errors,true);
     assert.deepEqual(errors,[]);
   }finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})}
 }
