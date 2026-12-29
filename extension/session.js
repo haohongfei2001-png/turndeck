@@ -764,6 +764,21 @@ async function historyAllowed(tab,message){
   const chat=await conversationOptions(message.scope);
   return !chat.noStore&&message.revision===chat.revision;
 }
+// Share only an outstanding, identical read authorization. Any intervening
+// job (including a clear, lease change or draft edit) is a hard boundary.
+let pendingReader;
+function authorizeHistory(tab,message){
+  if(message.action!=='get')return run(serial,()=>historyAllowed(tab,message));
+  const previous=pendingReader;
+  if(previous&&jobs.get(serial)===previous.job&&previous.tab===tab&&
+    ['scope','key','branch','slot','epoch','revision','previewToken','historyEpoch']
+      .every(k=>message[k]===previous.message[k]))return previous.job;
+  const job=run(serial,()=>historyAllowed(tab,message));
+  pendingReader={job,tab,message};
+  const done=()=>{if(pendingReader?.job===job)pendingReader=undefined};
+  job.then(done,done);
+  return job;
+}
 async function handleHistory(message,sender){
   if(!historyStore||sender.id!==chrome.runtime.id||!local||sender.tab?.incognito)return historyDenied;
   if(sender.url===chrome.runtime.getURL('options.html')&&
@@ -778,7 +793,7 @@ async function handleHistory(message,sender){
      !url.pathname.replace(/\/+$/,'').endsWith(message.key))return historyDenied;
   // Authorize on the draft queue, then release it. A slow body read or
   // quota-limited batch must not hold up typing, sending, or tab handoff.
-  if(!await run(serial,()=>historyAllowed(tab,message)))return historyDenied;
+  if(!await authorizeHistory(tab,message))return historyDenied;
   const result=await historyStore.content(message);
   if(message.action==='clear-scope'&&result.ok){
     await notifyTabs(await keysOf(storage),{op:'history-reset',reason:'clear',scope:message.scope});

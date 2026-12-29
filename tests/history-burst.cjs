@@ -3,13 +3,12 @@
 // frames establish readable layout, not physical screen presentation.
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('playwright');
 const ext=path.resolve(__dirname,'../extension');
 const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
   .replace('data-logged-out','').replace('<html lang="zh-CN">','<html lang="zh-CN" data-user-id="td-burst">');
 const config={total:120,initial:24,batch:12,delay:process.argv.includes('--fast-site')?30:80,period:92,clickPeriod:120,observe:1500};
 const raw=process.argv.includes('--raw');
-const {install}=require('./history-pace.cjs');
+const {install,calibrateTargets,matchInputs,confirmed}=require('./history-pace.cjs');
 // Record distances and exact hit points once on the fully mounted rail.
 // A missing page is never a reason to postpone, retarget or retry a click.
 function trace({row,range,y,first}){
@@ -18,8 +17,7 @@ function trace({row,range,y,first}){
   function move(distance,up){
     for(let left=distance;left>0;left-=3*row){
       const d=Math.min(left,3*row);
-      const top=up?left-d:distance-left+d;
-      steps.push({kind:'wheel',at,dy:up?-d:d,y,target:Math.floor(top/row)+1});
+      steps.push({kind:'wheel',at,dy:up?-d:d,y});
       at+=config.period;
     }
   }
@@ -36,7 +34,7 @@ const ms=x=>x==null?null:Math.round(x*10)/10;
 function report(prepared,factor,steps,state){
   const {events,frames,pages,overlap,draftKept,sent,errors}=state;
   const start=events[0]?.source??frames[0].at;
-  const clicks=events.filter(e=>e.kind==='click');
+  const {byStep,diagnostics}=matchInputs(steps,events);
   const wheels=events.filter(e=>e.kind==='wheel');
   const stop=steps.findLast(s=>s.dy<0);
   const end=steps.at(-1),due=start+end.at;
@@ -46,39 +44,39 @@ function report(prepared,factor,steps,state){
   const demand=steps.map(s=>{
     const frame=frames.findLastIndex(f=>f.at<=start+s.at);
     const ready=Math.max(frames[frame]?.ready??config.total+1,frames[frame-1]?.ready??config.total+1);
-    const missing=Math.max(0,ready-s.target);
+    const missing=s.target==null?null:Math.max(0,ready-s.target);
     peakMissing=Math.max(peakMissing,missing);
     if(missing)late++;
     return {...s,ready,missing};
   });
   const expected=steps.filter(s=>s.kind==='click');
+  let lastShown,slow=0;
   const picks=expected.map((s,i)=>{
-    // Hit points differ, so a missing click cannot shift later samples.
-    const input=clicks.find(e=>Math.abs(e.y-s.y)<1);
+    const input=byStep.get(s);
     const actual=input?.id||input?.released||0;
     const next=expected[i+1];
     const valid=input&&actual===s.target;
-    const shown=valid?frames.find((f,j)=>j&&frames[j-1].at>=input.at&&
-      (!next||f.at<start+next.at)&&f.readable===s.target&&frames[j-1].readable===s.target):null;
-    const visible=valid&&frames.find(f=>f.at>=input.at&&(!next||f.at<start+next.at)&&f.readable===s.target);
+    const until=next?Math.min(start+next.at,byStep.get(next)?.source??Infinity):Infinity;
+    const shown=valid?confirmed(frames,f=>f.readable===s.target,input.at,until):null;
+    const visible=valid&&frames.find(f=>f.at>=input.at&&f.at<until&&f.readable===s.target);
+    if(shown&&shown.at-input.source>50)slow++;
+    if(!next)lastShown=shown;
     return {target:s.target,actual,superseded:!!(next&&valid&&visible&&!shown),scheduled:ms(s.at),received:ms(input&&input.source-start),
       readableMs:ms(shown&&shown.at-input.source),fromStartMs:ms(shown&&shown.at-start)};
   });
   const last=picks.at(-1);
-  const reached=frames.find((f,j)=>j&&f.ready<=stop.target&&frames[j-1].ready<=stop.target);
+  const reached=confirmed(frames,f=>f.ready<=stop.target);
   const stable=frames.findLast(f=>f.readable!==end.target||f.ready>end.target);
-  const restored=last.readableMs!=null&&frames.find((f,j)=>j&&frames[j-1].at>=due&&
-    (!stable||frames[j-1].at>stable.at)&&f.at>=start+last.fromStartMs-.05);
-  const sum=(list,sign)=>list.reduce((total,s)=>total+(s.dy*sign>0?s.dy:0),0);
-  const distanceOK=[1,-1].every(sign=>Math.abs(sum(wheels,sign)-sum(steps,sign))<1);
+  const restored=lastShown&&frames.find((f,j)=>j&&frames[j-1].at>=due&&
+    (!stable||frames[j-1].at>stable.at)&&f.at>=lastShown.at);
   const row={prepared,factor,plannedMs:ms(end.at),inputsMs:ms(events.at(-1)?.source-start),
-    upwardMs:ms(stop.at),actualUpwardMs:ms(wheels.findLast(e=>e.dy<0)?.source-start),events:events.length,expected:steps.length,distanceOK,
+    upwardMs:ms(stop.at),actualUpwardMs:ms(wheels.findLast(e=>e.dy<0)?.source-start),events:events.length,...diagnostics,slow,
     batches:pages.length,overlap,peakMissing,late,firstAtEnd:frames.at(-1)?.ready,
     stopToSupplyMs:reached?ms(Math.max(0,reached.at-start-stop.at)):null,
     lastClickToReadableMs:last.readableMs,recoveryMs:restored?ms(restored.at-due):null,
     totalMs:restored?ms(restored.at-start):null,observedMs:ms(frames.at(-1).at-start),
     picks,draftKept,sent:sent.length,errors};
-  row.ok=!!(distanceOK&&events.length===steps.length&&!late&&!overlap&&restored&&draftKept&&
+  row.ok=!!(diagnostics.inputsOK&&demand.every(d=>d.missing===0)&&!slow&&!overlap&&restored&&draftKept&&
     !sent.length&&!errors.length&&picks.every(p=>p.readableMs!==null&&p.readableMs<=50));
   return raw?{...row,demand,inputs:events,frames,pages}:row;
 }
@@ -104,7 +102,7 @@ async function run(ctx,prepared,factor,profile){
     const steps=profile.steps.map(s=>({...s,at:s.at/factor}));
     await page.mouse.move(profile.x,view.y);await page.waitForTimeout(180);
     const client=await ctx.newCDPSession(page);
-    await page.evaluate(()=>pace.start());
+    await page.evaluate(track=>pace.start(track),prepared&&factor===1);
     const start=performance.now()+70;
     await Promise.all(steps.map(async s=>{
       await new Promise(done=>setTimeout(done,Math.max(0,start+s.at-performance.now())));
@@ -116,17 +114,22 @@ async function run(ctx,prepared,factor,profile){
     await page.waitForTimeout(config.observe);
     const state=await page.evaluate(()=>{pace.armed=false;return {...pace,start:undefined,sent:fixture.sent}});
     state.errors=errors;state.draftKept=(await draft.inputValue())==='保留草稿';
+    if(prepared&&factor===1)profile.targetsMeasured=calibrateTargets(steps,state,config.total);
     const row=report(prepared,factor,steps,state);
     if(prepared&&factor===1){
       const events=state.events;
-      profile.calibrated=row.ok&&steps.every((s,i)=>events[i].kind===s.kind&&
+      profile.calibrated=profile.targetsMeasured&&row.ok&&steps.every((s,i)=>events[i].kind===s.kind&&
         Math.abs(events[i].source-events[0].source-s.at)<config.period/2);
-      if(profile.calibrated)profile.steps.forEach((s,i)=>s.at=events[i].source-events[0].source);
+      profile.steps.forEach((s,i)=>{
+        s.target=steps[i].target;
+        if(profile.calibrated)s.at=events[i].source-events[0].source;
+      });
     }
     return row;
   }finally{await page.close()}
 }
 async function main(){
+  const {chromium}=require('playwright');
   const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,
     executablePath:require('../scripts/browser-path.cjs')(),locale:'zh-CN',viewport:{width:1360,height:840},
     ignoreDefaultArgs:['--disable-extensions'],args:['--host-resolver-rules=MAP * ~NOTFOUND','--disable-extensions-except='+ext,'--load-extension='+ext]});
@@ -134,13 +137,15 @@ async function main(){
     await ctx.route('**/*',r=>r.request().isNavigationRequest()&&r.request().url().startsWith('https://chatgpt.com/c/burst-')
       ?r.fulfill({contentType:'text/html;charset=utf-8',body:source}):r.abort());
     const profile={},results=[];
-    for(const factor of [1,2,5])for(const prepared of [true,false]){
+    replay:for(const factor of [1,2,5])for(const prepared of [true,false]){
       const row=await run(ctx,prepared,factor,profile);
       results.push(row);
       const {frames,inputs,demand,pages,...brief}=row;console.error(brief);
+      if(!profile.targetsMeasured)break replay;
     }
     console.log(JSON.stringify({config,profile,results}));
     if(!profile.calibrated||results.some(r=>!r.ok))process.exitCode=1;
   }finally{await ctx.close()}
 }
-main().catch(e=>{console.error(e);process.exitCode=1});
+module.exports={trace,report};
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});

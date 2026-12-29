@@ -2095,6 +2095,7 @@
   let railIntent=0,readerIntent=0,touchY=0,readerLead=0;
   const historyOffset=new WeakMap<El,number>();
   function cancelHistoryIntent(){
+    if(historyMotion)historyOffset.delete(historyMotion.region);
     railIntent=readerIntent=0;historyMotion=undefined;
   }
   function endEarlier(){
@@ -2110,7 +2111,7 @@
       !el.closest(selector)&&visible(el)&&(el.dataset.rateLimited==='true'||
         /\b429\b|too many requests|rate limit|请求过于频繁|请求过多|操作过于频繁/i.test(el.textContent??'')));
   }
-  function requestEarlier(origin:'rail'|'answer'|'natural'|'button'|'saved',gesture=false){
+  function requestEarlier(origin:'rail'|'answer'|'natural'|'button'|'saved',gesture=false,overrun=0){
     const box=scroller,head=turns[0];
     if(!active||!box||!main||resuming||viewportRepair||pending||nativeOpen||voice||
        document.hidden||!head?.promptId||head.ambiguous||!head.user.isConnected||!box.isConnected||
@@ -2138,6 +2139,7 @@
     const motion=origin==='saved'||origin==='button'?undefined:historyMotion;
     if(motion?.heads.has(head.promptId))return;
     motion?.heads.add(head.promptId);
+    if(motion)motion.remaining+=overrun;
     railIntent=readerIntent=0;
     earlier={head:head.promptId,retry:!!retry,line,motion,started:performance.now(),
       timer:window.setTimeout(()=>{endEarlier();cancelHistoryIntent()},2200)};
@@ -2262,7 +2264,7 @@
     rememberFor(current,place);
     keepLine();
   }
-  function upward(region:El,delta:number){
+  function upward(region:El,delta:number,pixel=false){
     if(!active||!scroller||!delta)return;
     const rail=region===nav;
     if(!rail&&!continuous()&&!offscreen)return;
@@ -2287,7 +2289,8 @@
       syncHistoryControl();
       if(retryControl){requestEarlier(rail?'rail':'answer',true);return}
     }
-    if(!historyMotion||historyMotion.region!==region||(!earlier&&now-historyMotion.last>180))
+    if(historyMotion&&historyMotion.region!==region)cancelHistoryIntent();
+    if(!historyMotion||(!earlier&&now-historyMotion.last>180))
       historyMotion={region,last:0,speed:0,remaining:0,covered:0,heads:new Set()};
     const motion=historyMotion,interval=now-motion.last;
     if(motion.last&&interval<180){
@@ -2324,7 +2327,10 @@
     const lead=Math.max(Math.min(height*1.05,600),Math.min(height*3,approach));
     if(rail){
       railIntent=now+350;
-      if(distance+delta<=lead)requestEarlier('rail');
+      // A later wheel packet can both trigger the next page and cross
+      // zero. Charge only its unscrollable part, once the request is
+      // accepted. A single isolated probe still preserves the old line.
+      if(distance+delta<=lead)requestEarlier('rail',false,pixel&&motion.speed?Math.max(0,-delta-y):0);
     }else{
       readerIntent=now+350;readerLead=lead;
       // Let a native movement land before probing. At zero there is no
@@ -5006,13 +5012,16 @@
   document.addEventListener('wheel',event=>{
     if(event.ctrlKey||event.shiftKey||Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
     const region=historyRegion(event);
-    if(region)upward(region,event.deltaY*(event.deltaMode===1?18:event.deltaMode===2?region.clientHeight:1));
+    if(region)upward(region,event.deltaY*(event.deltaMode===1?18:event.deltaMode===2?region.clientHeight:1),
+      event.deltaMode===WheelEvent.DOM_DELTA_PIXEL);
+    else if(event.isTrusted&&event.deltaY)cancelHistoryIntent();
   },{...listen,capture:true,passive:true});
   document.addEventListener('touchstart',event=>{touchY=event.touches[0]?.clientY??0},{...listen,capture:true,passive:true});
   document.addEventListener('touchmove',event=>{
     if(event.touches.length!==1)return;
     const y=event.touches[0].clientY,region=historyRegion(event);
     if(region)upward(region,touchY-y);
+    else if(event.isTrusted&&touchY!==y)cancelHistoryIntent();
     touchY=y;
   },{...listen,capture:true,passive:true});
   document.addEventListener('keydown',event=>{
@@ -5020,6 +5029,7 @@
     const region=historyRegion(event);
     const direction=['Home','PageUp','ArrowUp'].includes(event.key)?-1:1;
     if(region)upward(region,direction*(event.key.startsWith('Page')?region.clientHeight:event.key.startsWith('Arrow')?40:region.scrollHeight));
+    else if(event.isTrusted)cancelHistoryIntent();
   },{...listen,capture:true});
   document.addEventListener('scroll',event=>{
     if(!active||!continuous()||event.target!==scroller||!scroller||viewportRepair)return;

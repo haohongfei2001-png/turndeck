@@ -112,17 +112,23 @@ historyStore=(()=>{
       typeof item.question==='string'&&!!item.question.trim()&&
       typeof item.body==='string'&&!!item.body.trim()&&Number.isFinite(item.at)&&item.at>=0;
   }
-  const list=(scope,branch,resume)=>transaction(resume?stores:['index'],true,async({state,data,index,bodies})=>{
-    if(data.mode==='session')return {ok:true,mode:data.mode,historyEpoch:data.historyEpoch,items:[]};
-    let nonce=await read(state.get(scope));
-    if(!nonce){nonce=crypto.randomUUID();state.put(nonce,scope)}
-    // The bookmark and its manifest must describe the same snapshot.
-    const [items,body]=await Promise.all([read(index.getAll(range(scope,branch))),
-      resume&&read(bodies.get([scope,branch,resume.prompt]))]);
-    const row=resume&&items.find(r=>r.prompt===resume.prompt&&r.reply===resume.reply);
-    const item=row&&valid({...row,body})?{...metadata(row),body,at:row.at}:undefined;
-    return {ok:true,mode:data.mode,historyEpoch:stamp(data,nonce),items:items.map(metadata),item};
-  });
+  async function list(scope,branch,resume){
+    // Existing readers only need a shared snapshot. Only the very first
+    // reader of a scope competes for the lock that issues its capability.
+    const snapshot=write=>transaction(resume?stores:['index'],write,async({state,data,index,bodies})=>{
+      if(data.mode==='session')return {ok:true,mode:data.mode,historyEpoch:data.historyEpoch,items:[]};
+      let nonce=await read(state.get(scope));
+      if(!nonce&&!write)return null;
+      if(!nonce){nonce=crypto.randomUUID();state.put(nonce,scope)}
+      // The bookmark and its manifest must describe the same snapshot.
+      const [items,body]=await Promise.all([read(index.getAll(range(scope,branch))),
+        resume&&read(bodies.get([scope,branch,resume.prompt]))]);
+      const row=resume&&items.find(r=>r.prompt===resume.prompt&&r.reply===resume.reply);
+      const item=row&&valid({...row,body})?{...metadata(row),body,at:row.at}:undefined;
+      return {ok:true,mode:data.mode,historyEpoch:stamp(data,nonce),items:items.map(metadata),item};
+    });
+    return await snapshot(false)??snapshot(true);
+  }
   async function authorised({state,data},m){
     if(data.mode==='session')return false;
     const nonce=await read(state.get(m.scope));
@@ -180,15 +186,28 @@ historyStore=(()=>{
       if(!await authorised(ctx,m))return error('stale');
       const {state,data,index,bodies}=ctx;
       const prior=await Promise.all(keys.map(key=>read(index.get(key))));
+      // A matching manifest does not prove the body survived. Inspect only
+      // confirmed remounts and retransmits, never all historical answers.
+      const existing=await Promise.all(items.map((item,i)=>{
+        const old=prior[i];
+        if(old?.version===item.version&&(item.verifyOnly||old.at===item.at))return read(bodies.get(keys[i]));
+      }));
       const encoder=new TextEncoder(),updates=[];
       let size=0;
       for(let i=0;i<items.length;i++){
         const item=items[i],old=prior[i],key=keys[i];
         const same=old&&old.version===item.version&&old.reply===item.reply&&old.question===item.question;
+        if(item.verifyOnly){
+          // Never undo eviction or a newer branch. A repair preserves the
+          // original timestamp, links, byte count and recency.
+          if(same&&existing[i]!==item.body)bodies.put(item.body,key);
+          continue;
+        }
         if(old&&(old.at>item.at||old.at===item.at&&!same))continue;
         const row=metadata(item);
         if(old?.question===item.question)row.prev??=old.prev;
         if(same)row.next??=old.next;
+        if(same&&old.at===item.at&&row.prev===old.prev&&row.next===old.next&&existing[i]===item.body)continue;
         // Logical UTF-8 bytes of serialized metadata, key and structured body.
         const bytes=encoder.encode(JSON.stringify([key,row])).length+encoder.encode(item.body).length;
         size+=bytes;

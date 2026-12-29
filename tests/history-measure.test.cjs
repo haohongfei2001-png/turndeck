@@ -1,0 +1,120 @@
+// node --test tests/history-measure.test.cjs
+// Synthetic timestamps only. These tests exercise the scorer, not Turndeck.
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {calibrateTargets,measure,matchInputs}=require('./history-pace.cjs');
+const {report,trace}=require('./history-burst.cjs');
+
+const wheel=(at,dy,target=1)=>({kind:'wheel',at,dy,y:400,target});
+const pick=(at,target,y=target*54)=>({kind:'click',at,target,y});
+function replay(steps){
+  const events=steps.map(s=>({kind:s.kind,source:s.at+100,at:s.at+101,y:s.y,dy:s.dy,id:s.target}));
+  const frames=[{at:50,ready:1},{at:66,ready:1}];
+  for(const s of steps)for(const delta of [10,26])
+    frames.push({at:100+s.at+delta,ready:1,readable:s.kind==='click'?s.target:0,firstVisibleRow:s.target});
+  return {events,frames,pages:[],overlap:0,draftKept:true,sent:[],errors:[]};
+}
+test('504 turns: merged wheels preserve distance and all ten independent hits, fail event count',()=>{
+  const steps=[];
+  let at=0;
+  for(const sign of [-1,1]){
+    for(let left=31719;left>0;left-=162){
+      steps.push(wheel(at,sign*Math.min(162,left)));
+      at+=46;
+    }
+    for(const offset of [0,4,2,6,0]){
+      steps.push(pick(at,sign<0?1+offset:504-offset,sign<0?80+offset*54:730-offset*54));
+      at+=60;
+    }
+  }
+  const state=replay(steps);
+  assert.equal(measure(steps,state,false,2).ok,true);
+  state.events[50].dy=-324;
+  state.events.splice(51,1);
+  const row=measure(steps,state,false,2,true);
+  assert.deepEqual([row.expected,row.eventCount,row.events.length],[402,401,401]);
+  assert.deepEqual([row.distanceOK,row.coalescedWheels,row.inputsOK,row.ok],[true,1,false,false]);
+  assert.deepEqual(row.distances,[{planned:-31719,actual:-31719},{planned:31719,actual:31719}]);
+  assert.deepEqual(row.observed.filter(s=>s.kind==='click').map(s=>s.actual),[1,5,3,7,1,504,500,502,498,504]);
+  assert.deepEqual([row.wrong,row.replaced,row.clickP95],[0,0,26]);
+  assert.equal(row.observed.filter(s=>s.dispatch==null).length,2);
+  assert.equal(calibrateTargets(steps,state,504),false);
+});
+test('lost distance, extra input and a wrong recipient cannot pass either scorer',()=>{
+  const steps=[wheel(0,-162),wheel(92,-162),pick(184,1),pick(304,5)];
+  for(const mutate of [
+    e=>e.splice(0,1),e=>{e[1].dy=-161},e=>e.push(e.at(-1)),e=>{e[2].id=2}
+  ]){
+    const state=replay(steps);
+    mutate(state.events);
+    const pace=measure(steps,state,false,1),burst=report(false,1,steps,state);
+    for(const row of [pace,burst]){
+      assert.equal(row.ok,false);
+      assert.equal(row.coalescedWheels,0);
+      assert.equal(row.distanceOK,state.events[1].dy===-162);
+    }
+    assert.equal(burst.picks.at(-1).readableMs,26);
+  }
+});
+test('an identical later click cannot recover a dropped click or be counted twice',()=>{
+  const steps=[wheel(0,-162),pick(92,1),pick(212,1)];
+  const state=replay(steps);
+  state.events.splice(1,1);
+  const {byStep}=matchInputs(steps,state.events);
+  assert.equal(byStep.has(steps[1]),false);
+  assert.equal(byStep.get(steps[2]),state.events[1]);
+  assert.equal(measure(steps,state,false,1).wrong,1);
+  assert.deepEqual(report(false,1,steps,state).picks.map(p=>p.readableMs),[null,26]);
+});
+test('use visible reference rows, preserving the original physical trace',()=>{
+  const steps=trace({range:31719,row:54,first:30,y:400});
+  const state=replay(steps);
+  const before=steps.map(({at,y,dy})=>[at,y,dy]);
+  const stop=steps.findLastIndex(s=>s.dy<0);
+  for(const [i,s] of steps.entries())if(s.kind==='wheel'){
+    const [first,second]=state.frames.slice(2+2*i,4+2*i);
+    first.firstVisibleRow=504;
+    second.firstVisibleRow=i<=stop?Math.floor(490*(stop-i)/stop)+1:19;
+  }
+  assert.equal(calibrateTargets(steps,state,504),true);
+  assert.deepEqual(steps.map(({at,y,dy})=>[at,y,dy]),before);
+  assert.equal(steps[0].target,491);
+  assert.equal(steps[stop].target,1);
+  assert.deepEqual(steps.filter(s=>s.kind==='click').map(s=>s.target),[1,23,20,25]);
+  state.frames[3].firstVisibleRow=585;
+  assert.equal(calibrateTargets(steps,state,504),false);
+  state.frames.splice(2,2);
+  assert.equal(calibrateTargets(steps,state,504),false);
+});
+test('the second ready frame determines lead, including a late second frame',()=>{
+  const steps=[wheel(0,-162),pick(92,1)],state=replay(steps);
+  state.frames[1].at=101;
+  const row=measure(steps,state,false,1);
+  assert.deepEqual([row.minimumLead,row.late,row.ok],[-1,1,false]);
+  assert.equal(report(false,1,steps,state).late,1);
+});
+test('both proven frames must precede the scheduled and the physical reselection',()=>{
+  const steps=[wheel(0,-162),pick(92,1),pick(152,5)];
+  for(const [source,second] of [[246,246],[260,252]]){
+    const state=replay(steps);
+    state.events[2].source=source;
+    state.events[2].at=source+1;
+    state.frames[5].at=second;
+    const pace=measure(steps,state,false,2),burst=report(false,2,steps,state);
+    assert.equal(pace.replaced,1);
+    assert.equal(burst.picks[0].superseded,true);
+    assert.equal(burst.picks[1].readableMs,278-source);
+    assert.equal(pace.ok||burst.ok,false);
+  }
+});
+test('unrounded second-frame time enforces the 50 ms cutoff in both reports',()=>{
+  const steps=[wheel(0,-162),pick(92,1)],state=replay(steps);
+  for(const delay of [50,50.04]){
+    state.frames.at(-1).at=192+delay;
+    for(const row of [measure(steps,state,true,1),report(true,1,steps,state)]){
+      assert.equal(row.slow,delay>50?1:0);
+      assert.equal(row.ok,delay<=50);
+    }
+  }
+});

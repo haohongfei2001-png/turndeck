@@ -144,7 +144,7 @@ async function main(){
     assert.equal(restored.items.some(x=>'body' in x),false);
     const reads=await accesses();
     assert.equal(reads.length,1);
-    assert.ok(reads[0].index&&reads[0].bodies);
+    assert.deepEqual(reads[0],{mode:'readonly',index:true,bodies:true});
     assert.equal((await get(token,12,{version:'changed'})).item.body,'新回答');
     assert.equal((await put(token,{...row(14),prev:'p13',next:'p15'})).stored,1);
     assert.equal((await put(token,{...row(14),at:17})).stored,1);

@@ -189,7 +189,7 @@ module.exports=check=>{
     });
     await p.waitForFunction(n=>document.querySelectorAll('[data-td-answer]').length===n,count);
   }
-  for(const mode of ['burst','short','reverse','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
+  for(const mode of ['burst','short','reverse','leave','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
     const initial=mode==='short'?2:45,reader=mode.startsWith('reader');
     const several=mode==='burst'||mode==='short'||mode==='reader',exact=mode==='reader-exact';
     await p.addInitScript(initial=>document.addEventListener('DOMContentLoaded',()=>{
@@ -223,14 +223,21 @@ module.exports=check=>{
     await (reader?cards.first():cards.last()).click();await d.fill('翻阅不影响编辑');
     if(reader){await continuous(p,initial);await frame(p)}
     const region=reader?p.locator('#scroll'):nav;
-    await region.evaluate((n,pace)=>n.scrollTop=pace?n.clientHeight*1.65:0,mode==='pace');await frame(p);
+    await region.evaluate((n,pace)=>n.scrollTop=pace?n.clientHeight*1.65:0,mode==='pace'||mode==='cross');await frame(p);
     const box=await region.boundingBox();await p.mouse.move(box.x+box.width*.5,box.y+box.height*.4);
     const supplied=await region.evaluate((el,hold)=>{
       fixture.armed=true;fixture.hold=hold;
       const groups=el.querySelectorAll('[data-virtualized-turn]');
       return hold?groups[3].getBoundingClientRect().top-groups[0].getBoundingClientRect().top:0;
     },exact);
-    if(mode==='pace'){
+    if(mode==='cross'){
+      // The second packet both requests a page and crosses zero. Its
+      // unconsumed distance belongs to that page even if no third packet comes.
+      const top=await nav.evaluate(n=>n.scrollTop);
+      await p.mouse.wheel(0,-30);await p.mouse.wheel(0,-top-30);
+      await wait(()=>!!fixture.release);
+      assert.equal(await nav.evaluate(n=>n.scrollTop),0);
+    }else if(mode==='pace'){
       await p.mouse.wheel(0,-30);await p.mouse.wheel(0,-Math.round(box.height*.45));
       await wait(()=>!!fixture.release);
       assert.ok(await nav.evaluate(n=>n.scrollTop>n.clientHeight),'Fast input should prepare a batch more than one screen early');
@@ -241,6 +248,12 @@ module.exports=check=>{
       }else for(let i=0;i<3;i++)await p.mouse.wheel(0,-170);
       if(reader)await p.waitForFunction(target=>fixture.distance>=target-1,130+(exact?supplied:510));
       if(mode==='reverse')await p.mouse.wheel(0,110);
+      if(mode==='leave'){
+        // No pointerdown. A reverse gesture over the editor must still
+        // stop the late rail movement without canceling this page's load.
+        await d.evaluate(n=>n.addEventListener('wheel',e=>{if(e.isTrusted&&e.deltaY>0)fixture.left=true},{passive:true}));
+        await d.hover();await p.mouse.wheel(0,110);await wait(()=>fixture.left);
+      }
       if(mode==='pick')await cards.nth(1).click();
       if(mode==='limit'||mode==='reader-limit')await p.evaluate(()=>{
         const alert=document.createElement('div');alert.setAttribute('role','alert');
@@ -265,6 +278,13 @@ module.exports=check=>{
     await p.waitForTimeout(210);
     assert.deepEqual(await p.evaluate(()=>[fixture.requests,fixture.overlap]),[count,0]);
     assert.equal(await cards.count(),initial+3*count);
+    if(mode==='cross'||mode==='leave'){
+      const moved=await nav.evaluate(n=>{
+        const cards=n.querySelectorAll('.turn');
+        return cards[3].getBoundingClientRect().top-cards[0].getBoundingClientRect().top-n.scrollTop;
+      });
+      assert.ok(Math.abs(moved-(mode==='cross'?60:0))<2,'Incorrect residual movement: '+moved);
+    }
     assert.equal(await cards.first().innerText(),'问题 '+(31-3*count));
     const answers=p.locator('[data-td-answer]:visible .markdown');
     assert.equal(await answers.count(),reader?initial+3*count:1);

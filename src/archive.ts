@@ -187,6 +187,7 @@ namespace TurndeckArchive {
     let live:Turn[]=[],busy=false,chosen:Meta|undefined,choice=0,search:RegExp|undefined;
     let requested:{target:Meta;y:number;automatic:boolean}|undefined;
     const index=new Map<string,Meta>(),hot=new Map<string,Row>(),loads=new Map<string,Promise<Row|undefined>>();
+    const points=new Map<string,Promise<Row|undefined>>();
     const positions=new Map<string,{y:number;inner:[number,number,number][]}>();
     let pumping=false,collecting=false;
     const paused=new WeakSet<Element>(),prefetch=new Map<string,Meta>();
@@ -196,7 +197,9 @@ namespace TurndeckArchive {
     let memory=0,draw=0,timer=0,work=0;
     const seen=new Map<string,{turn:Turn;prev:string|null;next:string|null}>();
     const dirty=new Map<string,Turn>();
-    const outbox=new Map<string,Row>();
+    type Pending=Row & {verifyOnly?:boolean};
+    const outbox=new Map<string,Pending>(),checked=new Set<string>();
+    let retryWrite=0,retryList=0;
     const head=strip('prev',nav,m=>select(m,'prev'),prepare,focus),tail=strip('next',nav,m=>select(m,'next'),prepare,focus);
     function allowed(epoch=token){
       if(!access||epoch!==token)return false;
@@ -224,7 +227,7 @@ namespace TurndeckArchive {
         if(indexed&&!persistent)index.delete(id);
       }
     }
-    let windows=0,pointReads=0;
+    let windows=0;
     async function matches(m:Meta,row:Row|undefined){
       return row&&row.prompt===m.prompt&&row.reply===m.reply&&row.question===m.question&&
         row.version===m.version&&await fingerprint(row)===m.version?row:undefined;
@@ -238,7 +241,7 @@ namespace TurndeckArchive {
       let n=0;
       for(const [version,m] of prefetch){
         prefetch.delete(version);
-        if(!loads.has(version)&&hot.get(m.prompt)?.version!==version&&index.get(m.prompt)?.version===version)
+        if(!loads.has(version)&&!points.has(version)&&hot.get(m.prompt)?.version!==version&&index.get(m.prompt)?.version===version)
           batches[n++%count].push(m);
         if(n===count*12)break;
       }
@@ -247,19 +250,20 @@ namespace TurndeckArchive {
     function prefetchGroup(group:Meta[]){
       const epoch=token,[first,...rest]=group;
       windows++;
-      const batch=request('get',{...ref(first),near:rest.map(ref)}).then(async result=>{
-        if(!result?.ok||epoch!==token)return;
-        const rows=new Map(result.rows?.map(r=>[r.prompt,r]));
-        const checked=await Promise.all(group.map(m=>matches(m,rows.get(m.prompt))));
-        if(!allowed(epoch))return;
-        for(const row of checked)if(row&&index.get(row.prompt)?.version===row.version)putHot(row);
-        return checked;
-      }).catch(()=>undefined).finally(()=>{
+      const batch=request('get',{...ref(first),near:rest.map(ref)}).then(result=>
+        result?.ok&&epoch===token?new Map(result.rows?.map(r=>[r.prompt,r])):undefined);
+      const reads=group.map(m=>{
+        // Publish each verified row without waiting for its neighbours.
+        const read=batch.then(rows=>matches(m,rows?.get(m.prompt))).then(row=>{
+          if(!row||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
+          putHot(row);return row;
+        }).catch(()=>undefined).finally(()=>{if(epoch===token)loads.delete(m.version)});
+        loads.set(m.version,read);return read;
+      });
+      void Promise.all(reads).then(()=>{
         if(epoch!==token)return;
-        for(const m of group)loads.delete(m.version);
         windows--;pump();
       });
-      group.forEach((m,i)=>loads.set(m.version,batch.then(rows=>rows?.[i])));
     }
     function prepare(m:Meta){
       if(!persistent||hot.get(m.prompt)?.version===m.version||loads.has(m.version))return;
@@ -267,32 +271,39 @@ namespace TurndeckArchive {
     }
     function focus(m:Meta){
       if(!persistent||index.get(m.prompt)?.version!==m.version||hot.get(m.prompt)?.version===m.version)return;
-      if(!loads.has(m.version)&&pointReads<1){prefetch.delete(m.version);void warm(m)}
+      if(!loads.has(m.version)&&!points.size){prefetch.delete(m.version);void warm(m)}
     }
     function warm(m:Meta):Promise<Row|undefined>{
       const found=hot.get(m.prompt);
       if(found?.version===m.version)return Promise.resolve(found);
       if(!persistent)return Promise.resolve(undefined);
-      const existing=loads.get(m.version),epoch=token;
-      // Oversized rows are skipped by the viewport budget. A deliberate
-      // selection can still read that one row at its full size.
-      if(existing)return existing.then(row=>{
-        if(row||requested?.target!==m||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return row;
-        return pointRead(m);
+      const existing=loads.get(m.version),epoch=token,stamp=choice;
+      // Give an in-flight viewport one frame to finish. Only a still-current
+      // click can bypass it. No timer or extra read for hover or idle rows.
+      if(existing)return new Promise(resolve=>{
+        let started=false;
+        const demand=()=>{
+          if(started)return;
+          started=true;
+          if(stamp!==choice||requested?.target!==m||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)
+            return resolve(undefined);
+          void pointRead(m).then(resolve);
+        };
+        const timer=window.setTimeout(demand,16);
+        void existing.then(row=>{clearTimeout(timer);if(row)resolve(row);else demand()});
       });
       return pointRead(m);
     }
     function pointRead(m:Meta):Promise<Row|undefined>{
-      const current=loads.get(m.version);
+      const current=points.get(m.version);
       if(current)return current;
-      pointReads++;
       const epoch=token;
       const req=request('get',{...ref(m),preview:true}).then(async value=>{
         const row=await matches(m,value?.item);
         if(!row||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
         putHot(row);return row;
-      }).catch(()=>undefined).finally(()=>{if(epoch===token){loads.delete(m.version);pointReads--;pump()}});
-      loads.set(m.version,req);return req;
+      }).catch(()=>undefined).finally(()=>{if(epoch===token){points.delete(m.version);pump()}});
+      points.set(m.version,req);return req;
     }
     function layout(){
       if(!chosen)return;
@@ -482,16 +493,33 @@ namespace TurndeckArchive {
       access=undefined;memory=0;historyEpoch='';persistent=indexed=false;notice.hidden=true;
       head.set([]);tail.set([]);seen.clear();dirty.clear();hot.clear();index.clear();loads.clear();positions.clear();outbox.clear();
       live=[];search=undefined;notice.textContent='';
-      lastScroll=lastAt=lookahead=windows=pointReads=0;prefetch.clear();pumping=collecting=false;
+      clearTimeout(retryWrite);clearTimeout(retryList);retryWrite=retryList=0;
+      lastScroll=lastAt=lookahead=windows=0;prefetch.clear();points.clear();checked.clear();pumping=collecting=false;
     }
-    function flush(){
-      if(pumping||!persistent||!outbox.size||!allowed())return;
+    const transient=(result?:Result)=>!result||result.error==='storage';
+    function flush(attempt=0){
+      if(pumping||retryWrite||!persistent||!outbox.size||!allowed())return;
       pumping=true;
-      const epoch=token,items=Array.from(outbox.values()).slice(0,32);
-      for(const item of items)outbox.delete(item.prompt);
+      const epoch=token,items:Pending[]=[];
+      let chars=0;
+      for(const item of outbox.values()){
+        if(items.length&&(items.length>=32||chars+item.body.length>512*1024))break;
+        items.push(item);chars+=item.body.length;
+      }
       void request('put',{items}).then(result=>{
         if(epoch!==token)return;
         pumping=false;
+        if(transient(result)&&attempt<2&&allowed(epoch)){
+          retryWrite=window.setTimeout(()=>{retryWrite=0;flush(attempt+1)},attempt?320:60);
+          return;
+        }
+        // A callback acknowledges only its own immutable snapshot. A newer
+        // answer queued while the transaction was open must still be sent.
+        for(const item of items)if(outbox.get(item.prompt)===item){
+          outbox.delete(item.prompt);
+          if(result?.ok)checked.add(item.version);
+        }
+        if(result?.error==='stale'||result?.error==='denied'){outbox.clear();persistent=false;return}
         if(!result?.ok&&result?.error!=='stale')message(result?.error==='quota');
         flush();
       });
@@ -527,11 +555,14 @@ namespace TurndeckArchive {
         // an amended answer across that boundary.
         if(prior?.question===row.question)meta.prev??=prior.prev;
         if(prior?.version===row.version)meta.next??=prior.next;
-        if(prior?.version!==row.version||prior.prev!==meta.prev||prior.next!==meta.next){
+        const changed=prior?.version!==row.version||prior.prev!==meta.prev||prior.next!==meta.next;
+        if(changed){
           update=true;index.set(row.prompt,meta);
-          if((!indexed||persistent)&&!paused.has(current.turn.assistant!)&&
-             !cleared.get(access!.scope)?.has(JSON.stringify([row.prompt,row.reply])))outbox.set(row.prompt,{...row,...meta});
         }
+        if((changed||persistent&&!checked.has(row.version)&&!outbox.has(row.prompt))&&
+           (!indexed||persistent)&&!paused.has(current.turn.assistant!)&&
+           !cleared.get(access!.scope)?.has(JSON.stringify([row.prompt,row.reply])))
+          outbox.set(row.prompt,{...row,...meta,verifyOnly:!changed});
         putHot({...row,...meta});
       }
       if(update&&index.size>live.length)rebuild();
@@ -549,8 +580,12 @@ namespace TurndeckArchive {
         const epoch=token;
         const place=h.resume();
         const resume=place&&{prompt:place.prompt,reply:place.reply};
-        void request('index',{resume}).then(async result=>{
+        const open=(attempt:number):void=>{void request('index',{resume}).then(async result=>{
           if(!allowed(epoch))return;
+          if(transient(result)&&attempt<2){
+            retryList=window.setTimeout(()=>{retryList=0;open(attempt+1)},attempt?320:60);
+            return;
+          }
           indexed=true;
           persistent=!!(result?.ok&&result.historyEpoch&&['limited','forever'].includes(result.mode||''));
           if(!persistent){outbox.clear();return}
@@ -562,8 +597,7 @@ namespace TurndeckArchive {
               recent.prev??=m.prev;
               if(recent.version===m.version)recent.next??=m.next;
               const pending=outbox.get(m.prompt);
-              if(pending&&recent.version===m.version&&recent.prev===m.prev&&recent.next===m.next)outbox.delete(m.prompt);
-              else if(pending)Object.assign(pending,recent);
+              if(pending)Object.assign(pending,recent,{verifyOnly:recent.version===m.version&&recent.prev===m.prev&&recent.next===m.next});
             }
           }
           if(resume&&result?.item){
@@ -573,7 +607,8 @@ namespace TurndeckArchive {
             if(row&&index.get(row.prompt)?.version===row.version)putHot(row);
           }
           rebuild();flush();
-        });
+        })};
+        open(0);
       }
       const prior=live,wasBusy=busy;
       live=turns;busy=generating;
