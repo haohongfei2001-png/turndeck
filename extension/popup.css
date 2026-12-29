@@ -140,7 +140,8 @@ body:not([data-state=split]) #next:hover,#clear:enabled:hover {opacity:.85}
 #eraseChat {margin:9px 0 0 -7px; color:var(--sub); font-size:13px; text-align:left}
 #eraseChat:hover {color:var(--red)}
 #confirm p {margin:8px 0}
-#confirm input {width:18px; height:18px; accent-color:var(--ink)}
+#confirm .row {overflow-wrap:anywhere}
+#confirm input {flex:none; width:18px; height:18px; accent-color:var(--ink)}
 #clear {width:100%; background:var(--red); margin-top:7px}
 @keyframes wait {to {transform:rotate(360deg)}}
 @keyframes arrive {from {opacity:.4; transform:scale(.75)}}

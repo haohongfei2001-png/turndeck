@@ -111,6 +111,15 @@
     <label class="row"><span data-en="Unsent drafts">未发草稿</span><small id="saveHint"></small><input id="save" name="enabled" type="checkbox" role="switch" aria-describedby="retention policy" disabled></label>
     <label class="row"><span data-en="Reading positions">阅读位置</span><small id="readingHint"></small><input id="reading" name="rememberReading" type="checkbox" role="switch" aria-describedby="readingHelp" disabled></label>
     <p hidden id="retained" data-en="Existing copies expire as scheduled. You can clear them separately.">关闭保存后，已有副本仍按原期限保留，可单独清除。</p>
+    <button class="row" id="historySettings" aria-haspopup="dialog" disabled hidden>
+      <span data-en="Questions and answers">已发问答</span>
+      <small id="historyHint"></small>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+    </button>
+    <div class="advice" id="historyFailure" hidden>
+      <p id="historyError" role="alert"></p>
+      <button id="historyRetry" aria-describedby="historyError" data-en="Read again">重新读取</button>
+    </div>
   </section>
   <footer>
     <div class="heading">
@@ -131,6 +140,7 @@
       <p id="retention">普通对话的草稿可含文字和引文，从上次编辑起保留 7 天。附件只记数量，重新打开后需补选。</p>
       <p id="policy">关闭后，新稿和修改后的草稿只留在本页。修改旧稿会移除旧副本，其余按原期限保留。重新开启只保存之后新建的稿。</p>
       <p id="readingHelp">普通对话的阅读位置保留 30 天。关闭后停止保存与恢复，已有记录按原期限过期。</p>
+      <p data-en="Questions and answers are saved separately, only if you choose. Shared or temporary chats, guest sessions and private windows are excluded. Browser data removal, extension removal or device storage limits can affect local copies.">已发问答单独选择是否保存。共享对话、临时对话、访客和隐私窗口不保存问答。清理浏览器数据、卸载扩展或设备存储限制都可能影响本机副本。</p>
       <h3 data-en="Reconnecting, updating or removing">接不上网页、更新或卸载</h3>
       <p id="recover">先另存重要草稿、引文和附件。确认扩展已启用并可在 chatgpt.com 运行，再刷新原页面。更新时在原目录替换文件，重新加载同一扩展。停用或卸载请到浏览器的扩展管理页，卸载后本机副本将无法取回。</p>
       <p id="version"></p>
@@ -149,7 +159,28 @@
       <p id="scope">在 ChatGPT 删除对话后，本机副本可能仍在。清除范围包括此浏览器配置中所有账号，网页对话、当前打开的草稿和扩展偏好都会保留。</p>
       <label><input id="eraseDrafts" type="checkbox"><span data-en="Unsent draft copies">未发草稿副本</span></label>
       <label><input id="eraseReading" type="checkbox"><span data-en="Saved reading positions">阅读位置记录</span></label>
+      <label id="historyChoice" hidden><input id="eraseHistory" type="checkbox"><span data-en="Saved questions and answers">已发问答副本</span></label>
       <p id="warning">清除后无法撤销。已打开页面会暂停保存已清除的内容，刷新前请另存重要草稿。</p>
+    </div>
+    <div id="copies" hidden>
+      <p data-en="For verified private chats across all accounts in this browser profile. Copies include questions and answers, without original attachments.">仅保存此浏览器配置下各账号中可核实的私人问答正文，不含附件原件。</p>
+      <div class="seg" role="radiogroup" aria-labelledby="dialogTitle" aria-describedby="historyEffect">
+        <label><input type="radio" name="retentionMode" value="session"><span data-en="This session">仅本次使用</span></label>
+        <label><input type="radio" name="retentionMode" value="limited"><span data-en="Limited">限额保存</span></label>
+        <label><input type="radio" name="retentionMode" value="forever"><span data-en="Keep long term">长期保留</span></label>
+      </div>
+      <label id="quotaRow" hidden>
+        <span data-en="Storage limit">容量上限</span>
+        <select id="historyQuota">
+          <option value="64">64 MiB</option>
+          <option value="128">128 MiB</option>
+          <option value="256">256 MiB</option>
+          <option value="512">512 MiB</option>
+          <option value="1024">1 GiB</option>
+        </select>
+      </label>
+      <p id="historyUsage"></p>
+      <p id="historyEffect" aria-live="polite"></p>
     </div>
     <p id="restore" hidden>重置打开方式、默认排版和草稿上限，回车键改为发送。提醒、本机保存、各对话的单独调整和已有草稿都会保留。</p>
     <div id="report" hidden>

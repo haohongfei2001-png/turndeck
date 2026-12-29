@@ -145,6 +145,132 @@ module.exports=check=>{
       }
     });
   }
+  check('I157-history-stationary-release',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      list.replaceChildren();
+      for(let n=1;n<=40;n++){append('user','问题 '+n);append('assistant','回答 '+n)}
+    },{once:true}));
+    await open();const nav=r.locator('nav'),cards=nav.locator('.turn');
+    await cards.last().click();await d.fill('原稿');
+    const point=await nav.evaluate(n=>{
+      n.scrollTop=0;
+      const [a,b]=n.querySelectorAll('.turn'),box=a.getBoundingClientRect();
+      return {x:box.right-25,y:box.top+box.height/2,row:b.getBoundingClientRect().top-box.top};
+    });
+    await p.mouse.move(point.x,point.y);
+    for(const [drag,distance] of [[true,point.row],[false,3*point.row],[false,2*point.row+26],[false,point.row]]){
+      await cards.last().click();
+      await p.mouse.move(point.x,point.y);
+      await nav.evaluate((n,h)=>n.scrollTop=h,distance+1);await frame(p);
+      await nav.evaluate(el=>el.addEventListener('wheel',()=>fixture.wheel=true,{once:true,passive:true}));
+      await p.mouse.wheel(0,-1);
+      await p.waitForFunction(()=>{if(fixture.wheel){fixture.wheel=false;return true}});
+      await p.mouse.down();
+      if(drag)await p.mouse.move(point.x-6,point.y);
+      await nav.evaluate(n=>n.scrollTop=0);
+      await p.mouse.up();await frame(p);
+      assert.equal(await p.locator('[data-td-answer] .markdown').innerText(),drag?'回答 40':'回答 1');
+      assert.equal(await d.inputValue(),'原稿');assert.deepEqual(await sent(),[]);
+      await p.mouse.move(point.x,point.y);
+    }
+  });
+  // Delay the first batch until the subsequent input has actually arrived.
+  // Extra upward motion at zero should survive that wait, but a single
+  // probe, reverse gesture or explicit selection never walks the thread.
+  async function continuous(p,count){
+    const ctx=p.context(),worker=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
+    // The integration router blocks non-fixture pages. Deliver the same
+    // options event from the installed worker to this disposable tab only.
+    await p.bringToFront();
+    await worker.evaluate(async()=>{
+      const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
+      await chrome.tabs.sendMessage(tab.id,{op:'reader-options',mode:'continuous',draftLimit:3,
+        rememberReading:true,enter:'send',width:'standard',scale:100});
+    });
+    await p.waitForFunction(n=>document.querySelectorAll('[data-td-answer]').length===n,count);
+  }
+  for(const mode of ['burst','short','reverse','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
+    const initial=mode==='short'?2:45,reader=mode.startsWith('reader');
+    const several=mode==='burst'||mode==='short'||mode==='reader',exact=mode==='reader-exact';
+    await p.addInitScript(initial=>document.addEventListener('DOMContentLoaded',()=>{
+      const host=document.querySelector('#scroll'),older=[];
+      list.replaceChildren();
+      for(let i=1;i<=initial+30;i++){append('user','问题 '+i);append('assistant','回答 '+i)}
+      const nodes=Array.from(list.children);
+      for(let i=0;i<nodes.length;i+=2){
+        const g=document.createElement('div');g.dataset.virtualizedTurn='';
+        g.append(nodes[i],nodes[i+1]);older.push(g);
+      }
+      list.append(...older.splice(-initial));
+      fixture.requests=0;fixture.overlap=0;fixture.distance=0;
+      host.addEventListener('wheel',event=>{
+        if(event.isTrusted&&fixture.armed)fixture.distance-=event.deltaY;
+      },{passive:true,capture:true});
+      host.addEventListener('scroll',()=>{
+        if(host.scrollTop||!fixture.armed)return;
+        fixture.requests++;
+        if(fixture.release){fixture.overlap++;return}
+        fixture.release=()=>{
+          fixture.release=null;list.prepend(...older.splice(-3));
+          if(!older.length)list.dataset.virtualizedTurnsAbove='false';
+        };
+        if(fixture.requests>1&&!fixture.hold)setTimeout(fixture.release,55);
+      });
+    },{once:true}),initial);
+    await open();const nav=r.locator('nav'),cards=nav.locator('.turn');
+    // Start continuous reading at the first loaded answer. A setting
+    // change intentionally preserves the currently selected question.
+    await (reader?cards.first():cards.last()).click();await d.fill('翻阅不影响编辑');
+    if(reader){await continuous(p,initial);await frame(p)}
+    const region=reader?p.locator('#scroll'):nav;
+    await region.evaluate((n,pace)=>n.scrollTop=pace?n.clientHeight*1.65:0,mode==='pace');await frame(p);
+    const box=await region.boundingBox();await p.mouse.move(box.x+box.width*.5,box.y+box.height*.4);
+    const supplied=await region.evaluate((el,hold)=>{
+      fixture.armed=true;fixture.hold=hold;
+      const groups=el.querySelectorAll('[data-virtualized-turn]');
+      return hold?groups[3].getBoundingClientRect().top-groups[0].getBoundingClientRect().top:0;
+    },exact);
+    if(mode==='pace'){
+      await p.mouse.wheel(0,-30);await p.mouse.wheel(0,-Math.round(box.height*.45));
+      await wait(()=>!!fixture.release);
+      assert.ok(await nav.evaluate(n=>n.scrollTop>n.clientHeight),'Fast input should prepare a batch more than one screen early');
+    }else{
+      await p.mouse.wheel(0,-130);await wait(()=>!!fixture.release);
+      if(exact){
+        assert.ok(supplied>0);await p.mouse.wheel(0,-supplied);
+      }else for(let i=0;i<3;i++)await p.mouse.wheel(0,-170);
+      if(reader)await p.waitForFunction(target=>fixture.distance>=target-1,130+(exact?supplied:510));
+      if(mode==='reverse')await p.mouse.wheel(0,110);
+      if(mode==='pick')await cards.nth(1).click();
+      if(mode==='limit'||mode==='reader-limit')await p.evaluate(()=>{
+        const alert=document.createElement('div');alert.setAttribute('role','alert');
+        alert.textContent='HTTP 429 · Too many requests';document.querySelector('main').append(alert);
+      });
+    }
+    await p.evaluate(()=>fixture.release());
+    if(exact){
+      // When the new page exactly consumes the extra wheel distance
+      // the native request at zero must still own the next input.
+      await wait(()=>fixture.requests===2);
+      await p.mouse.wheel(0,-25);
+      await p.waitForFunction(target=>fixture.distance>=target-1,130+supplied+25);
+      await frame(p);await p.evaluate(()=>fixture.release());
+    }
+    if(several)await wait(()=>fixture.requests>=3);
+    await p.waitForTimeout(470);
+    const count=await p.evaluate(()=>fixture.requests);
+    if(several){
+      assert.ok(count<10,'A finite burst cannot authorize crawling through every remaining page');
+    }else assert.equal(count,exact?2:1);
+    await p.waitForTimeout(210);
+    assert.deepEqual(await p.evaluate(()=>[fixture.requests,fixture.overlap]),[count,0]);
+    assert.equal(await cards.count(),initial+3*count);
+    assert.equal(await cards.first().innerText(),'问题 '+(31-3*count));
+    const answers=p.locator('[data-td-answer]:visible .markdown');
+    assert.equal(await answers.count(),reader?initial+3*count:1);
+    assert.equal(await answers.last().innerText(),'回答 '+(mode==='pick'?32:initial+30));
+    assert.equal(await d.inputValue(),'翻阅不影响编辑');assert.deepEqual(await sent(),[]);
+  });
   for(const mode of ['last','switch','twice'])check('I157-history-window-'+mode,async({p,r,d,open,sent})=>{
     // The shell keeps a moving range. The user is reading the LAST reply
     // when it is unloaded. No manual DOM rescue on the return gesture.
@@ -269,16 +395,7 @@ module.exports=check=>{
       fixture.head=first;
     },{once:true}));
     await open();await d.fill('连续阅读中');
-    const ctx=p.context(),worker=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
-    // The integration router blocks non-fixture pages. Deliver the same
-    // options event from the installed worker to this disposable tab only.
-    await p.bringToFront();
-    await worker.evaluate(async()=>{
-      const [tab]=await chrome.tabs.query({active:true,lastFocusedWindow:true});
-      await chrome.tabs.sendMessage(tab.id,{op:'reader-options',mode:'continuous',draftLimit:3,
-        rememberReading:true,enter:'send',width:'standard',scale:100});
-    });
-    await p.waitForFunction(()=>document.querySelectorAll('[data-td-answer]').length===2);
+    await continuous(p,2);
     await frame(p);
     const scroll=p.locator('#scroll');
     await scroll.evaluate(el=>el.scrollTop=0);await frame(p);

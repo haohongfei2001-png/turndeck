@@ -9,7 +9,7 @@
   if(document.documentElement.hasAttribute('data-td-active')) {
     document.documentElement.removeAttribute('data-td-active');
     document.documentElement.removeAttribute('data-td-wide');document.documentElement.style.removeProperty('--td-zoom');
-    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper']){
+    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper','archive']){
       const attr='data-td-'+name;
       document.querySelectorAll('['+attr+']').forEach(el=>el.removeAttribute(attr));
     }
@@ -21,8 +21,8 @@
   type Appearance={mode:'single'|'continuous';width:'standard'|'wide';scale:number};
   type ConversationPrefs=Partial<Appearance>&{noStore?:boolean;revision?:string};
   type ReaderOptions=Appearance&{draftLimit:number;rememberReading:boolean;enter:'send'|'newline';position:'last'|'latest'};
-  type ReaderMessage={op:string;from?:string;token?:string;scope?:string;category?:string;conversation?:ConversationPrefs;
-    patch?:ConversationPrefs&{reset?:boolean;clear?:string};nonce?:string;action?:string;prompt?:string;reply?:string;state?:string;
+  type ReaderMessage={op:string;reason?:string;from?:string;token?:string;scope?:string;category?:string;conversation?:ConversationPrefs;
+    patch?:ConversationPrefs&{reset?:boolean;clear?:string;includeHistory?:boolean};nonce?:string;action?:string;prompt?:string;reply?:string;state?:string;
     available?:boolean;title?:string;uid?:string;seen?:boolean;deferred?:boolean};
   type PolicyListener=(message:Policy&Partial<ReaderOptions>&ReaderMessage,
     sender:{id?:string;tab?:unknown;url?:string},respond:(reply:unknown)=>void)=>void;
@@ -127,7 +127,12 @@
     else html.style.setProperty('--td-zoom',String(appearance.scale/100));
   }
   function adapt(prefs:ConversationPrefs){
+    const storageChanged=!!prefs.noStore!==!!localPrefs.noStore;
     localPrefs=prefs;
+    if(storageChanged){
+      archive.pause(turns);archive.reset(false,true);
+      if(active)archive.refresh(turns,busy);
+    }
     persistDrafts=globalSave&&!prefs.noStore;
     if(prefs.noStore)resetReading();
     for(const d of drafts)describeRetention(d.input,d.pageOnly);
@@ -144,7 +149,7 @@
       }
     }
     appearance=next;
-    if(active){paintReading();show();restorePosition();keepLine()}
+    if(active){paintReading();show();restorePosition();keepLine();archive.layout()}
   }
   let editing:Draft|undefined;
   const currentDraft=()=>editing&&drafts.includes(editing)&&editing!==pending?editing:
@@ -330,7 +335,7 @@
     }
     return ranges;
   }
-  type Occurrence={id:string;part:'question'|'answer';at:number;range?:Range};
+  type Occurrence={id:string;saved?:TurndeckArchive.Meta;part:'question'|'answer';at:number;range?:Range};
   let foundHits:Occurrence[]=[],atMatch=-1,findTimer=0;
   function markAnswers(){
     CSS.highlights?.delete('turndeck-passage');
@@ -360,7 +365,7 @@
   function updateSearch(reset=false){
     clearTimeout(findTimer);findTimer=0;
     const term=searchTerm(),previous=reset?undefined:foundHits[atMatch];
-    foundHits=[];atMatch=-1;
+    foundHits=archive.hits(term??undefined,'prev');atMatch=-1;
     const seen=new Set<El[]>();
     for(const turn of turns){
       const item=rows.get(turn.id);
@@ -380,6 +385,7 @@
       item.row.classList.toggle('matched',before<foundHits.length);
       if(hits.length||item.hits.length){item.hits=hits;paintMatch(item)}
     }
+    foundHits.push(...archive.hits(term??undefined,'next'));
     if(previous)atMatch=foundHits.findIndex(m=>m.id===previous.id&&m.part===previous.part&&m.at===previous.at);
     empty.hidden=!term||foundHits.length>0;
     markAnswers();syncHistory();updateUnread();
@@ -767,6 +773,7 @@
     if(data.slot)clearedLease=false;
     draftSlot=data.slot;previewToken=data.token||'';recoveryEpoch=data.epoch;globalSave=data.enabled;adapt(data.conversation||{});
     if(data.places&&rememberReading)bookmarks=data.places;
+    if(active)archive.refresh(turns,busy);
   }
   async function offerGroups(){
     if(!writerAudience||writerAudience!==audience())return;
@@ -821,6 +828,15 @@
   const version=(t:Turn)=>t.replyId||'';
   function storePlace(){
     clearTimeout(placeTimer);placeTimer=0;
+    const saved=archive.place();
+    if(saved){
+      if(!rememberReading||localPrefs.noStore||!active||!scope||!draftSlot||!runtime?.sendMessage)return;
+      const record:Bookmark=[saved.prompt,saved.reply,saved.y,0,-1,0];
+      bookmarks=[record,...bookmarks.filter(b=>b[0]!==saved.prompt&&(b[2]||b[3]||b[6])).slice(0,24)];
+      try{runtime.sendMessage({op:'place',...recoveryId(),at:lastReadAt,place:record}).catch(()=>{})}catch{}
+      return;
+    }
+    if(archive.showing)return;
     const turn=turns.find(t=>t.id===selected);
     if(!rememberReading||localPrefs.noStore||!active||!turn||!scope||!draftSlot||!runtime?.sendMessage||!turn.replyId||!turn.promptId||key===route()&&identity(key)!==account)return;
     const place=positions.get(selected),a=place?.anchor;
@@ -883,7 +899,7 @@
     return false;
   }
   function rememberPosition(){
-    if(viewportRepair||resuming)return;
+    if(archive.showing||viewportRepair||resuming)return;
     // Detached / emptied scroll hosts report zero during a site remount.
     if(!main?.isConnected||!scroller?.isConnected||!selected||!active)return;
     if(continuous()&&appliedScroll!==scroller.scrollTop&&(!settling||settling.intent!==readingIntent||
@@ -1172,12 +1188,12 @@
     });
     clear.onclick=async event=>{
       if(!event.isTrusted||!home()||!box.isConnected||document.hidden)return;
-      if(!window.confirm(t('仅清除刚才这条对话在此浏览器中的全部草稿副本和阅读位置？其他对话不受影响。已打开的稿件仅保留在原页面。此操作无法撤销。',
-        'Clear all saved drafts and reading positions for just this chat? Other chats are unaffected. Open drafts stay on their pages only. This cannot be undone.')))return;
+      if(!window.confirm(t('仅清除刚才这条对话在此浏览器中的全部草稿副本、阅读位置和已发问答？其他对话不受影响。已打开的稿件仅保留在原页面。此操作无法撤销。',
+        'Clear all saved drafts, reading positions and saved answers for just this chat? Other chats are unaffected. Open drafts stay on their pages only. This cannot be undone.')))return;
       if(!home()||localOffer!==stop)return;
       clear.disabled=true;
       let ok=false;
-      try{ok=await runtime!.sendMessage({...request,op:'clear-local-copy'})===true}catch{}
+      try{ok=await runtime!.sendMessage({...request,op:'clear-local-copy',includeHistory:true})===true}catch{}
       if(localOffer!==stop)return;
       clear.remove();
       note.textContent=ok?t('已清除此条对话的本机副本。','Local copy cleared.'):
@@ -1247,6 +1263,14 @@
   }
   const retentionChanged:PolicyListener=(msg,sender)=>{
     if(disposed||sender.tab||sender.id!==extensionId)return;
+    if(msg?.op==='history-reset'){
+      if(!msg.scope||msg.scope===scope){
+        archive.pause(turns);
+        archive.reset(msg.reason==='clear',true);
+        if(active)archive.refresh(turns,busy);
+      }
+      return;
+    }
     if(msg?.op==='reader-options'){
       if('pauseUntil' in msg&&(msg.pauseUntil===-1||Number(msg.pauseUntil)>Date.now()))noticeBox.hidden=true;
       preferenceRequest++;applyOptions(msg);return;
@@ -1313,7 +1337,7 @@
       const state=toolbarState();
       ticket={state,revision:scopeEpoch,token:crypto.randomUUID()};
       const canSave=!!scope&&!privateTab&&!!(draftSlot||previewToken)&&!identifying;
-      respond({state,token:ticket.token,...appearance,canSave,canWide:(scroller?.clientWidth??0)>800,
+      respond({state,token:ticket.token,...appearance,canSave,canSaveHistory:canSave&&key.startsWith('/c/'),canWide:(scroller?.clientWidth??0)>800,
         custom:localPrefs.mode!==undefined||localPrefs.width!==undefined||localPrefs.scale!==undefined,
         draftCount:drafts.filter(d=>!d.row.hidden&&(d.input.value.trim()||d.quote||hasFiles(d))).length,
         noStore:!!localPrefs.noStore});return;
@@ -1326,14 +1350,14 @@
       respond({changed:false});return;
     }
     if(msg.patch){
-      const {clear,...patch}=msg.patch;
+      const {clear,includeHistory,...patch}=msg.patch;
       const same=()=>!disposed&&intent.revision===scopeEpoch&&key===route()&&identity(key)===account;
       if(!scope||privateTab||!(draftSlot||previewToken)){
         if(clear||'noStore' in patch||!same()){respond({changed:false});return}
         adapt(patch.reset?{}:{...localPrefs,...patch});respond({changed:true});return;
       }
       const context={...recoveryId(),previewToken};
-      const operation=clear?{op:'clear-local-copy',...context,category:clear,confirmed:true}:
+      const operation=clear?{op:'clear-local-copy',...context,category:clear,includeHistory:includeHistory===true,confirmed:true}:
         {op:'conversation',...context,patch};
       runtime!.sendMessage(operation).then(value=>{
         if(!same()||!value){respond({changed:false});return}
@@ -2040,42 +2064,125 @@
   const older=create('button','older',t('加载更早的问题','Load earlier questions'));
   older.hidden=true;nav.before(older);
   const historyButton=()=>TurndeckComposer.historyButton(main);
-  // A request is tied to one mounted prefix, not to a timer that walks the
-  // conversation. A second gesture can retry a stalled or expired page.
+  // One native request per verified head. Only additional, unconsumed
+  // movement can authorize the next request after a prepend.
   type HistoryLine={turn:Turn;top:number};
-  let earlier:{head:string;line?:HistoryLine;timer:number;touched?:boolean}|undefined;
+  type HistoryMotion={region:El;last:number;speed:number;remaining:number;covered:number;supplied?:number;heads:Set<string>};
+  let earlier:{head:string;line?:HistoryLine;timer:number;touched?:boolean;started:number;motion?:HistoryMotion}|undefined;
+  let historyMotion:HistoryMotion|undefined,historyLatency=110;
   let offscreen:{prompt:string;reply:string;question:string;place?:Place}|undefined;
   let tailProbe:{tail:string;until:number}|undefined;
   let browsingHistory=false;
-  let railIntent=0,readerIntent=0,touchY=0;
+  let railIntent=0,readerIntent=0,touchY=0,readerLead=0;
+  const historyOffset=new WeakMap<El,number>();
+  function cancelHistoryIntent(){
+    railIntent=readerIntent=0;historyMotion=undefined;
+  }
   function endEarlier(){
     clearTimeout(earlier?.timer);earlier=undefined;
   }
-  function requestEarlier(origin:'rail'|'answer'|'natural'|'button'){
+  function historyBlocked(root:El,button:El|null){
+    // A disabled or ambiguous history action must not be bypassed by
+    // probing the scroll host. Do not interpret text inside a reply.
+    if(!button&&all(TurndeckComposer.historySelector,root).some(b=>!b.closest(selector)&&visible(b)))return true;
+    if(root.matches('[aria-busy=true],[data-rate-limited=true],[data-history-loading=true]'))return true;
+    return all('[role=alert],[data-rate-limited=true]',root).some(el=>
+      !el.closest(selector)&&visible(el)&&(el.dataset.rateLimited==='true'||
+        /\b429\b|too many requests|rate limit|请求过于频繁|请求过多|操作过于频繁/i.test(el.textContent??'')));
+  }
+  function requestEarlier(origin:'rail'|'answer'|'natural'|'button'|'saved'){
     const box=scroller,head=turns[0];
     if(!active||!box||!main||earlier||resuming||viewportRepair||pending||nativeOpen||voice||
        document.hidden||!head?.promptId||head.ambiguous||!head.user.isConnected||!box.isConnected||
        key!==route()||account!==identity(key)||account==='conflict'||main!==conversation()||
        window.getSelection()?.isCollapsed===false||$('dialog[open],[aria-modal=true]')||!validReader())return;
     const button=historyButton();
-    if(button!==historyControl||(!button&&origin==='button'))return;
+    if(button!==historyControl||(!button&&origin==='button')||historyBlocked(main,button)){
+      cancelHistoryIntent();return;
+    }
     if(!button&&(!head.virtualized||head.user.closest('[data-virtualized-turns-above=false]')))return;
     const turn=turns[rows.get(selected)?.index??-1];
     if(!offscreen&&(!turn||turn.id!==selected||turn.ambiguous))return;
     const line=turn?.answers[0]&&{turn,top:turn.answers[0].getBoundingClientRect().top};
-    earlier={head:head.promptId,line,timer:window.setTimeout(endEarlier,2200)};
+    const motion=origin==='saved'||origin==='button'?undefined:historyMotion;
+    if(motion?.heads.has(head.promptId))return;
+    motion?.heads.add(head.promptId);
+    railIntent=readerIntent=0;
+    earlier={head:head.promptId,line,motion,started:performance.now(),
+      timer:window.setTimeout(()=>{endEarlier();cancelHistoryIntent()},2200)};
     if(button){
       button.click();
     }else if(origin!=='natural'){
       requestBoundary(turns,'start',true);
-      if(!viewportRepair)endEarlier();
+      if(!viewportRepair){endEarlier();cancelHistoryIntent()}
     }
   }
   function settleEarlier(next:Turn[]){
     const page=earlier;
     if(!page||!next.length||next[0].promptId===page.head)return;
     endEarlier();
-    if(next.some((t,i)=>i>0&&t.promptId===page.head&&!t.ambiguous))return page.line;
+    const at=next.findIndex(t=>t.promptId===page.head&&!t.ambiguous);
+    if(at<1){cancelHistoryIntent();return}
+    // A replaced answer or branch is not proof of a continuous page.
+    if(page.motion&&(!next[0].promptId||page.motion.heads.has(next[0].promptId)||
+       !turns.slice(0,next.length-at).every((old,i)=>old.promptId&&old.promptId===next[i+at].promptId&&
+         old.question===next[i+at].question&&old.replyId===next[i+at].replyId&&!old.ambiguous&&!next[i+at].ambiguous)))
+      cancelHistoryIntent();
+    return {page,at};
+  }
+  function nativeDistance(region:El){
+    // Saved questions can occupy many screens before the first web card.
+    // They are already readable, but are never a reason to delay the web.
+    if(region===nav&&nav.firstElementChild?.hasAttribute('data-saved-start')){
+      const first=rows.get(turns[0]?.id)?.card;
+      if(first)return nav.getBoundingClientRect().top-first.getBoundingClientRect().top;
+    }
+    return region.scrollTop;
+  }
+  function continueHistory(result:ReturnType<typeof settleEarlier>){
+    if(!result)return;
+    const {page,at}=result,motion=page.motion;
+    const elapsed=Math.min(1200,performance.now()-page.started);
+    historyLatency=.7*historyLatency+.3*elapsed;
+    if(!motion||motion!==historyMotion)return;
+    const region=motion.region,rail=region===nav;
+    if(!active||document.hidden||!region.clientHeight||(!rail&&region!==scroller))return;
+    const edge=(turn:Turn)=>rail?rows.get(turn.id)?.card:turn.answers[0];
+    const from=edge(turns[at]),to=edge(turns[0]);
+    if(!from||!to)return;
+    const supplied=from.getBoundingClientRect().top-to.getBoundingClientRect().top;
+    if(supplied<1)return;
+    motion.supplied=supplied;
+    // Spend the wheel distance the browser could not apply at zero. A
+    // short or sliding window may supply rows without growing scrollHeight.
+    // Motion over already readable saved cards must drive the web too.
+    // Never apply the same distance to the user's scroll position twice.
+    const covered=Math.min(motion.covered,supplied);
+    motion.covered-=covered;
+    const step=Math.min(motion.remaining,supplied-covered);
+    motion.remaining-=step;
+    if(step>0&&region.scrollTop>0){
+      // In continuous mode the reader is the site's own scroll host.
+      // Landing on zero already dispatches its boundary event.
+      if(!rail&&(!main||historyBlocked(main,historyButton()))){cancelHistoryIntent();return}
+      region.scrollTop-=step;
+      if(!rail){
+        settling=undefined;rememberPosition();
+        if(region.scrollTop<=0){
+          requestEarlier('natural');
+          return;
+        }
+      }
+    }
+    const head=turns[0];
+    if(motion.remaining+motion.covered<1)return;
+    // Let native size observers finish rebasing the old offset. Recheck
+    // intent and identity immediately afterwards, before another probe.
+    window.setTimeout(()=>{
+      if(motion!==historyMotion||earlier||head.promptId!==turns[0]?.promptId||
+         !region.clientHeight||!head.user.isConnected||(!rail&&!continuous()&&!offscreen))return;
+      requestEarlier(rail?'rail':'answer');
+    },0);
   }
   function restoreHistoryLine(line:HistoryLine|undefined){
     const box=scroller;
@@ -2098,10 +2205,11 @@
     const rail=region===nav;
     if(!rail&&!continuous()&&!offscreen)return;
     if(delta>0){
-      if(rail)railIntent=0;else readerIntent=0;
+      cancelHistoryIntent();
       const tail=turns.at(-1);
+      const suffix=rail&&nav.lastElementChild?.hasAttribute('data-saved-end')?(nav.lastElementChild as El).offsetHeight:0;
       if(lostTail&&!pending&&!viewportRepair&&!earlier&&tail?.promptId&&tail.virtualized&&
-         tail.user.isConnected&&!tail.ambiguous&&region.scrollTop+region.clientHeight+delta>=region.scrollHeight-1&&
+         tail.user.isConnected&&!tail.ambiguous&&region.scrollTop+region.clientHeight+delta>=region.scrollHeight-suffix-1&&
          (!tailProbe||tailProbe.tail!==tail.promptId||performance.now()>tailProbe.until)&&
          main===conversation()&&route()===key&&account===identity(key)&&!$('dialog[open],[aria-modal=true]')){
         requestBoundary(turns,'end',true);
@@ -2109,14 +2217,50 @@
       }
       return;
     }
+    const now=performance.now(),height=region.clientHeight;
+    if(!height)return;
+    if(!historyMotion||historyMotion.region!==region||(!earlier&&now-historyMotion.last>180))
+      historyMotion={region,last:0,speed:0,remaining:0,covered:0,heads:new Set()};
+    const motion=historyMotion,interval=now-motion.last;
+    if(motion.last&&interval<180){
+      const speed=-delta/Math.max(8,interval);
+      motion.speed=motion.speed ? .4*motion.speed+.6*speed : speed;
+    }else motion.speed=0;
+    motion.last=now;
+    // The compositor can already have applied this wheel delta, even
+    // before the scroll event. Charge only movement past the prior edge.
+    const y=Math.max(region.scrollTop,historyOffset.get(region)??0);
+    historyOffset.set(region,Math.max(0,y+delta));
+    const distance=nativeDistance(region)+y-region.scrollTop;
+    if(rail&&distance<y){
+      const inSaved=Math.min(y,-delta,Math.max(0,-distance-delta));
+      motion.covered+=inSaved;
+    }
+    if(earlier){
+      // The triggering gesture owns its first batch. Additional input
+      // that reaches an already exhausted boundary is not discarded.
+      earlier.motion=motion;
+      motion.heads.add(earlier.head);
+      motion.remaining+=Math.max(0,-delta-y);
+      return;
+    }
+    const row=rail?Math.max(1,region.scrollHeight/Math.max(1,region.childElementCount)):1;
+    // The measured host delay starts at the request. Also allow the
+    // next input interval and up to three paints for passive delivery,
+    // native scroll dispatch and mounting a readable pair.
+    const ahead=Math.ceil(motion.speed*(historyLatency+50+Math.min(60,interval))/row)*row;
+    // Composited wheel deltas can arrive after they already scrolled
+    // the rail. Re-arm prediction only once the reader has actually
+    // reached the new batch. Larger explicit movements still work.
+    const approach=motion.supplied&&distance+delta>=motion.supplied-1?0:ahead;
+    const lead=Math.max(Math.min(height*1.05,600),Math.min(height*3,approach));
     if(rail){
-      railIntent=performance.now()+350;
-      // Start before the last screen runs out. Do not consume the scroll.
-      if(nav.scrollTop+delta<=Math.min(nav.clientHeight*.65,480))requestEarlier('rail');
+      railIntent=now+350;
+      if(distance+delta<=lead)requestEarlier('rail');
     }else{
-      readerIntent=performance.now()+350;
-      // Leave normal scrollable movement to the host. Only bridge a wheel
-      // already at zero, where a browser cannot produce another scroll.
+      readerIntent=now+350;readerLead=lead;
+      // Let a native movement land before probing. At zero there is no
+      // scroll event, so the gesture itself must bridge that boundary.
       if(region.scrollTop<=0)requestEarlier('answer');
     }
   }
@@ -2151,6 +2295,7 @@
     older.hidden=!historyControl||(!query.value.trim()&&nav.scrollTop>2);
   }
   nav.addEventListener('scroll',()=>{
+    historyOffset.set(nav,nav.scrollTop);
     syncHistory();
     if(railIntent&&performance.now()<railIntent&&nav.scrollTop<=2){
       railIntent=0;requestEarlier('rail');
@@ -3694,9 +3839,68 @@
   }
 
   type Card = {
-    card:El; row:HTMLButtonElement; heading:El; expand:HTMLButtonElement;
+    card:El; row:HTMLButtonElement; heading:El; expand:HTMLButtonElement; activate:()=>void;
     index:number; question:string; hits:Span[]; preview?:Span; measured:number;
   };
+  // A compositor scroll can finish between a stationary mouse press and
+  // release. Chromium then delivers one trusted click to the common rail,
+  // not either button. Accept only the exact button under the release at
+  // a settled edge. Never synthesize a click, forward an action or infer
+  // a destination from the direction or the text.
+  let lastWheel=-Infinity;
+  let press:{id:number;x:number;y:number;at:number;down?:Card;up?:Card;epoch:number}|undefined;
+  const questionAt=(target:EventTarget|null)=>{
+    const row=target instanceof Element?target.closest<HTMLButtonElement>('button.turn:enabled'):null;
+    const item=row?.dataset.tdTurn?rows.get(row.dataset.tdTurn):undefined;
+    return item?.row===row?item:undefined;
+  };
+  let wheelFraction=0,wheelTop=-1;
+  nav.addEventListener('wheel',event=>{
+    if(!event.isTrusted||event.ctrlKey||event.shiftKey||Math.abs(event.deltaY)<=Math.abs(event.deltaX))return;
+    const previous=lastWheel;lastWheel=event.timeStamp;
+    // The compositor can otherwise hit-test a click before applying the
+    // last two wheel steps. Apply only this rail's pixel deltas in order.
+    // Preserve platform momentum, fractional motion and nested scrollers.
+    if(event.defaultPrevented||!event.cancelable||event.deltaMode!==WheelEvent.DOM_DELTA_PIXEL||
+       event.metaKey||event.altKey||!panelOpen||historyRegion(event)!==nav)return;
+    const max=nav.scrollHeight-nav.clientHeight;
+    if(max<=0)return;
+    event.preventDefault();
+    const top=nav.scrollTop;
+    if(top!==wheelTop||lastWheel-previous>160||wheelFraction*event.deltaY<0)wheelFraction=0;
+    const target=Math.max(0,Math.min(max,top+event.deltaY+wheelFraction));
+    nav.scrollTop=target;
+    wheelTop=nav.scrollTop;wheelFraction=target-wheelTop;
+  },{passive:false});
+  nav.addEventListener('pointerdown',event=>{
+    press=undefined;
+    if(!event.isTrusted||event.pointerType!=='mouse'||event.button!==0||event.timeStamp-lastWheel>110||
+       event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    const down=questionAt(event.target);
+    // The last composited step can span multiple rows or a gap between
+    // them. The original press must stay within the question rail itself.
+    if(down||event.target===nav)
+      press={id:event.pointerId,x:event.clientX,y:event.clientY,at:event.timeStamp,down,epoch:scopeEpoch};
+  });
+  nav.addEventListener('pointercancel',()=>{press=undefined});
+  nav.addEventListener('pointermove',e=>{
+    if(press&&(press.x!==e.clientX||press.y!==e.clientY))press=undefined;
+  });
+  nav.addEventListener('pointerup',e=>{
+    if(!press||!e.isTrusted||press.id!==e.pointerId||press.x!==e.clientX||press.y!==e.clientY||
+       e.timeStamp-press.at>90){press=undefined;return}
+    press.up=questionAt(e.target);
+  });
+  nav.addEventListener('click',event=>{
+    const point=press;press=undefined;
+    if(!point?.up||!event.isTrusted||event.target!==nav||event.button!==0||!event.detail||
+       event.timeStamp-point.at>110||!active||point.epoch!==scopeEpoch||!panelOpen||
+       point.down&&(!point.down.row.isConnected||point.down===point.up)||
+       nav.scrollTop>1&&nav.scrollHeight-nav.clientHeight-nav.scrollTop>1||
+       questionAt(shadow.elementFromPoint(point.x,point.y))!==point.up||
+       window.getSelection()?.isCollapsed===false||route()!==key||identity(key)!==account)return;
+    point.up.activate();
+  });
   function createCard(id:string,index:number):Card {
     const card=create('div','card');
     const row=create('button','turn');
@@ -3704,7 +3908,12 @@
     heading.id='prompt-'+(++nextCardId);
     row.type='button';row.dataset.tdTurn=id;row.dir='auto';
     row.append(heading);
-    row.onclick=()=>{
+    const activate=()=>{
+      if(archive.showing){
+        if(placeTimer)storePlace();
+        archive.dismiss();
+        if(id===selected)saveLater();
+      }
       const confirmed=id===selected&&pendingTarget&&'bookmark' in pendingTarget;
       pendingTarget=undefined;publishReading();
       if(confirmed)saveLater();
@@ -3722,7 +3931,8 @@
     expand.dataset.tdExpand='';expand.hidden=true;
     expand.setAttribute('aria-controls',heading.id);
     expand.setAttribute('aria-expanded','false');
-    const item:Card={index,row,heading,card,expand,question:'',hits:[],measured:0};
+    row.onclick=activate;
+    const item:Card={index,row,heading,card,expand,activate,question:'',hits:[],measured:0};
     expand.onmousedown=event=>{
       if(event.button===0&&item.hits.length&&shadow.activeElement===query)event.preventDefault();
     };
@@ -3904,7 +4114,7 @@
       syncMaterial(card,turns[i].user);
       if(prepend)prepend.append(card);
       else if(batch)batch.append(card);
-      else if(nav.children[i]!==card)nav.insertBefore(card,nav.children[i]||null);
+      else if(nav.children[i+archive.prefix]!==card)nav.insertBefore(card,nav.children[i+archive.prefix]||null);
       if(parts.question!==question) {
         resumeCard(card);parts.question=question;heading.textContent=question;parts.measured=0;remeasure=true;
         for(const j of [i-1,i+1]){
@@ -3915,7 +4125,7 @@
       if(batch&&turns.length>near*3&&i>=near&&Math.abs(i-origin)>near){
         card.classList.add('deferred');deferredCards.add(card);
       }
-      const current=String(id===selected&&!resuming);
+      const current=String(id===selected&&!resuming&&!archive.showing);
       if(row.getAttribute('aria-current')!==current)row.setAttribute('aria-current',current);
       card.classList.toggle('selected',id===selected&&!resuming);
       if(id===selected&&source.parentElement!==card)card.append(source);
@@ -3928,8 +4138,8 @@
         else row.removeAttribute('aria-description');
       }
     });
-    if(batch)nav.append(batch);
-    if(prepend)nav.prepend(prepend);
+    if(batch)nav.insertBefore(batch,archive.end);
+    if(prepend)nav.insertBefore(prepend,nav.children[archive.prefix]||null);
     const title=turns.find(x=>x.id===selected)?.question??'';
     if(pickText.textContent!==title)pickText.textContent=title;
     if(remeasure)measureCards();
@@ -3996,7 +4206,9 @@
   }
   function goToMatch(index:number){
     const hit=foundHits[index],item=hit&&rows.get(hit.id);
+    if(hit?.saved){atMatch=index;archive.find(hit.saved,hit.part==='answer');markAnswers();return}
     if(!item)return;
+    if(archive.showing)archive.dismiss();
     const answer=hit.part==='answer';
     if(answer&&!hit.range?.startContainer.isConnected){updateSearch();return}
     atMatch=index;
@@ -4161,6 +4373,8 @@
     if(match.id!==selected){rememberPosition();choose(match.id);revealSelected()}
   }
   function choose(id:string,record=true) {
+    if(archive.showing)archive.dismiss();
+    cancelHistoryIntent();
     offscreen=undefined;
     if(earlier)earlier.line=undefined;
     if(record)publishReading();
@@ -4389,7 +4603,7 @@
     }else{
       aside.removeAttribute('role');aside.removeAttribute('aria-modal');
     }
-    placeNeed();syncBottom();
+    placeNeed();syncBottom();if(archive.showing)archive.layout();
     pick.setAttribute('aria-expanded',String(panelOpen));
     restore.hidden=narrow||panelOpen;
     handle.hidden=narrow;
@@ -4606,6 +4820,7 @@
     document.addEventListener(event,e=>{
       if(!e.isTrusted)return;
       const rail=e.composedPath().includes(nav);
+      if(event==='pointerdown')cancelHistoryIntent();
       if(!rail||(!earlier&&!tailProbe)||event==='pointerdown')viewportRepair?.();
       if(earlier&&!rail&&scroller&&e.composedPath().includes(scroller)&&
          (event!=='wheel'||!continuous()||scroller.scrollTop>0||(e as WheelEvent).deltaY>0))
@@ -4637,11 +4852,13 @@
     if(region)upward(region,direction*(event.key.startsWith('Page')?region.clientHeight:event.key.startsWith('Arrow')?40:region.scrollHeight));
   },{...listen,capture:true});
   document.addEventListener('scroll',event=>{
-    if(active&&continuous()&&event.target===scroller&&scroller?.scrollTop===0&&
-        !viewportRepair&&performance.now()<readerIntent){
-      readerIntent=0;rememberPosition();requestEarlier('natural');
+    if(!active||!continuous()||event.target!==scroller||!scroller||viewportRepair)return;
+    historyOffset.set(scroller,scroller.scrollTop);
+    if(scroller.scrollTop<=readerLead&&performance.now()<readerIntent){
+      readerIntent=0;rememberPosition();requestEarlier(scroller.scrollTop===0?'natural':'answer');
     }
   },{...listen,capture:true,passive:true});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelHistoryIntent()},listen);
   async function identify(user:string,path:string,epoch:number){
     if(!user.startsWith('['))return;
     try{
@@ -4789,6 +5006,7 @@
     updateControls();
     syncNative();
     if(omitted)startPrefix();
+    archive.refresh(turns,busy);
 
   }
   // Print the verified native message nodes in place. Never copy the whole
@@ -4800,6 +5018,7 @@
   }
   function preparePrint(){
     endPrint();
+    if(archive.showing)return;
     if(!active||!main||!main.isConnected||route()!==key||identity(key)!==account)return;
     const view=turns.find(t=>t.id===selected);
     const live=collect(main),current=live.find(t=>t.id===selected);
@@ -4825,8 +5044,10 @@
   window.addEventListener('afterprint',endPrint,listen);
 
   function closeReader(focus:boolean) {
+    if(archive.showing&&placeTimer)storePlace();
+    archive.reset();press=undefined;lastWheel=-Infinity;
     stopResize?.();
-    endEarlier();railIntent=readerIntent=0;offscreen=tailProbe=undefined;browsingHistory=false;
+    endEarlier();cancelHistoryIntent();historyLatency=110;offscreen=tailProbe=undefined;browsingHistory=false;
     viewportRepair?.();publishReading();
     if(focus)pendingTarget=undefined;
     editedSize.disconnect();revealEdit=undefined;
@@ -4851,7 +5072,7 @@
     delete html.dataset.tdActive;delete html.dataset.tdWide;html.style.removeProperty('--td-zoom');
     for(const el of tagged) for(const name of ['document','classic','scroll','form','native','hidden','answer','shared'])el.removeAttribute('data-td-'+name);
     tagged.clear();
-    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper']){
+    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper','archive']){
       const attr='data-td-'+name;
       for(const el of all('['+attr+']'))el.removeAttribute(attr);
     }
@@ -5147,7 +5368,7 @@
         suspendReader();entry.hidden=true;return;
       }
       const touched=earlier?.touched;
-      const historyLine=settleEarlier(next);
+      const loadedPage=settleEarlier(next),historyLine=loadedPage?.page.line;
       // A reused outer wrapper can move to an older prompt. Transfer state
       // by the site's unique identity before the old ID can mean another row.
       const priorSelection=turns[rows.get(selected)?.index??-1];
@@ -5229,7 +5450,11 @@
       }
       restoreHistoryLine(historyLine);
       if(returning){restorePosition();keepLine()}
+      if(changes||stateChanged||archiveCheck){
+        archiveCheck=false;archive.refresh(turns,busy);
+      }
       resolveTarget();publishWhenReady();syncNative();
+      continueHistory(loadedPage);
       // A resize can suspend and reopen the reader with only a short
       // prefix. No previous tail is available for comparison in that case.
       // Each view gets one probe. A failed probe alone cannot trigger a retry.
@@ -5334,7 +5559,7 @@
   }
   const observer = new MutationObserver(records=>{
     if(disposed||!validReader())return;
-    if(key!==route()){schedule();return}
+    if(key!==route()){archive.reset();schedule();return}
     // A reused, initially unlabelled form can receive its owner just before
     // navigation. Bind that evidence now, while the old URL still applies.
     // Otherwise both the old question and its form look new on the next frame.
@@ -5349,6 +5574,12 @@
       if(!node)continue;
       if(earlier&&node.closest(selector))earlier.touched=true;
       const attr=record.attributeName;
+      if(active&&!archiveCheck&&boundaryChanged(record,node)){
+        archive.reset();archiveCheck=true;schedule();
+      }else if(active&&!busy&&(!attr||attr==='data-message-complete'||attr==='data-message-status')){
+        const section=node.closest(selector);
+        if(section)archive.invalidate(section);
+      }
       // A focused native editor already vetoes auto-open. A text edit
       // cannot change the transcript. Keep element and owner changes,
       // including rebuilt editors, chips and dictation controls observable.
@@ -5445,13 +5676,66 @@
     }
   });
   let watchedBody=document.body;
+  const branchControl='[data-branch-count]:not([data-branch-count="1"]),[data-testid="branch-switcher"],[data-testid="regenerate-response-previous"]';
+  const archiveKeys=[...audienceKeys,'data-user-id','data-workspace-id','data-theme-user-id','data-theme-account-id',
+    'data-logged-out','data-temporary-chat','data-active-branch-id','data-branch-id','data-branch-count','content'];
+  const identitySelector=[branchControl,'meta[name="user-id"]',...archiveKeys.filter(k=>k!=='content').map(k=>'['+k+']')].join(',');
+  function boundaryChanged(record:MutationRecord,node:Element){
+    const attr=record.attributeName;
+    if(attr==='data-testid')return node.matches(branchControl)||['branch-switcher','regenerate-response-previous'].includes(record.oldValue||'');
+    if(attr)return archiveKeys.includes(attr)&&(attr!=='content'||node.matches('meta[name="user-id"]'))&&record.oldValue!==node.getAttribute(attr);
+    if(record.type!=='childList'||node.closest(selector))return false;
+    for(const nodes of [record.addedNodes,record.removedNodes])for(const el of nodes){
+      if(el instanceof Element&&(el.matches(identitySelector)||el.querySelector(identitySelector)))return true;
+    }
+    return false;
+  }
+  let archiveCheck=false,archiveBox:El|undefined;
+  const archive=TurndeckArchive.create(nav,shadow,{
+    label:t,send:req=>runtime?.sendMessage(req),changed:scheduleFind,
+    access(){
+      if(!active||disposed||!main||!scroller?.isConnected||privateTab||!scope||localPrefs.noStore||
+         !(draftSlot||previewToken)||!account.startsWith('[')||!key.startsWith('/c/')||key!==route()||
+         writerAudience!=='personal'||identity(key)!==account||main!==conversation()||audience()!=='personal')return;
+      const ids=new Set([html,main,scroller,...main.querySelectorAll<El>('[data-active-branch-id],[data-branch-id]')]
+        .filter(el=>!el.closest(inactive)).flatMap(el=>[el.dataset.activeBranchId,el.dataset.branchId]).filter(Boolean));
+      if(ids.size>1||!ids.size&&(html.matches(branchControl)||main.matches(branchControl)||main.querySelector(branchControl)))return;
+      const id=ids.values().next().value;
+      return {...recoveryId(),scope,branch:id?'id:'+id:'conversation',previewToken};
+    },
+    cover(show){
+      archiveBox?.removeAttribute('data-td-archive');archiveBox=show?scroller??undefined:undefined;
+      archiveBox?.setAttribute('data-td-archive','');
+      rows.get(selected)?.row.setAttribute('aria-current',String(!show));
+    },
+    layout:()=>active&&scroller?{box:scroller.getBoundingClientRect(),scale:appearance.scale,wide:appearance.width==='wide'}:undefined,
+    resume(){
+      if(pendingTarget&&'bookmark' in pendingTarget&&rememberReading&&!linkedId()){
+        const [prompt,reply,y]=pendingTarget.bookmark;
+        return {prompt,reply,y};
+      }
+      if(offscreen)return {...offscreen,y:offscreen.place?.y??0};
+    },
+    remember:saveLater,
+    start(side){
+      cancelHistoryIntent();pendingTarget=undefined;publishReading();pauseFollow();
+      if(side==='prev')requestEarlier('saved');
+      else if(below(turns)&&!pending&&!document.hidden)requestBoundary(turns,'end',true);
+      if(narrow)setPanel(false);
+    },
+    live(m,y){
+      const turn=turns.find(x=>x.promptId===m.prompt);
+      if(!turn||turn.ambiguous||!active)return;
+      rememberFor(turn,{y,left:0});choose(turn.id,false);restorePosition();keepLine();
+    }
+  });
   function observePage(){
     observer.observe(watchedBody,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
-      attributeFilter:[...audienceKeys,'contenteditable','readonly','aria-readonly','inert','role','form','aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
+      attributeFilter:[...archiveKeys,'contenteditable','readonly','aria-readonly','inert','role','form','aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
         'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
         'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','data-virtualized-turns-below','data-talvt-turn-state','hidden','aria-hidden','style','class','data-conversation-id','data-conversation','data-load-earlier']});
     if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
-    observer.observe(html,{childList:true,attributes:true,attributeOldValue:true,attributeFilter:[...audienceKeys,'class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});
+    observer.observe(html,{childList:true,attributes:true,attributeOldValue:true,attributeFilter:[...archiveKeys,'class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});
   }
   observePage();
   // SPA history changes can arrive before (or without) a DOM mutation.
@@ -5518,6 +5802,7 @@
     return result==='ready'&&view.replyId?'done':'lost';
   }
   function actuallyReading(view:Turn){
+    if(archive.showing)return false;
     if(document.hidden||!document.hasFocus()||host.hasAttribute('data-covered')||navigationActive()||
       $('dialog[open],[aria-modal="true"]')||active&&(narrow&&panelOpen||!continuous()&&!reading(view)||!choices.hidden)||
       (shadow.activeElement instanceof HTMLTextAreaElement)||document.activeElement?.matches('textarea,input,[contenteditable="true"]'))return false;
@@ -5850,6 +6135,7 @@
   },1000):0;
   function dispose(){
     if(disposed)return;
+    archive.dispose();
     clearInterval(lifetime);
     detachActivity();clearTimeout(noticeClock);closeReader(false);disposed=true;checkRelease();readEpoch++;forgetRemoval();clearTimeout(sendNoticeTimer);
     clearTimeout(resizeTimer);observer.disconnect();workspaceSize.disconnect();composerSize.disconnect();panelSize.disconnect();writerSize.disconnect();live.abort();cancelAnimationFrame(refreshFrame);host.remove();

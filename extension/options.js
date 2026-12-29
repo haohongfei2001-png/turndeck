@@ -32,6 +32,7 @@ by('percent').title=by('percent').getAttribute('aria-label');
 by('autoNotify').closest('label').title=by('notificationHelp').textContent;
 const defaults={startMode:'last',position:'last',mode:'single',width:'standard',scale:100,enter:'send',draftLimit:3};
 let prefs,desktop=false,dirty=false,busy=false,pauseTimer,statusTimer,permissionRevision=0;
+let copies,readingCopies=false,savingCopies=false,copyRevision=0;
 const pending=[];
 function valid(data){
   return typeof data?.epoch==='string'&&typeof data.split==='boolean'&&
@@ -81,6 +82,7 @@ function render(){
     el.disabled=!view||pending.length>0;
   }
   for(const id of ['clear','reset','resume','allow'])by(id).disabled=!view||pending.length>0;
+  renderCopies();
   by('adjust').disabled=!view;
   if(!view){
     by('defaults').hidden=true;
@@ -125,13 +127,16 @@ async function apply(op='status',patch){
       if(op==='status')dirty=false;
       else {announce('');render()}
       const next=await request(msg);
-      if(!valid(next)||op==='clear'&&next.epoch===msg.epoch||
+      const clearCopies=op==='clear'&&(msg.category==='history'||msg.includeHistory);
+      if(!valid(next)||op==='clear'&&msg.category!=='history'&&next.epoch===msg.epoch||
+         clearCopies&&next.historyCleared!==true||
          msg.patch&&Object.entries(msg.patch).some(([key,value])=>next[key]!==value))throw Error();
       prefs=next;
       if(op!=='status')pending.shift();
       if(statusText.hasAttribute('data-error'))announce('');
       retry.hidden=true;
       render();
+      if(clearCopies||op==='status'&&by('historyFailure').hidden)void readCopies();
       if(op==='clear')announce(text('已清除所选数据。','Selected data cleared.'),'cleared');
       if(op==='preferences')announce(text('已保存','Saved'),'saved');
     }while(pending.length||dirty);
@@ -217,9 +222,9 @@ by('testAlert').onclick=async()=>{
   announce(text('页内提醒测试 · 未发送桌面通知','In-page alert test · No desktop notification sent'));
 };
 
-const drafts=by('eraseDrafts'),reading=by('eraseReading'),confirmButton=by('confirm');
+const drafts=by('eraseDrafts'),reading=by('eraseReading'),historyBox=by('eraseHistory'),confirmButton=by('confirm');
 function openDialog(panel,title,action){
-  for(const name of ['erase','restore','report'])by(name).hidden=name!==panel;
+  for(const name of ['erase','restore','report','copies'])by(name).hidden=name!==panel;
   by('dialogTitle').textContent=title;
   confirmButton.textContent=action;
   confirmButton.disabled=panel!=='restore';
@@ -227,15 +232,132 @@ function openDialog(panel,title,action){
   dialog.showModal();
 }
 by('cancel').onclick=()=>dialog.close();
-drafts.onchange=reading.onchange=()=>{confirmButton.disabled=!drafts.checked&&!reading.checked};
+drafts.onchange=reading.onchange=historyBox.onchange=()=>{confirmButton.disabled=!drafts.checked&&!reading.checked&&!historyBox.checked};
 by('clear').onclick=()=>{
-  const epoch=prefs.epoch;
-  drafts.checked=reading.checked=false;
+  const epoch=prefs.epoch,historyEpoch=copies?.historyEpoch;
+  drafts.checked=reading.checked=historyBox.checked=false;
+  by('historyChoice').hidden=!historyEpoch;
   openDialog('erase',text('清除本机数据？','Clear local data?'),text('清除所选','Clear selected'));
   confirmButton.onclick=()=>{
-    const category=drafts.checked&&reading.checked?'all':drafts.checked?'drafts':'reading';
+    if(!drafts.checked&&!reading.checked&&!historyBox.checked||historyBox.checked&&!historyEpoch)return;
+    const category=drafts.checked&&reading.checked?'all':drafts.checked?'drafts':reading.checked?'reading':'history';
+    const include=historyBox.checked?{historyEpoch,...(category!=='history'?{includeHistory:true}:{})}:{};
     dialog.close();
-    if(prefs)apply('clear',{epoch,category});
+    if(prefs)apply('clear',{epoch,category,...include});
+  };
+};
+
+// Saving answers is a separate opt-in. Draft recovery and bookmarks never
+// grant it. Loading usage must not delay the other settings or their retry.
+const copyButton=by('historySettings'),quota=by('historyQuota'),mib=1024**2;
+const modes=[...document.querySelectorAll('[name=retentionMode]')];
+function canSaveCopies(){
+  return prefs?.canSaveHistory===true&&!chrome.extension?.inIncognitoContext;
+}
+function isCopyStatus(data){
+  return data?.ok===true&&typeof data.historyEpoch==='string'&&!!data.historyEpoch&&
+    modes.some(el=>el.value===data.mode)&&Number.isSafeInteger(data.limit)&&data.limit>0&&
+    Number.isSafeInteger(data.used)&&data.used>=0&&Number.isSafeInteger(data.count)&&data.count>=0;
+}
+function amount(bytes){
+  const i=bytes>=1024*mib?3:bytes>=mib?2:bytes>=1024?1:0;
+  return +(bytes/(1024**i)).toFixed(1)+' '+['B','KiB','MiB','GiB'][i];
+}
+function renderCopies(){
+  const allowed=canSaveCopies();
+  if(!allowed){
+    copies=null;copyRevision++;readingCopies=false;
+    by('historyFailure').hidden=true;
+  }
+  copyButton.hidden=!allowed;
+  copyButton.disabled=!copies||readingCopies||savingCopies||!!pending.length;
+  if(readingCopies||savingCopies)by('clear').disabled=true;
+  by('historyRetry').disabled=!allowed||readingCopies||savingCopies||!!pending.length;
+  const label=copies&&modes.find(el=>el.value===copies.mode).nextElementSibling.textContent;
+  by('historyHint').textContent=!copies?'':label+(copies.mode==='limited'
+    ?' · '+amount(copies.used)+' / '+amount(copies.limit)
+    :copies.count?' · '+amount(copies.used):'');
+}
+function copyFailure(){
+  copies=null;
+  by('historyError').textContent=text('无法核实问答保存状态。重新读取只检查现状。','Could not verify saved answers. Read again only checks the current state.');
+  by('historyFailure').hidden=false;
+}
+async function readCopies(){
+  if(!canSaveCopies()||savingCopies)return;
+  const revision=++copyRevision;
+  readingCopies=true;render();
+  try{
+    const data=await request({op:'history',action:'status'});
+    if(revision!==copyRevision)return;
+    if(!isCopyStatus(data))throw Error();
+    copies=data;by('historyFailure').hidden=true;
+  }catch{if(revision===copyRevision)copyFailure()}
+  finally{
+    if(revision===copyRevision){readingCopies=false;render()}
+  }
+}
+by('historyRetry').onclick=()=>readCopies();
+async function configureCopies(before,mode,limit){
+  if(savingCopies||!canSaveCopies())return;
+  if(copies?.historyEpoch!==before.historyEpoch){copyFailure();render();return}
+  const revision=++copyRevision;
+  readingCopies=false;savingCopies=true;
+  announce('');render();
+  try{
+    const data=await request({op:'history',action:'configure',historyEpoch:before.historyEpoch,mode,limit,
+      confirmed:true,allowTrim:mode==='limited'&&before.used>limit});
+    if(revision!==copyRevision)return;
+    if(!isCopyStatus(data)||data.historyEpoch===before.historyEpoch||data.mode!==mode||
+       mode==='limited'&&data.limit!==limit)throw Error();
+    copies=data;
+    announce(text('已保存','Saved'),'saved');
+  }catch{if(revision===copyRevision)copyFailure()}
+  finally{
+    savingCopies=false;render();
+    if(revision===copyRevision&&document.activeElement===document.body)
+      (copies?copyButton:by('historyRetry')).focus({preventScroll:true});
+  }
+}
+copyButton.onclick=()=>{
+  const before=copies;
+  if(!before||copyButton.disabled)return;
+  const selected=()=>modes.find(el=>el.checked).value;
+  const limit=()=>selected()==='limited'?Number(quota.value)*mib:before.limit;
+  const effect=by('historyEffect');
+  const update=()=>{
+    const mode=selected(),limited=mode==='limited';
+    const shrink=limited&&before.used>limit();
+    by('quotaRow').hidden=!limited;
+    effect.toggleAttribute('data-warning',shrink);
+    effect.textContent=mode==='session'?
+      text('问答仅在本次使用。已有副本停止读取，仍保留在本机，可在「清除数据」中删除。',
+        'Use answers only for this session. Existing copies stay on this device but will not be read. Remove them under Clear data.'):
+      mode==='forever'?
+      text('Turndeck 不设容量上限，不按时间或容量删除。仍受浏览器和设备空间限制。',
+        'No Turndeck limit or automatic removal by age or size. Browser and device storage limits still apply.'):
+      shrink?
+      text('改为 '+amount(limit())+' 将从最久未使用的问答开始删除本机副本，直到符合上限。无法撤销，ChatGPT 原对话不变。',
+        'Reducing to '+amount(limit())+' permanently removes the least recently used copies until they fit. ChatGPT chats stay intact.'):
+      text('达到上限时，优先清理最久未使用的问答副本。ChatGPT 原对话不变。',
+        'When full, the least recently used copies are removed first. ChatGPT chats stay intact.');
+    confirmButton.disabled=mode===before.mode&&limit()===before.limit;
+    confirmButton.textContent=shrink?text('更改并清理','Change and remove'):text('保存','Save');
+  };
+  for(const el of modes){el.checked=el.value===before.mode;el.onchange=update}
+  quota.querySelector('[data-current]')?.remove();
+  if(![...quota.options].some(el=>Number(el.value)*mib===before.limit)){
+    const current=new Option(amount(before.limit),String(before.limit/mib));
+    current.dataset.current='';quota.add(current);
+  }
+  quota.value=String(before.limit/mib);quota.onchange=update;
+  by('historyUsage').textContent=text('已保存 '+before.count+' 组问答','Saved pairs · '+before.count)+' · '+amount(before.used);
+  update();
+  openDialog('copies',text('已发问答','Questions and answers'),text('保存','Save'));
+  confirmButton.onclick=()=>{
+    const mode=selected(),bytes=limit();
+    dialog.close();
+    void configureCopies(before,mode,bytes);
   };
 };
 by('reset').onclick=()=>{

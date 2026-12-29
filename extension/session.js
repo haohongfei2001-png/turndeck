@@ -11,6 +11,8 @@ function run(id, action) {
 }
 
 const storage = chrome.storage.session;
+let historyStore;
+if(typeof indexedDB!=='undefined'&&typeof importScripts==='function')importScripts('history.js');
 // An interrupted read must not turn the first subsequent edit into a destructive
 // replacement. Keep that document's edits distinct until the old data is read.
 // One source per explicitly quoted row. Legacy quote flags carry no text.
@@ -149,9 +151,11 @@ const lifetime=30*86400000;
 const settingsKey='recovery';
 const defaults={enabled:true,epoch:''};
 // Keep the on-disk barrier as small as the original wipe:1 at quota.
-const wipeKind=[null,'all','drafts','reading'];
-const validCategory=category=>category===undefined||['all','drafts','reading'].includes(category);
-const removalKind=value=>['local','site','drafts','reading'].includes(value);
+// Preserve old wipe codes: pre-history confirmations must never authorize
+// removal of a category that was not in the confirmation dialog.
+const wipeKind=[null,'all','drafts','reading','all','drafts','reading'];
+const validCategory=category=>category===undefined||['all','drafts','reading','history'].includes(category);
+const removalKind=value=>['local','site','drafts','reading','local-history','drafts-history','reading-history'].includes(value);
 // Reserve a constant-size preference slot before accepting normal drafts.
 // Disabling persistence must not itself need additional free storage.
 let settings,reserved=false;
@@ -207,12 +211,18 @@ async function readersOnly(keys){
   if(Object.keys(changes).length)await storage.set(changes);
 }
 async function finishRemoval(scope,kind,leases,keys){
+  const eraseHistory=kind==='site'||kind.endsWith('-history');
+  kind=kind.replace(/-history$/,'');
   const localOnly=kind!=='site',category=kind==='site'||kind==='local'?'all':kind;
   const drafts=category!=='reading',reading=category!=='drafts';
   const draft=prefix+scope+'.',withdraw=blockPrefix+draft,marker='erased.'+scope;
   const related=k=>drafts&&(k.startsWith(draft)||k.startsWith(withdraw))||
     reading&&(k==='reading.'+scope||k==='activity.'+scope);
   const owners=await ownersOf(scope,leases);
+  if(eraseHistory&&historyStore){
+    await historyStore.clear(scope);
+    await notifyTabs(leases,{op:'history-reset',reason:'clear',scope});
+  }
   // A pending reading timer carries the original gesture time. Reject it
   // even if a frozen renderer missed the notice and still owns the drafts.
   if(category==='reading')await storage.set({['readAfter.'+scope]:Date.now()});
@@ -297,7 +307,7 @@ async function readerOptions(){
 }
 async function globalPreferences(area=local){
   const [prefs,options,layout]=await Promise.all([policy(),readerOptions(),area.get(preferences)]);
-  return {...prefs,...options,split:layout[preferences]===true};
+  return {...prefs,...options,split:layout[preferences]===true,...(historyStore?{canSaveHistory:true}:{})};
 }
 // No titles, route strings, prompt IDs or editor contents are part of either
 // preferences object. Cache only worker-owned overrides on the typing path.
@@ -344,7 +354,12 @@ async function changeConversation(tab,message){
   if(!next.noStore&&Object.keys(next).length===1)await local.remove(key);
   else await local.set({[key]:next});
   conversations.set(scope,next);
-  await notifyTabs(await ownersOf(scope,await keysOf(storage)),{op:'conversation',scope,conversation:next});
+  const subscribers=await keysOf(storage),owners=await ownersOf(scope,subscribers);
+  await notifyTabs(owners,{op:'conversation',scope,conversation:next});
+  if(next.noStore!==old.noStore&&historyStore){
+    await historyStore.invalidate(scope);
+    await notifyTabs(subscribers,{op:'history-reset',reason:'pause',scope});
+  }
   return next;
 }
 async function context(scope,slot,conversation){
@@ -409,13 +424,20 @@ async function manage(message){
   if(op==='status')return globalPreferences();
   if(op==='clear'){
     if(epoch!==prefs.epoch||!validCategory(message.category))return null;
-    const marker={enabled:prefs.enabled,epoch:crypto.randomUUID(),wipe:wipeKind.indexOf(message.category??'all')};
+    const history=message.includeHistory===true||message.category==='history';
+    if(history&&(!historyStore||message.historyEpoch!==(await historyStore.status()).historyEpoch))return null;
+    if(message.category==='history'){
+      if(!(await historyStore.clear(undefined,message.historyEpoch)).ok)return null;
+      await notifyTabs(await keysOf(storage),{op:'history-reset',reason:'clear'});
+      return {...await globalPreferences(),historyCleared:true};
+    }
+    const marker={enabled:prefs.enabled,epoch:crypto.randomUUID(),wipe:wipeKind.indexOf(message.category??'all')+(history?3:0)};
     // Install a durable write barrier before either store changes. Replaying
     // a partial wipe after worker suspension must keep exactly the same scope.
     await local.set({[settingsKey]:marker});
     settings=undefined;reserved=false;
     await finishClear(marker,prefs.epoch);
-    return globalPreferences();
+    return {...await globalPreferences(),...(history?{historyCleared:true}:{})};
   }
   if((op==='retention'||epoch!==undefined)&&epoch!==prefs.epoch)return null;
   const patch=op==='preferences'?message.patch:op==='layout'?{split:message.split}:
@@ -458,6 +480,10 @@ async function finishClear({enabled,epoch,wipe},prior){
   const next={enabled,epoch},category=wipeKind[wipe];
   const drafts=category!=='reading',reading=category!=='drafts';
   const keys=await keysOf(local),sessionKeys=await keysOf(storage);
+  if(wipe>3){
+    await historyStore.clear();
+    await notifyTabs(sessionKeys,{op:'history-reset',reason:'clear'});
+  }
   const remove=keys.filter(k=>drafts&&(k.startsWith(prefix)||k.startsWith(blockPrefix))||
     reading&&/^(reading|activity)\./.test(k));
   if(remove.length)await local.remove(remove);
@@ -600,8 +626,49 @@ function validIds(items,ids){
   return ids===undefined||Array.isArray(ids)&&ids.length===items.length&&new Set(ids).size===ids.length&&
     ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=80);
 }
+const historyDenied={ok:false,error:'denied'};
+async function manageHistory(message){
+  if(message.action==='status')return historyStore.status();
+  if(message.action!=='configure'&&!(message.action==='clear'&&message.confirmed===true&&
+     typeof message.historyEpoch==='string'))return historyDenied;
+  const clear=message.action==='clear';
+  const result=await (clear?historyStore.clear(undefined,message.historyEpoch):historyStore.configure(message));
+  if(result.ok)await notifyTabs(await keysOf(storage),{op:'history-reset',
+    reason:clear?'clear':'settings',mode:result.mode});
+  return result;
+}
+async function historyAllowed(tab,message){
+  if(!await ownsContext(tab,message))return false;
+  const chat=await conversationOptions(message.scope);
+  return !chat.noStore&&message.revision===chat.revision;
+}
+async function handleHistory(message,sender){
+  if(!historyStore||sender.id!==chrome.runtime.id||!local||sender.tab?.incognito)return historyDenied;
+  if(sender.url===chrome.runtime.getURL('options.html')&&
+    (sender.frameId===undefined||sender.frameId===0))return run(serial,()=>manageHistory(message));
+  const tab=sender.tab?.id;
+  if(sender.origin!=='https://chatgpt.com'||sender.frameId!==0||!Number.isInteger(tab)||
+     typeof sender.url!=='string'||message.private!==true||typeof message.key!=='string'||
+     !/^\/c\/[\w-]{6,100}$/.test(message.key)||typeof message.scope!=='string'||
+     !/^[0-9a-f]{64}$/.test(message.scope))return historyDenied;
+  const url=new URL(sender.url);
+  if(url.origin!==sender.origin||url.searchParams.get('temporary-chat')==='true'||
+     !url.pathname.replace(/\/+$/,'').endsWith(message.key))return historyDenied;
+  // Authorize on the draft queue, then release it. A slow body read or
+  // quota-limited batch must not hold up typing, sending, or tab handoff.
+  if(!await run(serial,()=>historyAllowed(tab,message)))return historyDenied;
+  const result=await historyStore.content(message);
+  if(message.action==='clear-scope'&&result.ok){
+    await notifyTabs(await keysOf(storage),{op:'history-reset',reason:'clear',scope:message.scope});
+  }
+  return result;
+}
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if(message?.op==='activity')return;
+  if(message?.op==='history'){
+    handleHistory(message,sender).then(respond,e=>respond(historyStore?.failure(e)||historyDenied));
+    return true;
+  }
   if(sender.id===chrome.runtime.id&&local&&chrome.runtime.getURL&&
      (sender.url===chrome.runtime.getURL('options.html')||sender.url===chrome.runtime.getURL('popup.html'))&&
      !sender.tab?.incognito&&(sender.frameId===undefined||sender.frameId===0)&&
@@ -660,10 +727,17 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       const draft=prefix+scope+'.',withdraw=blockPrefix+draft;
       const related=k=>k.startsWith(draft)||k.startsWith(withdraw)||k==='reading.'+scope||k==='activity.'+scope;
       const keys=await keysOf(local);
-      if(op==='has-local-copy')return keys.some(related)||leases.some(related);
+      if(op==='has-local-copy')return keys.some(related)||leases.some(related)||!!(historyStore&&await historyStore.has(scope));
+      if(message.category==='history'){
+        if(!historyStore||!(await historyStore.clear(scope)).ok)return false;
+        await notifyTabs(leases,{op:'history-reset',reason:'clear',scope});
+        return true;
+      }
       // A stopped worker must not leave an old editor authorised to restore
       // data already removed from disk. The session holds no message content.
-      const kind=!localOnly?'site':message.category==='drafts'||message.category==='reading'?message.category:'local';
+      if(localOnly&&message.includeHistory===true&&!historyStore)return false;
+      const base=message.category==='drafts'||message.category==='reading'?message.category:'local';
+      const kind=!localOnly?'site':base+(message.includeHistory===true?'-history':'');
       await storage.set({['erased.'+scope]:kind});
       await finishRemoval(scope,kind,leases,keys);
       return true;

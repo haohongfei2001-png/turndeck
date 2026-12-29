@@ -425,6 +425,9 @@ module.exports=check=>{
   });
   for(const mode of ['same','swapped','missing','other'])check('I159-numbered-photos-'+mode,async({p,d,r,open,wait,sent})=>{
     await open();
+    // The toolbar can precede the asynchronous draft lease. Unlike fill()
+    // or press(), a raw DOM paste has no built-in target readiness check.
+    await d.waitFor({state:'visible'});
     await p.evaluate(mode=>{
       const f=editor.closest('form');f.dataset.threadFindComposer='';editor.dataset.composerMarkdown='';
       const tray=document.createElement('div');tray.dataset.composerAttachments='';tray.dataset.visibleAttachments='';

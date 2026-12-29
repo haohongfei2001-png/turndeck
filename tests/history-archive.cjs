@@ -1,0 +1,353 @@
+// Real unpacked extension, disposable profile and a full browser restart.
+// Only the local synthetic fixture can navigate. No account or network access.
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+const ext=path.resolve(__dirname,'../extension'),url='https://chatgpt.com/c/td-archive-528';
+const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
+  .replace('data-logged-out','').replace('<html lang="zh-CN">','<html lang="zh-CN" data-user-id="td-archive">');
+const total=528,tail=24;
+async function launch(dir){
+  const ctx=await chromium.launchPersistentContext(dir,{
+    channel:'chromium',headless:true,executablePath:require('../scripts/browser-path.cjs')(),
+    ignoreDefaultArgs:['--disable-extensions'],args:['--host-resolver-rules=MAP * ~NOTFOUND','--disable-extensions-except='+ext,'--load-extension='+ext],
+    locale:'zh-CN',viewport:{width:1360,height:840}
+  });
+  ctx.setDefaultTimeout(15000);
+  await ctx.route('https://**/*',r=>r.request().isNavigationRequest()&&r.request().url()===url?
+    r.fulfill({contentType:'text/html;charset=utf-8',body:source}):r.abort());
+  return ctx;
+}
+async function options(ctx){
+  const worker=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'))||
+    await ctx.waitForEvent('serviceworker',w=>w.url().endsWith('/session.js'));
+  const p=await ctx.newPage();
+  await p.goto(new URL('options.html',worker.url()).href);
+  await p.locator('#historySettings:enabled').waitFor();
+  return p;
+}
+const status=p=>p.evaluate(()=>chrome.runtime.sendMessage({op:'history',action:'status'}));
+function install({first,total,resuming=false}){
+  document.addEventListener('DOMContentLoaded',()=>{
+    const list=document.getElementById('thread-list');
+    list.replaceChildren();
+    // On the second visit these are the *only* nodes created. The site has
+    // neither the other 504 answers nor a pagination callback that could supply them.
+    for(let n=first;n<=total;n++){
+      const question=append('user',n<3?'相同的问题':'问题 '+n);
+      const answer=append('assistant','');
+      question.parentElement.dataset.messageId='p'+n;
+      answer.parentElement.dataset.messageId='a'+n;
+      question.closest('section').dataset.turnId='turn-'+(2*n-1);
+      answer.closest('section').dataset.turnId='turn-'+(2*n);
+      const paragraph=document.createElement('p');
+      paragraph.textContent='回答 '+n;
+      answer.append(paragraph);
+      if(n===1){
+        const pre=document.createElement('pre'),code=document.createElement('code');
+        code.textContent='line 1\n  line 2';pre.append(code);
+        const table=document.createElement('table');
+        const merged=table.insertRow().insertCell();
+        merged.textContent='保留表格';merged.colSpan=2;merged.rowSpan=2;
+        table.rows[0].insertCell().textContent='右上';
+        table.insertRow().insertCell().textContent='右下';
+        const content=document.createElement('div');
+        content.innerHTML='<math display="block"><mrow><mo>−</mo><mfrac><msub><mi>x</mi><mn>1</mn></msub><mn>2</mn></mfrac></mrow></math>'+
+          '<a href="https://example.org/paper#result">出处</a>'+
+          '<a href="https://example.org/paper?private=synthetic">受限链接</a><img alt="仅在网页中">';
+        const action=document.createElement('button');action.textContent='仅在网页操作';
+        answer.append(pre,table,action,content);
+      }
+    }
+
+    if(resuming){
+      const nodes=[...list.children];
+      for(let i=0;i<nodes.length;i+=2){
+        const wrapper=document.createElement('div');wrapper.dataset.virtualizedTurn='';
+        wrapper.append(nodes[i],nodes[i+1]);list.append(wrapper);
+      }
+    }
+    const state=window.probe={clicks:[],fixture:performance.now()};
+
+    const shown=el=>{
+      if(!el||!el.checkVisibility({visibilityProperty:true,opacityProperty:true}))return false;
+      const box=el.getBoundingClientRect();
+      return box.width>0&&box.height>0&&box.top>=0&&box.bottom<=innerHeight&&box.left>=0&&box.right<=innerWidth;
+    };
+    // Count through the first rendering opportunity with readable text,
+    // not merely a reply message, a question, or an empty answer container.
+    function observe(){
+      const root=document.querySelector('#turndeck-root')?.shadowRoot;
+      if(root&&!state.native&&shown(list.querySelector('[data-td-answer] .markdown p')))state.native=performance.now();
+      if(root&&!state.saved&&root.querySelector('[data-saved-start] .saved-question'))state.saved=performance.now();
+      if(resuming){
+        if(document.documentElement.hasAttribute('data-td-active'))state.open??=performance.now();
+        const match=root?.querySelector('.saved-answer[data-prompt=p1] p');
+        if(shown(match)&&match.textContent==='回答 1')state.shown=performance.now();
+      }
+      if(resuming?!state.shown:!state.native||!state.saved)requestAnimationFrame(observe);
+    }
+    requestAnimationFrame(observe);
+    window.addEventListener('click',e=>{
+      const button=e.composedPath().find(el=>el.classList?.contains('saved-question'));
+      if(!e.isTrusted||!button)return;
+      const prompt=button.dataset.savedPrompt,root=button.getRootNode(),at=performance.now();
+      const click={prompt,at};state.clicks.push(click);
+      function sample(){
+        const pane=root.querySelector('.saved-answer'),p=pane?.querySelector('p');
+        if(pane?.dataset.prompt===prompt&&shown(p)&&p.textContent==='回答 '+prompt.slice(1)){
+          click.ready=performance.now();return;
+        }
+        if(performance.now()-at<15000)requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    },{capture:true,passive:true});
+  },{once:true});
+}
+async function chat(ctx,first,errors){
+  const p=await ctx.newPage();
+  p.on('pageerror',e=>errors.push(e.message));
+  await p.addInitScript(install,{first,total});
+  await p.goto(url);
+  await require('./enter.cjs')(p.locator('#turndeck-root .entry'));
+  await p.waitForFunction(()=>probe.native>0);
+  return p;
+}
+async function populate(dir,errors,bookmark=false){
+  const ctx=await launch(dir);
+  try{
+    const settings=await options(ctx);
+    assert.equal((await status(settings)).mode,'session');
+    await settings.locator('#historySettings').click();
+    await settings.locator('[name=retentionMode][value=forever]').check();
+    await settings.locator('#confirm').click();
+    await settings.locator('#historySettings:enabled').waitFor();
+    assert.equal((await status(settings)).mode,'forever');
+    const p=await chat(ctx,1,errors);
+    const deadline=Date.now()+45000;
+    let stored=await status(settings);
+    while(stored.count<total&&Date.now()<deadline){
+      await new Promise(resolve=>setTimeout(resolve,100));
+      stored=await status(settings);
+    }
+    assert.equal(stored.count,total,'A completed prompt and answer must commit as a pair');
+    assert.ok(stored.used>0);
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    if(bookmark){
+      await p.locator('#turndeck-root .turn').first().click();
+      await p.waitForFunction(()=>document.querySelector('[data-td-answer] .markdown p')?.textContent==='回答 1');
+      await p.waitForTimeout(420);
+    }
+    console.log('PASS · installed extension saved',stored.count,'pairs,',stored.used,'logical bytes');
+  }finally{await ctx.close()}
+}
+async function reopen(dir,errors,clearCopies=false){
+  const ctx=await launch(dir);
+  try{
+    // No settings or database probe before the first read in this process.
+    const p=await chat(ctx,total-tail+1,errors),root=p.locator('#turndeck-root');
+    const draft=root.locator('.draft textarea'),nav=root.locator('nav');
+    await draft.fill('保留原稿');
+    await nav.locator('[data-saved-start]').waitFor({state:'attached'});
+    assert.equal(await p.locator('#thread-list section').count(),2*tail);
+    await nav.evaluate(n=>{probe.jump=performance.now();n.scrollTop=0});
+    const read=async n=>{
+      const button=nav.locator('.saved-question[data-saved-prompt="p'+n+'"]');
+      assert.equal(await button.textContent(),'相同的问题');
+      const prior=await p.evaluate(()=>probe.clicks.length);
+      await button.click();
+      await p.waitForFunction(i=>!!probe.clicks[i]?.ready,prior);
+      const answer=root.locator('.saved-answer[data-prompt="p'+n+'"]');
+      assert.equal(await answer.isVisible(),true);
+      assert.equal(await answer.locator('p').first().innerText(),'回答 '+n);
+      assert.equal(await draft.inputValue(),'保留原稿');
+      return answer;
+    };
+    const first=await read(1);
+    assert.equal(await first.locator('pre code').textContent(),'line 1\n  line 2');
+    assert.deepEqual(await first.locator('table td').allTextContents(),['保留表格','右上','右下']);
+    assert.deepEqual(await first.locator('td').first().evaluate(el=>[el.colSpan,el.rowSpan]),[2,2]);
+    assert.equal(await first.locator('math[display=block] mrow').textContent(),'−x12');
+    assert.equal(await first.locator('mfrac msub mn').textContent(),'1');
+    assert.equal(await first.locator('a[href]').getAttribute('href'),'https://example.org/paper#result');
+    assert.equal(await first.locator('img,[href*="private"]').count(),0);
+    assert.equal(await first.locator('.saved-omission').count(),1);
+    assert.equal(await first.locator('button').count(),0);
+    await read(2);await read(1);
+    assert.equal(await p.locator('#thread-list section').count(),2*tail);
+    assert.equal(await p.locator('[data-message-id="p1"]').count(),0);
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    const times=await p.evaluate(()=>({
+      nativeFirstFrame:probe.native,savedListMounted:probe.saved,
+      jumpToFirstAnswer:probe.clicks[0].ready-probe.jump,
+      clickToFirstAnswer:probe.clicks[0].ready-probe.clicks[0].at,
+      clickToRepeat:probe.clicks[2].ready-probe.clicks[2].at
+    }));
+    assert.ok(Object.values(times).every(Number.isFinite));
+    console.log('PASS · cold profile reopen, 504 unseen pairs, same-text questions, read timings (ms)',times);
+    const slow=process.argv.includes('--slow');
+    if(slow||process.argv.includes('--samples')){
+      // A click can use a prefetched answer, join a request or start one.
+      // Neither a first visit nor a worker message proves physical disk I/O.
+      const sw=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
+      assert.ok(sw);
+      await sw.evaluate(slow=>{
+        const gets=[];
+        // Only in this throwaway worker. No request is skipped: add an
+        // explicit delay before reading the same IndexedDB transaction.
+        const original=historyStore.content;
+        if(slow)historyStore.content=async m=>{
+          if(m.action==='get')await new Promise(done=>setTimeout(done,36));
+          return original(m);
+        };
+        const watch=m=>{
+          if(m?.op==='history'&&m.action==='get'&&/^p\d+$/.test(m.prompt))
+            gets.push([m.prompt,performance.timeOrigin+performance.now()]);
+        };
+        chrome.runtime.onMessage.addListener(watch);
+        self.finishSample=()=>{
+          if(slow)historyStore.content=original;
+          chrome.runtime.onMessage.removeListener(watch);delete self.finishSample;return gets;
+        };
+      },slow);
+      await p.evaluate(()=>{
+        probe.mark=e=>{
+          const b=e.composedPath().find(el=>el.classList?.contains('saved-question'));
+          if(!e.isTrusted||!b)return;
+          const c=probe.clicks.at(-1),pane=b.getRootNode().querySelector('.saved-answer');
+          // Bubble phase, after the target's own handler and before any async reply.
+          c.sync=pane.dataset.prompt===c.prompt&&!pane.hidden&&!pane.hasAttribute('aria-busy');
+        };
+        window.addEventListener('click',probe.mark);
+      });
+      const samples=[];
+      let gets;
+      try{
+        // Coprime stride, 28 distinct targets. Switch away before each repeat.
+        const order=Array.from({length:28},(_,i)=>30+16*(i*11%28));
+        for(let i=0;i<order.length;i+=2)for(const repeat of [false,true])for(const n of order.slice(i,i+2)){
+          const [index,jump]=await nav.evaluate((el,{n,count})=>{
+            const rail=el.querySelector('[data-saved-start]'),at=performance.now();
+            el.scrollTop+=rail.getBoundingClientRect().top-el.getBoundingClientRect().top+
+              (n-.5)*rail.offsetHeight/count-el.clientHeight/2;
+            return [probe.clicks.length,at];
+          },{n,count:total-tail});
+          await nav.locator('.saved-question[data-saved-prompt="p'+n+'"]').click();
+          await p.waitForFunction(i=>!!probe.clicks[i]?.ready,index);
+          const c=await p.evaluate(i=>({...probe.clicks[i],origin:performance.timeOrigin}),index);
+          assert.equal(c.prompt,'p'+n);assert.equal(typeof c.sync,'boolean');
+          samples.push({...c,repeat,jump});
+        }
+        assert.equal(await draft.inputValue(),'保留原稿');
+        assert.equal(await p.locator('#thread-list section').count(),2*tail);
+      }finally{
+        gets=await sw.evaluate(()=>self.finishSample());
+        await p.evaluate(()=>{window.removeEventListener('click',probe.mark);delete probe.mark});
+      }
+      assert.ok(gets.length,'Expected history get messages from the installed worker');
+      const p95=values=>values.length?+values.sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1].toFixed(2):null;
+      for(const repeat of [false,true]){
+        const rows=samples.filter(c=>c.repeat===repeat);
+        const waiting=rows.filter(c=>!c.sync);
+        const received=waiting.filter(c=>gets.some(([id,t])=>id===c.prompt&&t>=c.origin+c.at&&t<=c.origin+c.ready));
+        const report=r=>({n:r.length,clickP95:p95(r.map(c=>c.ready-c.at))});
+        console.log(repeat?'Repeat (ms)':'First selection (ms)',{
+          ...report(rows),jumpP95:p95(rows.map(c=>c.ready-c.jump)),
+          readyInHandler:report(rows.filter(c=>c.sync)),async:report(waiting),
+          asyncWithGetReceivedDuringClick:report(received)
+        });
+      }
+    }
+    if(clearCopies){
+      const opt=await options(ctx);
+      const clear=category=>opt.evaluate(async category=>{
+        const {epoch}=await chrome.runtime.sendMessage({op:'status'});
+        const {historyEpoch}=await chrome.runtime.sendMessage({op:'history',action:'status'});
+        return chrome.runtime.sendMessage({op:'clear',epoch,historyEpoch,category});
+      },category);
+      await clear('drafts');await p.bringToFront();
+      await read(2);
+      assert.equal((await status(opt)).count,total);
+      await clear('reading');
+      await nav.evaluate(el=>el.scrollTop=320*60);
+      await nav.locator('.saved-question[data-saved-prompt=p322]').click();
+      await root.locator('.saved-answer[data-prompt=p322]').waitFor();
+      assert.equal(await root.locator('.saved-answer p').innerText(),'回答 322');
+      assert.ok((await clear('history')).historyCleared);
+      await nav.locator('[data-saved-start]').waitFor({state:'detached'});
+      await p.waitForTimeout(280);
+      assert.equal((await status(opt)).count,0);
+      assert.equal(await draft.inputValue(),'保留原稿');
+      assert.equal(await root.locator('.saved-answer[data-prompt]').count(),0);
+      await p.evaluate(()=>{append('user','新的合成问题');append('assistant','新的合成回答')});
+      await p.waitForTimeout(450);
+      assert.equal((await status(opt)).count,1);
+      assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+      console.log('PASS · individual clear, old rows stay cleared, new replies storable, no send');
+      return;
+    }
+    await p.locator('main').evaluate(m=>m.dataset.branchCount='2');
+    await nav.locator('[data-saved-start]').waitFor({state:'detached'});
+    assert.equal(await root.locator('.saved-answer:visible').count(),0);
+    assert.equal(await root.locator('.saved-answer[aria-label],.saved-answer[data-prompt]').count(),0);
+    await p.locator('main').evaluate(m=>delete m.dataset.branchCount);
+    await nav.locator('[data-saved-start]').waitFor({state:'attached'});
+    await nav.evaluate(n=>n.scrollTop=0);
+    await read(1);
+    // An account change must hide the previous owner's private copy before
+    // any further click, even though the same URL and DOM are still present.
+    await p.evaluate(async()=>{
+      document.documentElement.dataset.userId='td-other';
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    });
+    assert.equal(await root.locator('.saved-answer:visible').count(),0);
+    assert.equal(await root.locator('.saved-question:visible').count(),0);
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS · identity change quarantined the open answer and question list');
+  }finally{await ctx.close()}
+}
+async function refreshNative(dir,errors){
+  const ctx=await launch(dir);
+  try{
+    const p=await chat(ctx,total-tail+1,errors),root=p.locator('#turndeck-root');
+    await root.locator('nav [data-saved-start]').waitFor({state:'attached'});
+    const button=root.locator('.saved-question[data-saved-prompt="p504"]');
+    await root.locator('nav').evaluate(nav=>nav.scrollTop=504*60-200);
+    await button.click();
+    await root.locator('.saved-answer[data-prompt="p504"] p').waitFor();
+    assert.equal(await root.locator('.saved-answer p').innerText(),'回答 504');
+    const draft=root.locator('.draft textarea');
+    await draft.fill('正文更新时保留');
+    await p.evaluate(()=>{
+      const list=document.getElementById('thread-list');
+      const q=append('user','问题 504'),a=append('assistant','新版回答 504');
+      q.parentElement.dataset.messageId='p504';a.parentElement.dataset.messageId='revised-a504';
+      q.closest('section').dataset.turnId='turn-1007';a.closest('section').dataset.turnId='turn-1008';
+      list.prepend(q.closest('section'),a.closest('section'));
+    });
+    await p.locator('[data-td-answer] [data-message-id="revised-a504"] .markdown').waitFor();
+    assert.equal(await root.locator('.saved-answer:visible').count(),0);
+    assert.equal(await root.locator('.turn[aria-current=true]').innerText(),'问题 504');
+    assert.equal(await draft.inputValue(),'正文更新时保留');
+    assert.ok(await draft.evaluate(d=>d.getRootNode().activeElement===d));
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    await root.locator('nav').evaluate(nav=>nav.scrollTop=0);
+    await root.locator('.saved-question[data-saved-prompt="p1"]').waitFor();
+    await root.locator('.saved-question[data-saved-prompt="p1"]').click();
+    await root.locator('.saved-answer[data-prompt="p1"] p').waitFor();
+    assert.equal(await root.locator('.saved-answer p').innerText(),'回答 1');
+    assert.equal(await draft.inputValue(),'正文更新时保留');
+    console.log('PASS · native revision replaced the correct cached answer without moving draft focus');
+  }finally{await ctx.close()}
+}
+async function main(){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-history-')),errors=[];
+  try{
+    await populate(dir,errors);
+    await reopen(dir,errors);
+    await refreshNative(dir,errors);
+    assert.deepEqual(errors,[]);
+  }finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})}
+}
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
+module.exports={launch,install,url,options,status,populate,chat,reopen,total,tail};

@@ -106,6 +106,13 @@ async function run(mode,round){
       // Keep it in its own batch, outside the measured timestamps.
       await p.waitForTimeout(180);
       const s=await p.evaluate(count=>timing.verify(count),count);
+      if(split){
+        const residual=await pane.evaluate((rail,size)=>{
+          const rows=rail.querySelectorAll('.turn');
+          return rail.scrollTop-(rows[size].getBoundingClientRect().top-rows[0].getBoundingClientRect().top);
+        },setup.batch);
+        assert.ok(Math.abs(residual)<2,'A wheel delta was applied twice or lost: '+residual+'px');
+      }
       rows.push({mode,round,count,gesture:s.last-s.start,toRequest:s.request-s.start,
         toMount:s.mount-s.start,host:s.mount-s.request,layout:s.frame-s.mount,usable:s.frame-s.start});
     }

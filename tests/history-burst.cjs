@@ -1,0 +1,146 @@
+// Build first, then node tests/history-burst.cjs [--raw] [--fast-site].
+// Disposable Chromium profile, synthetic chat only. Two matching animation
+// frames establish readable layout, not physical screen presentation.
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {chromium}=require('playwright');
+const ext=path.resolve(__dirname,'../extension');
+const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
+  .replace('data-logged-out','').replace('<html lang="zh-CN">','<html lang="zh-CN" data-user-id="td-burst">');
+const config={total:120,initial:24,batch:12,delay:process.argv.includes('--fast-site')?30:80,period:92,clickPeriod:120,observe:1500};
+const raw=process.argv.includes('--raw');
+const {install}=require('./history-pace.cjs');
+// Record distances and exact hit points once on the fully mounted rail.
+// A missing page is never a reason to postpone, retarget or retry a click.
+function trace({row,range,y,first}){
+  const steps=[];
+  let at=0;
+  function move(distance,up){
+    for(let left=distance;left>0;left-=3*row){
+      const d=Math.min(left,3*row);
+      const top=up?left-d:distance-left+d;
+      steps.push({kind:'wheel',at,dy:up?-d:d,y,target:Math.floor(top/row)+1});
+      at+=config.period;
+    }
+  }
+  function pick(base,offset){
+    steps.push({kind:'click',at,y:first+offset*row,target:base+offset});
+    at+=config.clickPeriod;
+  }
+  move(range,true);pick(1,0);
+  move(18*row,false);
+  for(const offset of [4,1,6])pick(19,offset);
+  return steps;
+}
+const ms=x=>x==null?null:Math.round(x*10)/10;
+function report(prepared,factor,steps,state){
+  const {events,frames,pages,overlap,draftKept,sent,errors}=state;
+  const start=events[0]?.source??frames[0].at;
+  const clicks=events.filter(e=>e.kind==='click');
+  const wheels=events.filter(e=>e.kind==='wheel');
+  const stop=steps.findLast(s=>s.dy<0);
+  const end=steps.at(-1),due=start+end.at;
+  // Compare *scheduled* demand even when the browser coalesces inputs.
+  // A row becomes available only on the second consecutive verified frame.
+  let peakMissing=0,late=0;
+  const demand=steps.map(s=>{
+    const frame=frames.findLastIndex(f=>f.at<=start+s.at);
+    const ready=Math.max(frames[frame]?.ready??config.total+1,frames[frame-1]?.ready??config.total+1);
+    const missing=Math.max(0,ready-s.target);
+    peakMissing=Math.max(peakMissing,missing);
+    if(missing)late++;
+    return {...s,ready,missing};
+  });
+  const expected=steps.filter(s=>s.kind==='click');
+  const picks=expected.map((s,i)=>{
+    // Hit points differ, so a missing click cannot shift later samples.
+    const input=clicks.find(e=>Math.abs(e.y-s.y)<1);
+    const actual=input?.id||input?.released||0;
+    const next=expected[i+1];
+    const valid=input&&actual===s.target;
+    const shown=valid?frames.find((f,j)=>j&&frames[j-1].at>=input.at&&
+      (!next||f.at<start+next.at)&&f.readable===s.target&&frames[j-1].readable===s.target):null;
+    const visible=valid&&frames.find(f=>f.at>=input.at&&(!next||f.at<start+next.at)&&f.readable===s.target);
+    return {target:s.target,actual,superseded:!!(next&&valid&&visible&&!shown),scheduled:ms(s.at),received:ms(input&&input.source-start),
+      readableMs:ms(shown&&shown.at-input.source),fromStartMs:ms(shown&&shown.at-start)};
+  });
+  const last=picks.at(-1);
+  const reached=frames.find((f,j)=>j&&f.ready<=stop.target&&frames[j-1].ready<=stop.target);
+  const stable=frames.findLast(f=>f.readable!==end.target||f.ready>end.target);
+  const restored=last.readableMs!=null&&frames.find((f,j)=>j&&frames[j-1].at>=due&&
+    (!stable||frames[j-1].at>stable.at)&&f.at>=start+last.fromStartMs-.05);
+  const sum=(list,sign)=>list.reduce((total,s)=>total+(s.dy*sign>0?s.dy:0),0);
+  const distanceOK=[1,-1].every(sign=>Math.abs(sum(wheels,sign)-sum(steps,sign))<1);
+  const row={prepared,factor,plannedMs:ms(end.at),inputsMs:ms(events.at(-1)?.source-start),
+    upwardMs:ms(stop.at),actualUpwardMs:ms(wheels.findLast(e=>e.dy<0)?.source-start),events:events.length,expected:steps.length,distanceOK,
+    batches:pages.length,overlap,peakMissing,late,firstAtEnd:frames.at(-1)?.ready,
+    stopToSupplyMs:reached?ms(Math.max(0,reached.at-start-stop.at)):null,
+    lastClickToReadableMs:last.readableMs,recoveryMs:restored?ms(restored.at-due):null,
+    totalMs:restored?ms(restored.at-start):null,observedMs:ms(frames.at(-1).at-start),
+    picks,draftKept,sent:sent.length,errors};
+  row.ok=!!(distanceOK&&events.length===steps.length&&!late&&!overlap&&restored&&draftKept&&
+    !sent.length&&!errors.length&&picks.every(p=>p.readableMs!==null&&p.readableMs<=50));
+  return raw?{...row,demand,inputs:events,frames,pages}:row;
+}
+async function run(ctx,prepared,factor,profile){
+  const page=await ctx.newPage(),errors=[];
+  try{
+    page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(6500);
+    await page.addInitScript(install,{...config,initial:prepared?config.total:config.initial});
+    await page.goto('https://chatgpt.com/c/burst-'+(prepared?'full':'web')+'-'+factor);
+    const root=page.locator('#turndeck-root'),draft=root.locator('.draft textarea');
+    await require('./enter.cjs')(root.locator('.entry'));
+    await root.locator('.turn').last().click();await draft.fill('保留草稿');
+    const view=await root.locator('nav').evaluate(n=>{
+      const cards=n.querySelectorAll('.turn'),box=n.getBoundingClientRect();
+      n.scrollTop=0;const first=cards[0].getBoundingClientRect();
+      n.scrollTop=n.scrollHeight;
+      const r=cards[cards.length-1].getBoundingClientRect(),b=cards[cards.length-2].getBoundingClientRect();
+      return {x:r.right-26,y:box.top+box.height*.4,first:first.top+first.height/2,
+        row:r.top-b.top,range:n.scrollTop};
+    });
+    assert.ok(view.row>0&&view.range>0);
+    if(!profile.steps){profile.steps=trace(view);profile.x=view.x}
+    const steps=profile.steps.map(s=>({...s,at:s.at/factor}));
+    await page.mouse.move(profile.x,view.y);await page.waitForTimeout(180);
+    const client=await ctx.newCDPSession(page);
+    await page.evaluate(()=>pace.start());
+    const start=performance.now()+70;
+    await Promise.all(steps.map(async s=>{
+      await new Promise(done=>setTimeout(done,Math.max(0,start+s.at-performance.now())));
+      const point={x:profile.x,y:s.y};
+      if(s.kind==='wheel')return client.send('Input.dispatchMouseEvent',{...point,type:'mouseWheel',deltaX:0,deltaY:s.dy});
+      const click={...point,button:'left',clickCount:1};
+      await Promise.all(['mousePressed','mouseReleased'].map(type=>client.send('Input.dispatchMouseEvent',{...click,type})));
+    }));
+    await page.waitForTimeout(config.observe);
+    const state=await page.evaluate(()=>{pace.armed=false;return {...pace,start:undefined,sent:fixture.sent}});
+    state.errors=errors;state.draftKept=(await draft.inputValue())==='保留草稿';
+    const row=report(prepared,factor,steps,state);
+    if(prepared&&factor===1){
+      const events=state.events;
+      profile.calibrated=row.ok&&steps.every((s,i)=>events[i].kind===s.kind&&
+        Math.abs(events[i].source-events[0].source-s.at)<config.period/2);
+      if(profile.calibrated)profile.steps.forEach((s,i)=>s.at=events[i].source-events[0].source);
+    }
+    return row;
+  }finally{await page.close()}
+}
+async function main(){
+  const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,
+    executablePath:require('../scripts/browser-path.cjs')(),locale:'zh-CN',viewport:{width:1360,height:840},
+    ignoreDefaultArgs:['--disable-extensions'],args:['--host-resolver-rules=MAP * ~NOTFOUND','--disable-extensions-except='+ext,'--load-extension='+ext]});
+  try{
+    await ctx.route('**/*',r=>r.request().isNavigationRequest()&&r.request().url().startsWith('https://chatgpt.com/c/burst-')
+      ?r.fulfill({contentType:'text/html;charset=utf-8',body:source}):r.abort());
+    const profile={},results=[];
+    for(const factor of [1,2,5])for(const prepared of [true,false]){
+      const row=await run(ctx,prepared,factor,profile);
+      results.push(row);
+      const {frames,inputs,demand,pages,...brief}=row;console.error(brief);
+    }
+    console.log(JSON.stringify({config,profile,results}));
+    if(!profile.calibrated||results.some(r=>!r.ok))process.exitCode=1;
+  }finally{await ctx.close()}
+}
+main().catch(e=>{console.error(e);process.exitCode=1});
