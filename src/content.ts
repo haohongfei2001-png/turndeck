@@ -3233,6 +3233,7 @@
     return (text?turn.question===text:!!draft.files?.length)&&filesReceived(turn,draft);
   }
   function reconcile(next:Turn[]){
+    if(deliveryReview?.version!==undefined&&(streaming()||deliveryReview.version!==tailVersion(next)))dismissReview();
     if(!receipt)return;
     const {draft,text,from,before,native,echo}=receipt;
     const last=next.at(-1);
@@ -3308,7 +3309,7 @@
   document.addEventListener('submit',nativeAction,{...listen,capture:true});
   // This control only opens the native record. An ambiguous click can
   // never authorize a second request, even after a reload.
-  let deliveryReview:{owner:Draft;button:HTMLButtonElement;configuration:string;label:Copy}|undefined;
+  let deliveryReview:{owner:Draft;button:HTMLButtonElement;configuration:string;label:Copy;version?:string}|undefined;
   function dismissReview(){
     if(!deliveryReview)return;
     deliveryReview.button.onclick=null;
@@ -3413,7 +3414,7 @@
     button.type='button';
     const quote=d.quote, files=d.files, user=account, attempt=sendAttempt, previous=receipt;
     const loading=unreadable.has(from), revision=readEpoch;
-    const token={owner:d,button,configuration:configState(),label};
+    const token={owner:d,button,configuration:configState(),label,version:release?tailVersion():undefined};
     deliveryReview=token;
     button.onclick=event=>{
       if(!event.isTrusted||deliveryReview!==token)return;
@@ -3435,12 +3436,11 @@
   // A Web Lock is shared by same-origin tabs and dies with the document.
   // Never queue a send. The successful click can be acknowledged before
   // the stream finishes, so keep ownership through the native busy state.
-  // Web Locks disappear on navigation. Keep only a session-scoped generation
-  // receipt in the extension worker, never text or files. A stale idle tab
-  // cannot retire it until its own transcript includes that completed turn.
+  // For recoverable drafts, only the transcript IDs and time survive a
+  // browser restart. A stale idle tab cannot infer completion.
   type Flight={key:string;scope:string;token:string;prompt:string};
   let held:{from:string;user:string;release:()=>void;flight?:Flight}|undefined;
-  type Reservation=Pick<Flight,'token'|'prompt'>&{since?:number;after?:string;reply?:string;proof?:string};
+  type Reservation=Pick<Flight,'token'|'prompt'>&{since?:number;after?:string;reply?:string;proof?:string;pendingOnly?:boolean};
   function finishFlight(flight:Flight){
     return runtime?.sendMessage({...flight,op:'flight-end'}).then(ok=>ok===true,()=>false);
   }
@@ -3452,10 +3452,15 @@
     return Array.from(digest,n=>n.toString(16).padStart(2,'0')).join('');
   }
   function flightEvidence(state:Reservation,items:Turn[],matchesText:boolean){
-    if(state.prompt&&items.some(t=>t.promptId===state.prompt))
+    const index=state.prompt?items.findIndex(t=>t.promptId===state.prompt):-1;
+    if(index>=0){
+      if(state.proof&&!matchesText||items.some((t,i)=>i>=index&&(t.promptId||t.id)===state.after))return 'blocked';
       return completedFlight(state.prompt,items)?'complete':'blocked';
+    }
     const tail=items.at(-1);
-    if(!tail||!state.after||!ended(tail)||below(items)||isEvictedTail(items)||shiftedHistory(items))return 'blocked';
+    if(!tail||!ended(tail)||below(items)||isEvictedTail(items)||shiftedHistory(items))return 'blocked';
+    if(state.pendingOnly)return 'review';
+    if(!state.after)return 'blocked';
     const anchor=items.filter(t=>(t.promptId||t.id)===state.after&&(t.replyId||'')===state.reply);
     if(anchor.length!==1||!ended(anchor[0]))return 'blocked';
     // Only one new, exact, plain-text turn can substitute for a missing ID.
@@ -3661,10 +3666,13 @@
           if(!barrier||!main||streaming()) {notify(otherBusy);return}
           const prior={...flight,token:barrier.token,prompt:barrier.prompt};
           const observed=collect(main),tail=observed.at(-1);
-          const compare=!!barrier.proof&&!!tail&&!observed.some(t=>t.promptId===barrier.prompt);
-          const matches=compare&&await textProof(barrier.token,tail.question)===barrier.proof;
+          const candidate=(barrier.prompt&&observed.find(t=>t.promptId===barrier.prompt))||tail;
+          const compare=!!barrier.proof&&!!candidate;
+          const matches=compare&&await textProof(barrier.token,candidate.question)===barrier.proof;
           if(!current()||!validDestination(true)||streaming())return;
-          const evidence=flightEvidence(barrier,compare?collect(main):observed,matches);
+          const verified=compare?collect(main):observed;
+          if(compare&&candidate.question!==((barrier.prompt&&verified.find(t=>t.promptId===barrier.prompt))||verified.at(-1))?.question)return;
+          const evidence=flightEvidence(barrier,verified,matches);
           if(evidence!=='complete'){
             if(evidence==='review'){
               notify(['请核对上一问。仅在确认没有任务进行时解除占用。','Check the previous request. Unlock only if nothing is running.']);
@@ -3808,7 +3816,8 @@
           // Never let an unrelated sibling's quota failure veto this draft.
           const proof=text&&!files?.length&&!quote?await textProof(flight.token,text):'';
           if(!current()||cancelledText||!validDestination())return;
-          armed=await runtime.sendMessage({...flight,op:'flight-arm',after:last.promptId||last.id,
+          const keep=!!draftSlot&&!d.pageOnly&&!clearedLease&&persistDrafts;
+          armed=await runtime.sendMessage({...flight,...recoveryId(),keep,op:'flight-arm',after:last.promptId||last.id,
             reply:last.replyId||'',proof})===true;
           if(!current())return;
           if(!armed){notify(['无法确认跨页状态，未发送。','Could not verify other tabs. Nothing sent.']);return}

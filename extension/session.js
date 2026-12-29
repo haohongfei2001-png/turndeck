@@ -49,6 +49,10 @@ function valid(items,pending) {
 const local = chrome.storage.local;
 const ttl = 7 * 24 * 60 * 60 * 1000;
 const prefix = 'draft.';
+// Share the draft erasure boundary but never offer this record as a group.
+// Older builds discard an empty, expired row on first access.
+const gateKey=scope=>prefix+scope+'.flight';
+const gateRow=({since,after,reply,prompt})=>({items:[],gate:[since,after,reply,prompt]});
 const preferences = 'split';
 const serial = 'local';
 const keysOf=async area=>area.getKeys?area.getKeys():Object.keys(await area.get(null));
@@ -247,12 +251,27 @@ async function cleanup() {
   }
   // Bound peak memory on wake-up even with many independent conversations.
   const records=[...new Set([...all,...blocked.keys()])].filter(k=>k.startsWith(prefix)||/^(reading|activity)\./.test(k));
+  const unverified=new Set();
   for(let i=0;i<records.length;i+=32){
     const chunk=records.slice(i,i+32),values=await local.get(chunk);
     for(const key of chunk){
-      if(key.startsWith(prefix))await cleaned(key,values[key]);
+      if(key.startsWith(prefix)&&key.endsWith('.flight')){
+        const since=values[key]?.gate?.[0];
+        if(Number.isFinite(since)&&since+ttl<=Date.now())await local.remove(key);
+      }else if(key.startsWith(prefix)){
+        const record=await cleaned(key,values[key]);
+        if(record?.pending?.length||record?.staged?.pending?.length)unverified.add(key.split('.')[1]);
+      }
       else if(values[key]?.until<=Date.now())await local.remove(key);
     }
+  }
+  // A previous build, or a pre-existing draft sent while saving was paused,
+  // can leave only a pending bit. Require review across all groups on cold
+  // start without persisting any additional data or replacing a live lock.
+  for(const scope of unverified){
+    const marker='flight.'+scope;
+    if(keys.includes(marker)||keys.some(k=>k.endsWith('.lease.'+scope))||all.includes(gateKey(scope)))continue;
+    await storage.set({[marker]:{token:crypto.randomUUID(),prompt:'',pendingOnly:true}});
   }
 }
 if (local) {
@@ -295,7 +314,7 @@ async function policy(reserve=false){
 }
 async function available(scope){
   const claimed=await claims(scope);
-  const choices=(await keysOf(local)).filter(k=>k.startsWith(prefix+scope+'.')&&!claimed.has(k));
+  const choices=(await keysOf(local)).filter(k=>k.startsWith(prefix+scope+'.')&&k!==gateKey(scope)&&!claimed.has(k));
   if(!choices.length)return [];
   // An editor on another tab may own the head, but not a separate lease
   // for each piece. Check the heads too, without offering them for recovery.
@@ -870,23 +889,57 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   // native click, then promote that exact token when a prompt ID arrives.
   // An interrupted owner's late reply cannot revive or retire a newer send.
   if(scope&&!privateTab&&['flight-read','flight-arm','flight-start','flight-end'].includes(op)){
-    const {token,prompt,after,reply,proof}=message,marker='flight.'+scope;
+    const {token,prompt,after,reply,proof}=message,marker='flight.'+scope,disk=gateKey(scope);
     const id=value=>typeof value==='string'&&value.length<=256;
     if(typeof token!=='string'||token.length!==36||!id(prompt))return;
     run(serial,async()=>{
-      const state=(await storage.get(marker))[marker];
+      let state=(await storage.get(marker))[marker];
+      if(!state&&(op==='flight-read'||op==='flight-arm')){
+        await policy();
+        await checkRemoval(scope);
+        const row=(await local.get(disk))[disk];
+        if(row){
+          const [since,after,reply,prompt]=row.gate;
+          if(!Number.isFinite(since)||![after,reply,prompt].every(id))return null;
+          if(since+ttl<=Date.now())await local.remove(disk);
+          else{
+            // A new process must verify an exact ID or ask for review.
+            // Never restore a content fingerprint or an old unlock token.
+            state={token:crypto.randomUUID(),prompt,after,reply,since,proof:'',keep:true};
+            await storage.set({[marker]:state});
+          }
+        }
+      }
       if(op==='flight-read')return state||false;
       if(op==='flight-arm'){
         if(state||!currentRoute()||prompt||!id(after)||!id(reply)||
            typeof proof!=='string'||proof&&!/^[a-f0-9]{64}$/.test(proof))return false;
-        await storage.set({[marker]:{token,prompt,after,reply,proof,since:Date.now()}});
+        const next={token,prompt,after,reply,proof,since:Date.now()};
+        if(message.keep===true){
+          const prefs=await policy();
+          if(!message.slot||!prefs.enabled||message.epoch!==prefs.epoch)return false;
+          const lease=await leaseFor(sender.tab.id,scope,false,message.slot);
+          if(lease.readingOnly||lease.slot!==message.slot)return false;
+          const opts=await conversationOptions(scope);
+          if(opts.noStore||opts.revision!==message.revision)return false;
+          next.keep=true;
+        }
+        await storage.set({[marker]:next});
+        if(next.keep)try{await local.set({[disk]:gateRow(next)})}
+        catch(error){await storage.remove(marker);throw error}
       }else{
         if(!state||state.token!==token)return false;
         if(op==='flight-start'){
           if(!prompt||state.prompt)return false;
           await storage.set({[marker]:{...state,prompt}});
+          // No late receipt may recreate a cleared record. A failed ID
+          // upgrade leaves the more conservative, unconfirmed reservation.
+          if(state.keep&&(await policy()).enabled&&!(await conversationOptions(scope)).noStore&&
+            (await local.get(disk))[disk]?.gate?.[0]===state.since)
+            await local.set({[disk]:gateRow({...state,prompt})});
         }else{
           if(state.prompt!==prompt)return false;
+          if(state.keep)await local.remove(disk);
           await storage.remove(marker);
         }
       }
