@@ -31,10 +31,10 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
       if(mode==='distorted')chip.textContent=chip.textContent.replace(/\s/g,'');
       if(mode==='file')chip.insertAdjacentHTML('afterend','<i data-composer-attachment>私有文件</i>');
       if(mode==='late')document.querySelector('#prompt-textarea').addEventListener('input',()=>{
-        chip.after(extra);
+        chip.after(extra);fixture.inputMutation=mode;
       },{once:true});
       if(mode==='replace')document.querySelector('#prompt-textarea').addEventListener('input',()=>{
-        chip.replaceWith(chip.cloneNode(true));
+        chip.replaceWith(chip.cloneNode(true));fixture.inputMutation=mode;
       },{once:true});
     };
     form.onsubmit=e=>{
@@ -66,10 +66,19 @@ module.exports=async(p,url,otherUrl,assert,eventually)=>{
   };
   await reload();assert.equal(await chips.textContent(),table);
   for(const mode of ['after','before','same','wrong','version','nested','distorted','file','late','replace','missing']){
-    await p.evaluate(mode=>{fixture.mode=mode;fixture.attached=false},mode);
+    await p.evaluate(mode=>{fixture.mode=mode;fixture.attached=false;fixture.inputMutation=null},mode);
     await draft.press('Enter');
     await eventually(async()=>await p.evaluate(()=>fixture.attached),'Native selection did not attach: '+mode);
-    await ui.locator('.entry:visible,textarea:not([readonly]):visible').first().waitFor();
+    // The initial quote is attached before the native input event. Another
+    // writable draft can already exist. Require the injected mutation itself
+    // and the submitting editor's release, then count every remaining chip.
+    if(mode==='late'||mode==='replace')
+      await p.waitForFunction(mode=>fixture.inputMutation===mode,mode);
+    await p.waitForFunction(()=>{
+      const root=document.querySelector('#turndeck-root')?.shadowRoot;
+      return root&&!root.querySelector('.draft[data-submitting]')&&
+        (root.querySelector('.entry')?.offsetHeight||root.querySelector('.draft textarea:not([readonly])')?.offsetHeight);
+    });
     assert.deepEqual(await p.evaluate(()=>[fixture.sent,fixture.actual]),[[],[]],mode);
     if(mode!=='missing'){
       const count=await p.locator('[data-composer-quote]').count();

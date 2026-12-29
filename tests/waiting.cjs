@@ -43,13 +43,13 @@ module.exports = async (page, url, otherUrl, assert, eventually) => {
   await page.evaluate(() => {
     const b=document.querySelector('form button');
     b.dataset.testid='stop-button';
-    b.ariaLabel='停止生成';
+    b.ariaLabel='停止生成';b.textContent='停止生成';
     b.disabled=false;
     b.onclick=event=>{
       event.preventDefault();
       window.fixture.stopped=true;
       b.dataset.testid='send-button';
-      b.ariaLabel='发送提示';
+      b.ariaLabel='发送提示';b.textContent='发送';
       b.disabled=true;
     };
     window.fixture.answer();

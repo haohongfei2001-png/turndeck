@@ -43,7 +43,7 @@ module.exports=check=>{
     assert.deepEqual(await sent(),['第一问']);
     assert.deepEqual(await d.evaluateAll(ns=>ns.map(n=>n.value)),['nextlater']);
   });
-  for(const exit of ['close','navigate'])check('I126-owner-'+exit,async({p,d,open,sent,wait})=>{
+  for(const exit of ['close','navigate','history'])check('I126-owner-'+exit,async({p,d,open,sent,wait})=>{
     await open();const owner=await p.context().newPage();
     try{
       await owner.goto(p.url());const r=owner.locator('#turndeck-root');
@@ -52,7 +52,7 @@ module.exports=check=>{
       await r.locator('textarea').first().press('Enter');await owner.waitForFunction(()=>fixture.pending);
       await d.press('Enter');await p.waitForTimeout(300);assert.deepEqual(await sent(),[]);
       const pair=await owner.evaluate(()=>[...document.querySelectorAll('#thread-list > section')].slice(-2).map(n=>n.outerHTML));
-      if(exit==='close')await owner.close();
+      if(exit!=='navigate')await owner.close();
       else await owner.evaluate(()=>{history.pushState({},'','/c/other-project-123');fixture.loadThread()});
       await p.waitForTimeout(900);await d.press('Enter');await p.waitForTimeout(850);
       assert.deepEqual(await sent(),[],'No end signal for the first question');
@@ -74,6 +74,7 @@ module.exports=check=>{
         const body=list.lastElementChild.querySelector('.markdown');
         body.classList.remove('result-streaming');body.textContent='完成';
       },pair);
+      if(exit==='history')await p.evaluate(()=>{append('user','丙');append('assistant','已结束')});
       await p.waitForTimeout(650);assert.deepEqual(await sent(),[]);
       await d.press('Enter');await wait(()=>fixture.pending);
       assert.deepEqual(await sent(),['乙稿']);

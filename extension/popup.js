@@ -24,7 +24,7 @@ const screens={
   blocked:[t('请先回到对话','Return to the chat'),
     t('关闭网页上打开的菜单或对话框，再试一次。','Close any open navigation or dialog in ChatGPT and try again.')],
   unavailable:[t('此页暂时无法分栏','Split view unavailable'),
-    t('打开有问答的对话，等页面加载完成。若窗口较小，试着放宽窗口。','Open a conversation and let it finish loading. Try widening a small window.')],
+    t('打开有问答的对话，等页面加载完成。若窗口较小，试着放宽窗口。','Open a conversation and let it finish loading. Try widening a small window.'),retry],
   changed:[t('页面状态已变化','The page has changed'),t('重新检查当前对话，再选择要打开的视图。','Check the current chat before choosing a view.'),retry],
   failure:[t('暂时无法确认状态','Status unavailable'),t('可以重新检查当前页，或从扩展管理页进入设置。','Check this tab again or open settings from your extensions manager.'),retry]
 };
@@ -36,7 +36,7 @@ function show(state){
   next.textContent=action||'';
   next.hidden=!action;
   next.disabled=false;
-  next.onclick=state==='changed'||state==='failure'?inspect:null;
+  next.onclick=state==='changed'||state==='failure'||state==='unavailable'?inspect:null;
   document.querySelector('main').setAttribute('aria-busy',String(state==='checking'));
   document.body.dataset.state=state;
 }
@@ -64,7 +64,7 @@ async function inspect(){
     if(current!==revision)return;
     const state=answer&&Object.hasOwn(screens,answer.state)?answer.state:'disconnected';
     show(state);
-    if(next.hidden||state==='changed'||state==='failure')return;
+    if(next.hidden||state==='changed'||state==='failure'||state==='unavailable')return;
     next.onclick=async()=>{
       if(current!==revision||next.disabled)return;
       next.disabled=true;

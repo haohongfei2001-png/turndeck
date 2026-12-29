@@ -111,7 +111,13 @@ namespace TurndeckPage {
   }
   export const conversation=()=>currentElement('main[data-slot="conversation"],main#main,main');
   const editorSelector=shellEditor+', #mobile-composer-prompt, #prompt-textarea[contenteditable=true], textarea#prompt-textarea, form[data-type="unified-composer"] [contenteditable="true"]';
-  export const editor=()=>currentElement(editorSelector);
+  export function editor(){
+    const first=currentElement(editorSelector);
+    if(!first||!first.closest('[hidden],[aria-hidden=true],.hidden'))return first;
+    // A cached mobile/desktop form can precede the current one in the same
+    // page. Do not confuse the reader's own off-screen position with hiding.
+    return all(editorSelector).find(e=>!e.closest('[data-app-shell-active-page=false],[hidden],[aria-hidden=true],.hidden'))??null;
+  }
   // A non-editable suggestion can still be in the editor during the
   // input event. Ignore only that widget, without touching the native DOM.
   const suggestion='[data-cumberbatch][contenteditable="false"]';
@@ -152,10 +158,31 @@ namespace TurndeckPage {
   }
   export const isStop = (b:El) => !audioControl(b)&&(b.dataset.testid === 'stop-button' || b.hasAttribute('data-stop-generating')
     || /^(stop|停止|中止)/i.test(b.ariaLabel || '') || (b.hasAttribute('data-stop-label') && b.ariaLabel===b.getAttribute('data-stop-label')));
-  export const stopButton = () => {
-    const e = editor();
-    return e && all('button[data-composer-primary-action],button[data-composer-submit],button[data-testid="stop-button"],button#composer-submit-button,button[data-stop-generating]',form(e)).find(b=>visible(b)&&isStop(b));
-  };
+  // Evidence of generation is a veto on Send. It is not sufficient
+  // authority to click Stop, especially while the primary button is reused.
+  function stopCandidates(e:El){
+    return all('button',form(e)).filter((b):b is HTMLButtonElement=>
+      b instanceof HTMLButtonElement&&visible(b)&&isStop(b)&&!b.closest('[hidden],[aria-hidden=true]')&&
+      getComputedStyle(b).visibility==='visible');
+  }
+  export function generationControl(){
+    const e=editor();
+    return !!e&&stopCandidates(e).length>0;
+  }
+  export function stopButton(){
+    const e=editor();
+    if(!e||!soleEditor(e))return null;
+    const candidates=stopCandidates(e),owner=form(e);
+    if(candidates.length!==1)return null;
+    const b=candidates[0];
+    if(b.form!==(owner instanceof HTMLFormElement?owner:null)||b.type==='reset'||
+       b.matches(':disabled,[aria-disabled=true],[formaction],[data-testid="send-button"]')||
+       b.closest('[inert]')||nativeSubmit(e))return null;
+    const labels=[b.ariaLabel,b.innerText,b.title].map(s=>s?.trim()).filter((s):s is string=>!!s);
+    const stop=/^(?:stop(?: generating| streaming| response)?|停止(?:生成|回答|回覆|回复|输出|輸出)?|中止(?:生成)?)$/i;
+    return labels.length&&labels.every(s=>stop.test(s)||s===b.dataset.stopLabel&&
+      !/send|发送|傳送|送出|提交/i.test(s))?b:null;
+  }
 
   // At the irreversible boundary, an ambiguous second editor vetoes a click.
   // A cached inactive page, hidden fallback or nested suggestion is not a second editor.

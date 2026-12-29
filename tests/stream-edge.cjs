@@ -122,11 +122,11 @@ module.exports = async (p,url,otherUrl,assert,eventually) => {
   await p.evaluate(()=>{
     const button=document.querySelector('form button');
     button.dataset.testid='stop-button';
-    button.ariaLabel='停止生成';button.disabled=false;
+    button.ariaLabel='停止生成';button.textContent='停止生成';button.disabled=false;
     button.onclick=e=>{
       e.preventDefault();
       button.dataset.testid='send-button';
-      button.ariaLabel='发送提示';button.disabled=true;
+      button.ariaLabel='发送提示';button.textContent='发送';button.disabled=true;
     };
   });
   const stop=root.locator('.dock button[aria-label="停止生成"]');
