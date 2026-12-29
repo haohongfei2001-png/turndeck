@@ -114,8 +114,12 @@ async function check(ctx,worker){
   await d.root.locator('[data-td-add]').click();
   await d.page.waitForTimeout(300);
   const sibling=await create();
-  await d.page.close();
+  // The page may already have closed while its worker release is queued.
+  // Keep the menu open through that transition and require a fresh offer.
   await sibling.root.locator('.more').click();
+  await sibling.page.waitForTimeout(150);
+  assert.equal(await sibling.root.locator('.recover-group').count(),0);
+  await d.page.close();
   assert.match(await sibling.root.locator('.recover-group').innerText(),/恢复 1 份/);
   await sibling.page.close();
   await worker.evaluate(()=>chrome.storage.local.set({split:false}));

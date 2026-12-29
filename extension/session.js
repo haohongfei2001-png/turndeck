@@ -724,6 +724,15 @@ chrome.tabs.onRemoved.addListener(id => {
     const all = await keysOf(storage);
     const keys = all.filter(k => k.startsWith(tabKey(id)));
     if (keys.length) await storage.remove(keys);
+    // A sibling may have opened its menu while this release was queued.
+    // Invalidate only existing owners of the same scope, never send drafts.
+    const prefix=tabKey(id)+'lease.';
+    const released=new Set(keys.filter(k=>k.startsWith(prefix)).map(k=>k.slice(prefix.length)));
+    const peers=all.filter(k=>!k.startsWith(tabKey(id))&&/^tab\.\d+\.lease\./.test(k));
+    for(const scope of released){
+      const owners=peers.filter(k=>k.endsWith('.lease.'+scope));
+      if(owners.length)await notifyTabs(owners,{op:'groups-changed',scope});
+    }
   });
   // A read from a newly opened tab must queue behind lease release, too.
   run(serial,()=>release).catch(()=>{});
