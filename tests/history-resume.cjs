@@ -2,7 +2,7 @@
 // are in the isolated fixture or its disposable background worker.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
-const {launch,install,url,options,populate,chat,reopen,total,tail}=require('./history-archive.cjs');
+const {launch,install,url,options,populate,chat,reopen,total,tail,centerShort}=require('./history-archive.cjs');
 async function resume(dir,errors,warm){
   const shared=warm?await launch(dir):null;
   const times=[];let tab;
@@ -85,7 +85,7 @@ async function preempt(dir,errors){
         return r;
       };
     });
-    await nav.evaluate(el=>el.scrollTop=325*60);
+    await centerShort(nav,327);
     await hit(327);
     assert.equal(await root.locator('.saved-answer[aria-busy=true]').count(),1);
     assert.equal(await root.locator('.saved-answer[data-prompt=p2] p').innerText(),'回答 2');

@@ -71,8 +71,8 @@ async function locate({n,count}){
   const root=document.querySelector('#turndeck-root').shadowRoot;
   const nav=root.querySelector('nav'),rail=nav.querySelector('[data-saved-start]');
   const start=performance.now(),box=nav.getBoundingClientRect();
-  const y=rail.getBoundingClientRect().top+(n-.5)*rail.offsetHeight/count;
-  if(y<box.top+30||y>box.bottom-30)nav.scrollTop+=y-box.top-box.height/2;
+  const bounds=rail.getBoundingClientRect(),pitch=bounds.height/count,y=bounds.top+(n-.5)*pitch;
+  if(y<box.top+pitch/2||y>box.bottom-pitch/2)nav.scrollTop+=y-box.top-box.height/2;
   do{
     const b=rail.querySelector('[data-saved-prompt="p'+n+'"]');
     if(b&&!b.disabled){

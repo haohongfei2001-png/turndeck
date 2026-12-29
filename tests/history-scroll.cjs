@@ -9,7 +9,7 @@ module.exports=check=>{
     await p.mouse.move(b.x+b.width*.45,b.y+b.height*.4);
     await p.mouse.wheel(0,-4000);
   };
-  for(const mode of ['long','short','button','stalled','choice','wrapper','shift','keyboard']){
+  for(const mode of ['long','short','immediate','button','stalled','choice','wrapper','shift','keyboard']){
     check('I157-history-scroll-'+mode,async({p,r,d,open,sent,wait})=>{
       const short=mode==='short',initial=short?2:24,pages=mode==='long'?4:1,batch=6;
       const total=initial+batch*pages;
@@ -49,7 +49,9 @@ module.exports=check=>{
             }
             list.prepend(...older.splice(-batch));
           };
-          if(mode!=='choice')setTimeout(fixture.release,100);
+          // Some hosts mount the prefix in the very same scroll event.
+          if(mode==='immediate')fixture.release();
+          else if(mode!=='choice')setTimeout(fixture.release,100);
         };
         if(mode==='button'||mode==='choice'){
           for(const hidden of [true,false]){
@@ -155,13 +157,25 @@ module.exports=check=>{
     const point=await nav.evaluate(n=>{
       n.scrollTop=0;
       const [a,b]=n.querySelectorAll('.turn'),box=a.getBoundingClientRect();
-      return {x:box.right-25,y:box.top+box.height/2,row:b.getBoundingClientRect().top-box.top};
+      const row=b.getBoundingClientRect().top-box.top;
+      fixture.hits=[];
+      for(const kind of ['pointerdown','pointerup','click'])n.addEventListener(kind,e=>{
+        if(!e.isTrusted)return;
+        const button=e.composedPath().find(el=>el.classList?.contains('turn'));
+        fixture.hits.push([kind,button?.textContent??'gap',e.detail]);
+      },true);
+      return {x:box.right-25,y:box.top+box.height/2,row};
     });
-    await p.mouse.move(point.x,point.y);
-    for(const [drag,distance] of [[true,point.row],[false,3*point.row],[false,2*point.row+26],[false,point.row]]){
-      await cards.last().click();
+    const verifySelection=async n=>{
+      assert.equal(await nav.locator('.turn[aria-current=true]').innerText(),'问题 '+n);
+      assert.equal(await p.locator('[data-td-answer] .markdown').innerText(),'回答 '+n);
+      assert.equal(await d.inputValue(),'原稿');assert.deepEqual(await sent(),[]);
+    };
+    // Real inputs at one screen position. The rail moves between down
+    // and up. A click on their common ancestor cannot select either row.
+    for(const [drag,distance,down] of [[true,1,'问题 2'],[false,3,'问题 4'],[false,2.5,'gap'],[false,1,'问题 2']]){
       await p.mouse.move(point.x,point.y);
-      await nav.evaluate((n,h)=>n.scrollTop=h,distance+1);await frame(p);
+      await nav.evaluate((n,h)=>{n.scrollTop=h;fixture.hits=[]},distance*point.row+1);await frame(p);
       await nav.evaluate(el=>el.addEventListener('wheel',()=>fixture.wheel=true,{once:true,passive:true}));
       await p.mouse.wheel(0,-1);
       await p.waitForFunction(()=>{if(fixture.wheel){fixture.wheel=false;return true}});
@@ -169,9 +183,50 @@ module.exports=check=>{
       if(drag)await p.mouse.move(point.x-6,point.y);
       await nav.evaluate(n=>n.scrollTop=0);
       await p.mouse.up();await frame(p);
-      assert.equal(await p.locator('[data-td-answer] .markdown').innerText(),drag?'回答 40':'回答 1');
-      assert.equal(await d.inputValue(),'原稿');assert.deepEqual(await sent(),[]);
-      await p.mouse.move(point.x,point.y);
+      assert.deepEqual(await p.evaluate(()=>fixture.hits.map(([kind,id])=>[kind,id])),
+        [['pointerdown',down],['pointerup','问题 1'],['click','gap']]);
+      await verifySelection(40);
+    }
+    // A subsequent wheel cannot complete a click in the gap.
+    await nav.evaluate((n,row)=>{n.scrollTop=row/2;fixture.hits=[]},point.row);await frame(p);
+    await p.mouse.click(point.x,point.y);
+    await p.mouse.wheel(0,-point.row);
+    await p.waitForFunction(()=>document.querySelector('#turndeck-root').shadowRoot.querySelector('nav').scrollTop===0);
+    await frame(p);
+    assert.deepEqual(await p.evaluate(()=>fixture.hits.map(([kind,id])=>[kind,id])),
+      [['pointerdown','gap'],['pointerup','gap'],['click','gap']]);
+    await verifySelection(40);
+    // A removed native pair invalidates the original button. The new
+    // row at this point must not receive a click intended for that pair.
+    await p.evaluate(()=>fixture.hits=[]);
+    await p.mouse.down();
+    await p.evaluate(()=>{list.firstElementChild.remove();list.firstElementChild.remove()});
+    await p.waitForFunction(()=>document.querySelector('#turndeck-root').shadowRoot
+      .querySelector('nav .turn')?.textContent==='问题 2');
+    // A verified saved copy of #1 may now occupy the original slot.
+    // Put the actual next web button under the still-held pointer.
+    await nav.evaluate((n,y)=>{
+      const b=n.querySelector('.turn').getBoundingClientRect();
+      n.scrollTop+=b.top+b.height/2-y;
+    },point.y);
+    await frame(p);
+    await p.mouse.up();await frame(p);
+    assert.deepEqual(await p.evaluate(()=>fixture.hits.slice(0,2).map(([kind,id])=>[kind,id])),
+      [['pointerdown','问题 1'],['pointerup','问题 2']]);
+    await verifySelection(40);
+    // Normal hits stay synchronous. Enter and Space activate the currently
+    // focused button without requiring any pointer history.
+    await p.evaluate(()=>fixture.hits=[]);
+    await p.mouse.click(point.x,point.y);
+    assert.deepEqual(await p.evaluate(()=>fixture.hits.map(([kind,id])=>[kind,id])),
+      [['pointerdown','问题 2'],['pointerup','问题 2'],['click','问题 2']]);
+    await verifySelection(2);
+    for(const [key,n] of [['Enter',3],['Space',4]]){
+      await cards.nth(n-2).focus();
+      await p.evaluate(()=>fixture.hits=[]);
+      await p.keyboard.press(key);
+      assert.deepEqual(await p.evaluate(()=>fixture.hits),[['click','问题 '+n,0]]);
+      await verifySelection(n);
     }
   });
   // Delay the first batch until the subsequent input has actually arrived.
@@ -328,7 +383,16 @@ module.exports=check=>{
     await p.waitForTimeout(360);
     assert.ok(await d.isVisible(),'The reader closed when the live tail left the window');
     assert.equal(await cards.first().innerText(),'问题 1');
-    assert.equal(await nav.locator('[aria-current=true]').count(),0);
+    assert.equal(await nav.locator('.turn[aria-current=true]').count(),0);
+    // The live tail left the web window. Its local, verified copy is
+    // the one current answer, including its complete body and identity.
+    const current=nav.locator('[aria-current=true]');
+    assert.equal(await current.count(),1);
+    assert.equal(await current.innerText(),'问题 8');
+    assert.equal(await current.getAttribute('data-saved-prompt'),'message-15');
+    const saved=r.locator('.saved-answer:visible');
+    assert.equal(await saved.getAttribute('data-prompt'),'message-15');
+    assert.equal(await saved.textContent(),'回答 8'+'，长文。'.repeat(1150));
     assert.equal(await p.locator('[data-td-answer]:visible').count(),0);
     if(mode==='switch')await cards.first().click();
     if(mode==='twice'){

@@ -2,7 +2,7 @@
 // A valid manifest does not prove that its bodies survived on disk.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
-const {launch,options,status,populate,chat,total,tail}=require('./history-archive.cjs');
+const {launch,options,status,populate,chat,total,tail,centerShort}=require('./history-archive.cjs');
 const draftText='正文缺失时仍保留这份未发稿';
 
 async function damage(){
@@ -75,7 +75,7 @@ function reader(p){
   };
   const jump=async()=>{
     await nav.locator('[data-saved-start]').waitFor({state:'attached'});
-    await nav.evaluate(nav=>nav.scrollTop=496*60);
+    await centerShort(nav,504);
     await button(504).waitFor();
   };
   return {root,nav,draft,hit,check,jump};

@@ -121,6 +121,16 @@ async function chat(ctx,first,errors){
   await p.waitForFunction(()=>probe.native>0);
   return p;
 }
+// The synthetic saved prefix consists entirely of single-line questions.
+// Measure its actual extent before jumping. Never wait for the answer here.
+function centerShort(nav,n,count=total-tail){
+  return nav.evaluate((el,{n,count})=>{
+    const at=performance.now(),rail=el.querySelector('[data-saved-start]').getBoundingClientRect();
+    if(!rail.height||n<1||n>count)throw Error('Invalid fixture jump to '+n);
+    el.scrollTop+=rail.top-el.getBoundingClientRect().top+(n-.5)*rail.height/count-el.clientHeight/2;
+    return [probe.clicks.length,at];
+  },{n,count});
+}
 async function populate(dir,errors,bookmark=false){
   const ctx=await launch(dir);
   try{
@@ -234,12 +244,7 @@ async function reopen(dir,errors,clearCopies=false){
         // Coprime stride, 28 distinct targets. Switch away before each repeat.
         const order=Array.from({length:28},(_,i)=>30+16*(i*11%28));
         for(let i=0;i<order.length;i+=2)for(const repeat of [false,true])for(const n of order.slice(i,i+2)){
-          const [index,jump]=await nav.evaluate((el,{n,count})=>{
-            const rail=el.querySelector('[data-saved-start]'),at=performance.now();
-            el.scrollTop+=rail.getBoundingClientRect().top-el.getBoundingClientRect().top+
-              (n-.5)*rail.offsetHeight/count-el.clientHeight/2;
-            return [probe.clicks.length,at];
-          },{n,count:total-tail});
+          const [index,jump]=await centerShort(nav,n);
           await nav.locator('.saved-question[data-saved-prompt="p'+n+'"]').click();
           await p.waitForFunction(i=>!!probe.clicks[i]?.ready,index);
           const c=await p.evaluate(i=>({...probe.clicks[i],origin:performance.timeOrigin}),index);
@@ -277,7 +282,7 @@ async function reopen(dir,errors,clearCopies=false){
       await read(2);
       assert.equal((await status(opt)).count,total);
       await clear('reading');
-      await nav.evaluate(el=>el.scrollTop=320*60);
+      await centerShort(nav,322);
       await nav.locator('.saved-question[data-saved-prompt=p322]').click();
       await root.locator('.saved-answer[data-prompt=p322]').waitFor();
       assert.equal(await root.locator('.saved-answer p').innerText(),'回答 322');
@@ -320,7 +325,7 @@ async function refreshNative(dir,errors,overlap=false){
     const p=await chat(ctx,total-tail+1,errors),root=p.locator('#turndeck-root');
     await root.locator('nav [data-saved-start]').waitFor({state:'attached'});
     const button=root.locator('.saved-question[data-saved-prompt="p504"]');
-    await root.locator('nav').evaluate(nav=>nav.scrollTop=504*60-200);
+    await centerShort(root.locator('nav'),504);
     await button.click();
     await root.locator('.saved-answer[data-prompt="p504"] p').waitFor();
     assert.equal(await root.locator('.saved-answer p').innerText(),'回答 504');
@@ -335,7 +340,7 @@ async function refreshNative(dir,errors,overlap=false){
           return original(m);
         };
       });
-      await root.locator('nav').evaluate(nav=>nav.scrollTop=250*60);
+      await centerShort(root.locator('nav'),252);
       await root.locator('[data-saved-prompt=p252]').click();
       assert.equal(await root.locator('.saved-answer[data-prompt=p504][aria-busy=true]').count(),1);
     }
@@ -387,4 +392,4 @@ async function main(){
   }finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})}
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
-module.exports={launch,install,url,options,status,populate,chat,reopen,total,tail};
+module.exports={launch,install,url,options,status,populate,chat,reopen,total,tail,centerShort};

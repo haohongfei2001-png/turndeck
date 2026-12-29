@@ -8,7 +8,7 @@ const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
   .replace('data-logged-out','').replace('<html lang="zh-CN">','<html lang="zh-CN" data-user-id="td-burst">');
 const config={total:120,initial:24,batch:12,delay:process.argv.includes('--fast-site')?30:80,period:92,clickPeriod:120,observe:1500};
 const raw=process.argv.includes('--raw');
-const {install,calibrateTargets,matchInputs,confirmed}=require('./history-pace.cjs');
+const {install,calibrateTargets,matchInputs,confirmed,hit}=require('./history-pace.cjs');
 // Record distances and exact hit points once on the fully mounted rail.
 // A missing page is never a reason to postpone, retarget or retry a click.
 function trace({row,range,y,first}){
@@ -53,9 +53,9 @@ function report(prepared,factor,steps,state){
   let lastShown,slow=0;
   const picks=expected.map((s,i)=>{
     const input=byStep.get(s);
-    const actual=input?.id||input?.released||0;
+    const actual=input?.id||0;
     const next=expected[i+1];
-    const valid=input&&actual===s.target;
+    const valid=hit(input,s.target);
     const until=next?Math.min(start+next.at,byStep.get(next)?.source??Infinity):Infinity;
     const shown=valid?confirmed(frames,f=>f.readable===s.target,input.at,until):null;
     const visible=valid&&frames.find(f=>f.at>=input.at&&f.at<until&&f.readable===s.target);

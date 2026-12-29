@@ -98,7 +98,7 @@
 | [I154](ISSUE_CENTER.md#td-i154) · P1 | TD-005 · 使用原生菜单 | 可用原生控件不重复。菜单展开不发、不假报占用、不挤稿。关闭即恢复，已有原文可核对。 | [菜单](tests/maturity.cjs) |
 | [I155](ISSUE_CENTER.md#td-i155) · P1 | TD-025 · 同毫秒混贴 | 同名等长异图按原序核对实收。相同内容不提交，不更改原件，不以时间戳充当内容证明。 | [图片](tests/maturity.cjs) |
 | [I156](ISSUE_CENTER.md#td-i156) · P1 | TD-013 · 登录页建议占位 | 等网页撤下空段标识后逐字核对一次。真实换行和内容差异不放过。 | [建议占位](tests/maturity.cjs) |
-| [I157](ISSUE_CENTER.md#td-i157) · P1 | TD-008 · 分段历史与复用容器 | 问题栏及连续阅读能按需上翻，短答也能触发。验逐批顺序、同条件原生速度与补载时实际点中目标。历史残段不能混进回答。分支、重挂、换题与迟到链接按身份恢复。末轮缺失或身份冲突不能发。 | [历史边界](tests/host.cjs) · [持续上翻](tests/history-scroll.cjs) · [原生对照](tests/history-timing.cjs) · [实测和待验](ISSUE_CENTER.md#问题栏持续上翻) |
+| [I157](ISSUE_CENTER.md#td-i157) · P1 | TD-008 · 分段历史与复用容器 | 问题栏及连续阅读能按需上翻，短答也能触发。验逐批顺序、同条件原生速度与补载时实际点中目标。历史残段不能混进回答。分支、重挂、换题与迟到链接按身份恢复。末轮缺失或身份冲突不能发。 | [历史边界](tests/host.cjs) · [持续上翻](tests/history-scroll.cjs) · [中段接续](tests/history-middle.cjs) · [原生对照](tests/history-timing.cjs) · [实测和待验](ISSUE_CENTER.md#问题栏持续上翻) |
 | [I158](ISSUE_CENTER.md#td-i158) · P1 | TD-008 · 隐藏副本与目标重识别 | 只使用当前页唯一有效目标。停止、取消与受限的原生输入不误发、不串稿。 | [控件](tests/host.cjs) |
 | [I159](ISSUE_CENTER.md#td-i159) · P1 | TD-005 · 网页写入命令不可用 | 原生编辑器只接收一次写入。多行、改名图片和窗口恢复分别核对。拒收、部分写入、失去归属均保稿停交。 | [写入](tests/host.cjs) |
 

@@ -195,7 +195,7 @@
     if(!q||width<66||!measure)return;
     let edge=-1;
     for(const j of [item.index-1,item.index+1]){
-      const other=turns[j]?.question;
+      const other=item.neighbor?item.neighbor(j):turns[j]?.question;
       if(!other||other===q)continue;
       let n=0;
       while(n<q.length&&n<other.length&&other[n]===q[n])n++;
@@ -2093,7 +2093,7 @@
   // One native request per verified head. Only additional, unconsumed
   // movement can authorize the next request after a prepend.
   type HistoryLine={turn:Turn;top:number};
-  type HistoryMotion={region:El;last:number;speed:number;remaining:number;covered:number;supplied?:number;heads:Set<string>};
+  type HistoryMotion={region:El;last:number;wheelAt?:number;speed:number;remaining:number;covered:number;supplied?:number;heads:Set<string>};
   let earlier:{head:string;retry?:boolean;line?:HistoryLine;timer:number;touched?:boolean;started:number;motion?:HistoryMotion}|undefined;
   let historyMotion:HistoryMotion|undefined,historyLatency=110;
   let offscreen:{prompt:string;reply:string;question:string;place?:Place}|undefined;
@@ -2271,7 +2271,7 @@
     rememberFor(current,place);
     keepLine();
   }
-  function upward(region:El,delta:number,pixel=false){
+  function upward(region:El,delta:number,pixel=false,wheelAt?:number){
     if(!active||!scroller||!delta)return;
     const rail=region===nav;
     if(!rail&&!continuous()&&!offscreen)return;
@@ -2299,8 +2299,14 @@
     if(historyMotion&&historyMotion.region!==region)cancelHistoryIntent();
     if(!historyMotion||(!earlier&&now-historyMotion.last>180))
       historyMotion={region,last:0,speed:0,remaining:0,covered:0,heads:new Set()};
-    const motion=historyMotion,interval=now-motion.last;
-    if(motion.last&&interval<180){
+    const motion=historyMotion,delivery=now-motion.last;
+    // Layout can bunch wheel callbacks together or stretch them apart.
+    // Use a recent monotonic input clock only to estimate the next step.
+    // Delivery time still owns the gesture lifetime and request ordering.
+    const stamp=wheelAt&&wheelAt<=now&&now-wheelAt<180?wheelAt:undefined;
+    const interval=stamp&&motion.wheelAt&&stamp>motion.wheelAt?stamp-motion.wheelAt:delivery;
+    motion.wheelAt=stamp;
+    if(motion.last&&delivery<180&&interval<180){
       const speed=-delta/Math.max(8,interval);
       motion.speed=motion.speed ? .4*motion.speed+.6*speed : speed;
     }else motion.speed=0;
@@ -4030,23 +4036,10 @@
     }
   }
 
-  type Card = {
-    card:El; row:HTMLButtonElement; heading:El; expand:HTMLButtonElement; activate:()=>void;
-    index:number; question:string; hits:Span[]; preview?:Span; measured:number;
-  };
-  // A compositor scroll can finish between a stationary mouse press and
-  // release. Chromium then delivers one trusted click to the common rail,
-  // not either button. Accept only the exact button under the release at
-  // a settled edge. Never synthesize a click, forward an action or infer
-  // a destination from the direction or the text.
-  let lastWheel=-Infinity;
-  let press:{id:number;x:number;y:number;at:number;down?:Card;up?:Card;epoch:number}|undefined;
-  const questionAt=(target:EventTarget|null)=>{
-    const row=target instanceof Element?target.closest<HTMLButtonElement>('button.turn:enabled'):null;
-    const item=row?.dataset.tdTurn?rows.get(row.dataset.tdTurn):undefined;
-    return item?.row===row?item:undefined;
-  };
-  let wheelFraction=0,wheelTop=-1;
+  type Card=TurndeckArchive.QuestionCard;
+  // Only the original button owns a click. Scroll events move the rail,
+  // never complete a cancelled press or turn blank space into a selection.
+  let lastWheel=-Infinity,wheelFraction=0,wheelTop=-1;
   nav.addEventListener('wheel',event=>{
     if(!event.isTrusted||event.ctrlKey||event.shiftKey||Math.abs(event.deltaY)<=Math.abs(event.deltaX))return;
     const previous=lastWheel;lastWheel=event.timeStamp;
@@ -4063,42 +4056,15 @@
     const target=Math.max(0,Math.min(max,top+event.deltaY+wheelFraction));
     nav.scrollTop=target;
     wheelTop=nav.scrollTop;wheelFraction=target-wheelTop;
+    if(top!==wheelTop&&(wheelTop===0||wheelTop===max))archive.mountEdge(wheelTop===0);
   },{passive:false});
-  nav.addEventListener('pointerdown',event=>{
-    press=undefined;
-    if(!event.isTrusted||event.pointerType!=='mouse'||event.button!==0||event.timeStamp-lastWheel>110||
-       event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
-    const down=questionAt(event.target);
-    // The last composited step can span multiple rows or a gap between
-    // them. The original press must stay within the question rail itself.
-    if(down||event.target===nav)
-      press={id:event.pointerId,x:event.clientX,y:event.clientY,at:event.timeStamp,down,epoch:scopeEpoch};
-  });
-  nav.addEventListener('pointercancel',()=>{press=undefined});
-  nav.addEventListener('pointermove',e=>{
-    if(press&&(press.x!==e.clientX||press.y!==e.clientY))press=undefined;
-  });
-  nav.addEventListener('pointerup',e=>{
-    if(!press||!e.isTrusted||press.id!==e.pointerId||press.x!==e.clientX||press.y!==e.clientY||
-       e.timeStamp-press.at>90){press=undefined;return}
-    press.up=questionAt(e.target);
-  });
-  nav.addEventListener('click',event=>{
-    const point=press;press=undefined;
-    if(!point?.up||!event.isTrusted||event.target!==nav||event.button!==0||!event.detail||
-       event.timeStamp-point.at>110||!active||point.epoch!==scopeEpoch||!panelOpen||
-       point.down&&(!point.down.row.isConnected||point.down===point.up)||
-       nav.scrollTop>1&&nav.scrollHeight-nav.clientHeight-nav.scrollTop>1||
-       questionAt(shadow.elementFromPoint(point.x,point.y))!==point.up||
-       window.getSelection()?.isCollapsed===false||route()!==key||identity(key)!==account)return;
-    point.up.activate();
-  });
-  function createCard(id:string,index:number):Card {
+  function createCard(id:string,index:number,saved?:{select:()=>void;resize:()=>void}):Card {
     const card=create('div','card');
-    const row=create('button','turn');
+    const row=create('button',saved?'saved-question':'turn');
     const heading=create('span');
     heading.id='prompt-'+(++nextCardId);
-    row.type='button';row.dataset.tdTurn=id;row.dir='auto';
+    row.type='button';row.dir='auto';
+    if(saved)row.dataset.savedPrompt=id;else row.dataset.tdTurn=id;
     row.append(heading);
     const activate=()=>{
       if(archive.showing||archive.selecting){
@@ -4123,8 +4089,8 @@
     expand.dataset.tdExpand='';expand.hidden=true;
     expand.setAttribute('aria-controls',heading.id);
     expand.setAttribute('aria-expanded','false');
-    row.onclick=activate;
-    const item:Card={index,row,heading,card,expand,activate,question:'',hits:[],measured:0};
+    row.onclick=saved?e=>{if(e.isTrusted)saved.select()}:activate;
+    const item:Card={index,row,heading,card,expand,question:'',hits:[],measured:0};
     expand.onmousedown=event=>{
       if(event.button===0&&item.hits.length&&shadow.activeElement===query)event.preventDefault();
     };
@@ -4132,7 +4098,7 @@
       const full=!card.classList.contains('full');
       const box=nav.getBoundingClientRect();
       setExpanded(item,full);
-      paintMatch(item);
+      paintMatch(item);saved?.resize();
       card.classList.toggle('tall',full&&card.offsetHeight>nav.clientHeight-16);
       const after=card.getBoundingClientRect();
       // Only the chevron animates. Keep both the disclosure and adjacent click targets
@@ -4153,11 +4119,11 @@
     expand.setAttribute('aria-expanded',String(full));
     expand.firstChild!.nodeValue=full?t('收起','Less'):t('展开','More');
   }
-  function measureCards(drag=false) {
+  function measureCards(drag=false,group?:Card[]) {
     if(!active||!panelOpen)return;
     // A streaming answer or a draft growing by one line need not reflow every card.
     const metric=nav.clientWidth-2*parseFloat(getComputedStyle(nav).paddingLeft);
-    const dirty=[...rows.values()].filter(r=>r.measured!==metric&&!deferredCards.has(r.card)&&!r.card.hidden);
+    const dirty=(group??[...rows.values()]).filter(r=>r.measured!==metric&&!deferredCards.has(r.card)&&!r.card.hidden);
     if(!dirty.length)return;
     const full=dirty.map(({card})=>card.classList.contains('full'));
     // Read all leads before changing any DOM. Even on expansion, a prefix
@@ -4202,7 +4168,7 @@
     const cards=all('.card.full:not([hidden])',nav);
     if(!cards.length)return;
     const limit=nav.clientHeight-16;
-    const tall=cards.map(card=>$('.turn span',card)!.offsetHeight+24>limit);
+    const tall=cards.map(card=>$(':is(.turn,.saved-question) span',card)!.offsetHeight+24>limit);
     cards.forEach((card,i)=>card.classList.toggle('tall',tall[i]));
   }
   function updateUnread(force=false) {
@@ -4280,7 +4246,7 @@
     let anchor: {card: El; top: number}|undefined;
     if(panelOpen && rows.size && turns[0]?.id!==$('.turn',nav)?.dataset.tdTurn){
       const top=nav.getBoundingClientRect().top;
-      for(const card of all('.card:not([hidden])',nav)){
+      for(const card of all(':scope > .card:not([hidden])',nav)){
         const rect=card.getBoundingClientRect();
         if(rect.bottom>top && ids.has($('.turn',card)!.dataset.tdTurn!)){
           anchor={card,top:rect.top};break;
@@ -5038,7 +5004,7 @@
     if(event.ctrlKey||event.shiftKey||Math.abs(event.deltaX)>Math.abs(event.deltaY))return;
     const region=historyRegion(event);
     if(region)upward(region,event.deltaY*(event.deltaMode===1?18:event.deltaMode===2?region.clientHeight:1),
-      event.deltaMode===WheelEvent.DOM_DELTA_PIXEL);
+      event.deltaMode===WheelEvent.DOM_DELTA_PIXEL,event.timeStamp);
     else if(event.isTrusted&&event.deltaY)cancelHistoryIntent();
   },{...listen,capture:true,passive:true});
   document.addEventListener('touchstart',event=>{touchY=event.touches[0]?.clientY??0},{...listen,capture:true,passive:true});
@@ -5258,7 +5224,7 @@
 
   function closeReader(focus:boolean) {
     if(archive.showing&&placeTimer)storePlace();
-    archive.reset();press=undefined;lastWheel=-Infinity;
+    archive.reset();lastWheel=-Infinity;
     stopResize?.();
     lastUp=0;lastRetry=-Infinity;retryControl=false;
     endEarlier();cancelHistoryIntent();historyLatency=110;offscreen=tailProbe=undefined;browsingHistory=false;
@@ -5386,15 +5352,23 @@
     if(active&&narrow&&compactWriting)label(pencil,t('收起草稿','Hide drafts'));
     if(active){updateReadingState();renderTurns();updateControls();updateUnread(true);measureCards()}
   }
-  let viewportRepair:(()=>void)|undefined;
+  let viewportRepair:(()=>void)|undefined,refreshDuringRepair=false;
   let attemptedTail:string|undefined,lostTail:string|undefined;
   let probedViewport:{width:number;height:number}|undefined;
   function requestBoundary(next:Turn[],edge:'start'|'end'='end',gesture=false,delivered?:()=>void){
     if(nativeOpen||voice||!scroller||document.hidden||window.getSelection()?.isCollapsed===false)return;
     const current=next.find(x=>x.id===selected);
+    const page=gesture&&edge==='start'&&earlier?.motion?.region===nav?earlier:undefined;
+    let reached=false;
+    refreshDuringRepair=false;
     if(current||offscreen&&gesture)viewportRepair=TurndeckReading.recoverViewport(current,scroller,()=>{
-      viewportRepair=undefined;schedule();
-    },edge,continuous(),gesture,delivered);
+      viewportRepair=undefined;
+      // A rail probe only borrowed the offset. Its own restoration is
+      // not a transcript update. Replay a refresh that had to stop for
+      // the repair, including a page mounted inside the scroll handler.
+      if(!page||!reached||refreshDuringRepair||earlier!==page||page.motion!==historyMotion||
+         page.touched||busy||pending||resuming||document.hidden)schedule();
+    },edge,continuous(),gesture,()=>{reached=true;delivered?.()});
   }
   // Require a continuous overlap of stable native identities. Neither the
   // number of elements nor a repeated question identifies a moving window.
@@ -5453,6 +5427,7 @@
   }
   function refresh() {
     refreshFrame=0;
+    if(viewportRepair)refreshDuringRepair=true;
     if(disposed||!validReader())return;
     try {
       const path=route();
@@ -5948,6 +5923,8 @@
   let archiveCheck=false,archiveBox:El|undefined;
   const archive=TurndeckArchive.create(nav,shadow,{
     label:t,send:req=>runtime?.sendMessage(req),changed:scheduleFind,
+    make:(id,index,select,resize)=>createCard(id,index,{select,resize}),
+    measure:cards=>measureCards(false,cards),expand:setExpanded,
     access(){
       if(!active||disposed||!main||!scroller?.isConnected||privateTab||!scope||localPrefs.noStore||
          !(draftSlot||previewToken)||!account.startsWith('[')||!key.startsWith('/c/')||key!==route()||

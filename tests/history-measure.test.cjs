@@ -9,7 +9,8 @@ const {report,trace}=require('./history-burst.cjs');
 const wheel=(at,dy,target=1)=>({kind:'wheel',at,dy,y:400,target});
 const pick=(at,target,y=target*54)=>({kind:'click',at,target,y});
 function replay(steps){
-  const events=steps.map(s=>({kind:s.kind,source:s.at+100,at:s.at+101,y:s.y,dy:s.dy,id:s.target}));
+  const events=steps.map(s=>({kind:s.kind,source:s.at+100,at:s.at+101,y:s.y,dy:s.dy,id:s.target,
+    ...(s.kind==='click'?{pressed:s.target,released:s.target,sameButton:true}:{})}));
   const frames=[{at:50,ready:1},{at:66,ready:1}];
   for(const s of steps)for(const delta of [10,26])
     frames.push({at:100+s.at+delta,ready:1,readable:s.kind==='click'?s.target:0,firstVisibleRow:s.target});
@@ -116,5 +117,21 @@ test('unrounded second-frame time enforces the 50 ms cutoff in both reports',()=
       assert.equal(row.slow,delay>50?1:0);
       assert.equal(row.ok,delay<=50);
     }
+  }
+});
+test('a rail release, mismatched press, missed release or replaced button cannot score a hit',()=>{
+  const steps=[wheel(0,-162),pick(92,1)];
+  for(const change of [{id:0,pressed:2,sameButton:false},{pressed:2},{released:0},{sameButton:false}]){
+    // The requested answer is already visible for two frames. None of
+    // these invalid clicks may take credit for that pre-existing state.
+    const state=replay(steps);
+    for(const frame of state.frames)frame.readable=1;
+    Object.assign(state.events[1],change);
+    const pace=measure(steps,state,false,1,true),burst=report(false,1,steps,state);
+    assert.equal(calibrateTargets(steps,state,120),false);
+    assert.deepEqual([pace.ok,pace.wrong,pace.clickP95],[false,1,null]);
+    assert.deepEqual([burst.ok,burst.picks[0].readableMs],[false,null]);
+    assert.equal(pace.observed[1].actual,change.id??1);
+    assert.equal(burst.picks[0].actual,change.id??1);
   }
 });

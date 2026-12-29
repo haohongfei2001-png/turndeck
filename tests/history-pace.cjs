@@ -31,19 +31,23 @@ function install({total,initial,batch,delay}){
         page.first=older.length+1;page.mount=performance.now();
       },delay);
     });
-    // Keep both physical targets and the actual click recipient. A
-    // stationary release across a scrolling button boundary can produce
-    // a click on nav. Count it only if the intended answer is also shown.
-    let release=0;
-    window.addEventListener('pointerup',e=>{
+    // A physical hit needs the same live button and turn identity at
+    // press, release and click. Record misses without redirecting them.
+    const button=e=>e.composedPath().find(el=>el.classList?.contains('turn')&&el.isConnected&&!el.disabled);
+    const number=row=>row?(+row.dataset.tdTurn.slice(5)+1)/2:0;
+    let down,up,pressed,released;
+    for(const kind of ['pointerdown','pointerup','pointercancel','wheel','click'])window.addEventListener(kind,e=>{
       if(!state.armed||!e.isTrusted)return;
-      const row=e.composedPath().find(el=>el.classList?.contains('turn'));
-      release=row?(+row.dataset.tdTurn.slice(5)+1)/2:0;
-    },true);
-    for(const kind of ['wheel','click'])window.addEventListener(kind,e=>{
-      if(!state.armed||!e.isTrusted)return;
-      const card=e.composedPath().find(el=>el.classList?.contains('turn'));
-      state.events.push({kind,source:e.timeStamp,at:performance.now(),y:e.clientY,dy:e.deltaY,released:kind==='click'&&e.composedPath()[0]?.tagName==='NAV'?release:0,id:card?(+card.dataset.tdTurn.slice(5)+1)/2:0});
+      const card=button(e);
+      if(kind==='pointerdown'){down=card;pressed=number(card);up=undefined;released=0;return}
+      if(kind==='pointerup'){up=card;released=number(card);return}
+      if(kind==='pointercancel'){down=up=undefined;return}
+      const event={kind,source:e.timeStamp,at:performance.now(),y:e.clientY,dy:e.deltaY,id:number(card)};
+      if(kind==='click'){
+        Object.assign(event,{pressed,released,sameButton:!!card&&card===down&&card===up});
+        down=up=undefined;pressed=released=0;
+      }
+      state.events.push(event);
     },{capture:true,passive:true});
     state.start=trackRail=>{
       const root=document.getElementById('turndeck-root').shadowRoot,nav=root.querySelector('nav');
@@ -92,10 +96,14 @@ function install({total,initial,batch,delay}){
     };
   },{once:true});
 }
+function hit(input,target){
+  return !!input?.sameButton&&input.id===target&&input.pressed===target&&input.released===target;
+}
 // Freeze the visible top row just before the next input on the prepared
 // trace. Never infer a target by dividing scrollTop by the last row's height.
 function calibrateTargets(steps,{events,frames},total){
-  if(!matchInputs(steps,events).inputsOK)return false;
+  if(!matchInputs(steps,events).inputsOK||
+     steps.some((s,i)=>s.kind==='click'&&!hit(events[i],s.target)))return false;
   const targets=steps.map((s,i)=>{
     if(s.kind==='click')return s.target;
     const next=events[i+1]?.source??Infinity;
@@ -243,9 +251,9 @@ function measure(actions,{events,frames,pages,overlap},prepared,factor,raw=proce
     const detail={...step,lead,dispatch:input?input.source-due:null,handler:input?input.at-input.source:null};
     if(step.kind==='click'){
       const next=clicks[clicks.indexOf(step)+1];
-      detail.actual=input?.id||input?.released||0;
-      const valid=detail.actual===step.target;
-      if(valid&&!input.id)detail.railRelease=true;
+      detail.actual=input?.id||0;
+      const valid=hit(input,step.target);
+      if(!detail.actual&&input?.released)detail.railRelease=true;
       const end=next?Math.min(start+next.at,byStep.get(next)?.source??Infinity):Infinity;
       const shown=valid&&confirmed(frames,f=>f.readable===step.target,input.at,end);
       if(shown){
@@ -290,5 +298,5 @@ async function main(){
     if(!profile.calibrated||results.some(r=>r.factor<=2&&!r.ok))process.exitCode=1;
   }finally{await ctx.close()}
 }
-module.exports={install,calibrateTargets,matchInputs,confirmed,measure};
+module.exports={install,calibrateTargets,matchInputs,confirmed,measure,hit};
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
