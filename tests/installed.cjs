@@ -146,9 +146,16 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const item=edge?manager.locator('extension-card:has(.toggle-switch[aria-label*="Turndeck"])'):
       manager.locator('extensions-item[id="'+id+'"]');
     const control=item.locator('#enableToggle,.toggle-switch');
+    const nativeRestored=async label=>{
+      // No clicks, tab activation or reload may be needed to disarm an old page.
+      await root.waitFor({state:'detached',timeout:3200}).catch(()=>assert.fail(label+' left the reader mounted on an idle document'));
+      assert.equal(await p.locator('[data-td-active],[data-td-hidden],[data-td-form],[data-td-answer],[data-td-scroll]').count(),0,label);
+      assert.ok(await native.isVisible(),label);
+      assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    };
     await control.click();
-    await p.bringToFront();await p.locator('header').click();
-    await root.waitFor({state:'detached'});
+    await nativeRestored('disable');
+    await p.bringToFront();
     assert.equal(await p.locator('[data-td-active],[data-td-hidden]').count(),0);
     await native.fill('原对话可用');
     await manager.bringToFront();await control.click();
@@ -167,7 +174,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       await manager.getByRole('banner').filter({hasText:/未安装扩展|No extensions installed/i}).waitFor();
     }
     await item.waitFor({state:'detached'});
-    await p.bringToFront();await p.reload();
+    await nativeRestored('uninstall');
+    await p.bringToFront();
+    await native.fill('刷新前即可编辑');
+    assert.equal(await native.innerText(),'刷新前即可编辑');
+    await p.reload();
     await native.fill('移除后原生可写');
     assert.equal(await root.count(),0);
     assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);

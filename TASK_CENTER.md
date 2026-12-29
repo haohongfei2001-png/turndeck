@@ -1,4 +1,4 @@
-# Turndeck 10 任务中心
+# Turndeck 11 任务中心
 
 [开发中心](DEVELOPMENT_CENTER.md) · [开发规范](DEVELOPMENT_CENTER.md#开发规范) · [完工标准](DEVELOPMENT_CENTER.md#产品完工标准) · [当前基线](#当前基线)
 
@@ -136,7 +136,7 @@
 
 ## 当前基线
 
-<!-- evidence --> 以下记录按实际构建和验证范围使用。
+<!-- evidence --> Turndeck 11 待实测。下方为 Turndeck 10 的历史对照，不能作为本版通过依据。
 
 **Turndeck 10 开发版** · 2026-12-29 · 网页恢复、输入反馈和拖动。开发包 `9bdda05d6d48`，未发布。见[实屏与长文复验](ISSUE_CENTER.md#实屏与长文复验)。
 

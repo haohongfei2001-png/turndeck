@@ -1,4 +1,4 @@
-# Turndeck 10
+# Turndeck 11
 
 在 ChatGPT 网页里，按问题读回答。读到一半想到下一问，随手写下，选一稿发出，接着读刚才那句话。
 
@@ -45,7 +45,7 @@
 
 ## 安装开发包
 
-1. 解压 `Turndeck-10.zip` 到固定目录。在 Edge 或 Chrome 扩展管理页打开开发者模式，选择「加载解压缩的扩展」，选直接含 `manifest.json` 的目录。只需本机存储与 chatgpt.com 网页访问。
+1. 解压 `Turndeck-11.zip` 到固定目录。在 Edge 或 Chrome 扩展管理页打开开发者模式，选择「加载解压缩的扩展」，选直接含 `manifest.json` 的目录。只需本机存储与 chatgpt.com 网页访问。
 2. 首次使用或更新后若已打开网页，先另存未发内容、引文和附件，再刷新 ChatGPT。没有连接时检查扩展已启用、网站访问已允许、页面是 chatgpt.com。如果弹窗提示页面变化，点「重新检查」后重新选择视图。设置没有收到确认时，先重读状态，切勿反复清除。其他网站不提供分栏，工具栏仍可打开设置。
 3. 升级时先备份原目录和未发内容，将新包**全部文件及子目录**放到原路径，在管理页重新加载同一个扩展，再刷新网页。换目录或先卸载会丢失原身份或本机数据。
 4. 想暂时退出，点「返回原对话」。要停用或移除，在浏览器扩展管理页操作，先另存需要的内容。卸载后无法从扩展找回本机副本。
@@ -61,7 +61,7 @@ npx playwright install chromium
 npm run package
 ```
 
-构建后可直接加载 `extension` 目录，压缩包位于 `.local/Turndeck-10.zip`。macOS 上双击 `preview.command` 可在独立的 Chrome for Testing 中预览。浏览器配置保存在 `~/Library/Application Support/Turndeck/Preview`。测试新构建前请完全退出该测试浏览器再打开。
+构建后可直接加载 `extension` 目录，压缩包位于 `.local/Turndeck-11.zip`。macOS 上双击 `preview.command` 可在独立的 Chrome for Testing 中预览。浏览器配置保存在 `~/Library/Application Support/Turndeck/Preview`。测试新构建前请完全退出该测试浏览器再打开。
 
 ### 唯一开发线
 
@@ -89,7 +89,7 @@ npm run test:integration
 node tests/groups.cjs
 node tests/persistence.cjs
 node tests/options-appearance.cjs
-node tests/installed.cjs .local/Turndeck-10.zip
+node tests/installed.cjs .local/Turndeck-11.zip
 node tests/daily.cjs
 node tests/reentry.cjs
 node tests/restart.cjs

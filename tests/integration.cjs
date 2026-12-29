@@ -245,6 +245,33 @@ check('desktop-upload-gap',async({p,r,d,open,sent,wait})=>{
   });
   await wait(()=>fixture.sent.length===1);assert.deepEqual(await sent(),['正文']);
 });
+check('native-typing-idle',async({p,r,open,entry,sent})=>{
+  await open();await r.locator('.more').click();await r.locator('.return-action').click();
+  await entry.waitFor();
+  const field=p.locator('#prompt-textarea');
+  await field.click();await p.keyboard.type('a');
+  await later(p);
+  await entry.evaluate(el=>{
+    window.entryChanges=0;
+    window.entryObserver=new MutationObserver(records=>{window.entryChanges+=records.length});
+    window.entryObserver.observe(el,{attributes:true,attributeFilter:['hidden']});
+  });
+  await p.keyboard.type('bcdefghijklmnopqrstuvwxyz',{delay:24});
+  await later(p);
+  assert.equal(await p.evaluate(()=>{window.entryObserver.disconnect();return window.entryChanges}),0,
+    'Typing ordinary text on the original page must not repaint the entry');
+  assert.deepEqual(await field.evaluate(n=>[n===document.activeElement,n.textContent]),[true,'abcdefghijklmnopqrstuvwxyz']);
+  assert.deepEqual(await sent(),[]);
+  // Text edits must not mask an unrelated structural change in the same batch.
+  await p.evaluate(()=>{
+    document.querySelector('#prompt-textarea p').firstChild.appendData('X');
+    window.extra=append('event','unknown').closest('section');
+  });
+  await entry.waitFor({state:'hidden'});
+  await p.evaluate(()=>window.extra.remove());await entry.waitFor();
+  assert.equal(await field.textContent(),'abcdefghijklmnopqrstuvwxyzX');
+  assert.deepEqual(await sent(),[]);
+});
 check('shell-viewer',async({p,r,d,open,wait,sent})=>{
   await open();await d.fill('分屏写稿');await d.blur();
   await p.evaluate(()=>{
@@ -258,7 +285,8 @@ check('shell-viewer',async({p,r,d,open,wait,sent})=>{
     document.querySelector('main').append(second);
   });
   const header=p.locator('[data-testid=viewer-header]');
-  await wait(()=>document.documentElement.style.getPropertyValue('--td-right')==='320px');
+  assert.deepEqual(await p.evaluate(()=>Array.from(document.documentElement.style).filter(k=>k.startsWith('--td-')&&k!=='--td-zoom')),[]);
+  await wait(()=>document.querySelector('#turndeck-root').style.getPropertyValue('--td-right')==='320px');
   const s=await p.locator('#scroll').boundingBox(),a=await r.locator('.utilities').boundingBox();
   assert.ok(Math.abs(s.x+s.width-1040)<=1&&a.x+a.width<=1040);
   await header.evaluate(n=>n.closest('[data-app-shell-pane-frame]').style.width='100%');
@@ -266,7 +294,7 @@ check('shell-viewer',async({p,r,d,open,wait,sent})=>{
   await header.evaluate(n=>n.closest('[data-app-shell-pane-frame]').style.width='320px');
   await d.waitFor();assert.equal(await d.inputValue(),'分屏写稿');
   await header.evaluate(n=>{n.closest('[data-app-shell-pane-frame]').remove();document.querySelector('[data-app-shell-pane-frame]').style.width='100%'});
-  await wait(()=>document.documentElement.style.getPropertyValue('--td-right')==='0px');
+  await wait(()=>document.querySelector('#turndeck-root').style.getPropertyValue('--td-right')==='0px');
   assert.deepEqual(await sent(),[]);
 });
 // These cases use a real extension in an isolated browser profile. No account

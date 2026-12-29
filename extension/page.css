@@ -1,6 +1,9 @@
 /* Only affect elements tagged by a running reader. Never move or replace a message. */
 /* A moving divider must not invalidate inherited styles throughout the transcript. */
 @property --td-space { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --td-clip { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --td-gutter { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --td-bottom { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @media screen {
 html[data-td-active] [data-td-hidden] { display: none !important; }
 /* A partial virtual range is usable for measuring the site, but does not

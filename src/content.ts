@@ -1905,6 +1905,7 @@
     dismissReview();unpinMic();
     for(const target of all('[data-td-anchor]',composer))unpin(target);
     nativeOpen=value;
+    if(!value)clearVars(composer,inputVars);
     tag(composer,'native',value);
     composerSize.disconnect();
     if(value){
@@ -4156,9 +4157,8 @@
       const edge=rect.height&&getComputedStyle(sidebar).visibility!=='hidden'?Math.max(0,Math.round(rect.right)):0;
       left=active&&useDoc?edge:Math.max(left,edge);
     }
-    if(active&&sidebar&&rect){
-      sidebar.toggleAttribute('data-td-edge',rect.height>0&&rect.width>0&&Math.abs(rect.right-left)<1);
-    }
+    const aligned=!!rect&&rect.height>0&&rect.width>0&&Math.abs(rect.right-left)<1;
+    if(active&&sidebar)sidebar.toggleAttribute('data-td-edge',aligned);
     const available=innerWidth-left-rightInset;
     if(available<310||innerHeight<340)return null;
     const compact=innerWidth<720||available<724;
@@ -4168,7 +4168,7 @@
     const width=compact?Math.min(356,available-44):Math.round(Math.min(max,preferred));
     const chrome=currentElement('[data-ds-top-chrome],header[data-app-shell-titlebar]') || $('header',root);
     const top=chrome?Math.min(84,Math.max(0,Math.round(chrome.getBoundingClientRect().bottom))):0;
-    return {left,width,top,compact,max};
+    return {left,width,top,compact,max,sidebar,aligned};
   }
   // The drawer and the bottom editor have independent visibility. Opening the
   // former temporarily suspends the latter without touching the draft nodes.
@@ -4177,7 +4177,7 @@
     const bottom=(narrow?60+(compactWriting&&!panelOpen?aside.offsetHeight:0):0)+
       (nativeOpen&&composer?Math.ceil(composer.getBoundingClientRect().height):0);
     const value=bottom+'px';
-    if(html.style.getPropertyValue('--td-bottom')!==value)html.style.setProperty('--td-bottom',value);
+    if(scroller&&scroller.style.getPropertyValue('--td-bottom')!==value)scroller.style.setProperty('--td-bottom',value);
   }
   const writerSize=new ResizeObserver(()=>{if(active&&narrow&&compactWriting)syncBottom()});
   writerSize.observe(write);
@@ -4200,8 +4200,12 @@
   }
   let compactFocus:HTMLButtonElement|undefined;
   let splitBounds:{left:number;overlay:number;max:number;viewport:number}|undefined;
-  function geometry() {
-    const area=main&&layout(main);
+  const panelVars=['--td-top','--td-left','--td-right','--td-bg'];
+  const inputVars=['--td-input-left','--td-input-bottom','--td-right','--td-bg'];
+  function clearVars(node:El|null,props:string[]){
+    if(node)for(const prop of props)node.style.removeProperty(prop);
+  }
+  function geometry(area=main&&layout(main)) {
     if(!area)return false;
     const {left,top,compact,max,width}=area;
     const focus=shadow.activeElement;
@@ -4232,15 +4236,24 @@
     // Leave a real gutter for Restore when collapsed. It must not intercept
     // a click on a citation, heading or link at the edge of the answer.
     host.toggleAttribute('data-narrow',compact);
-    html.style.setProperty('--td-top',top+'px');
-    scroller!.style.setProperty('--td-space',(overlay+(narrow?0:panelOpen?width:46))+'px');
-    html.style.setProperty('--td-gutter',narrow?'0px':'42px');
-    html.style.setProperty('--td-left',left+'px');
-    html.style.setProperty('--td-input-left',(left+(narrow?0:panelOpen?width:46))+'px');
-    html.style.setProperty('--td-input-bottom',narrow?'60px':'0px');
-    html.style.setProperty('--td-right',rightInset+'px');
+    // Keep geometry out of the application root. Inherited changes
+    // there invalidate unrelated navigation, menus and cached threads.
+    const inset=left+(narrow?0:panelOpen?width:46);
+    for(const node of useDoc?[host,scroller!]:[host]){
+      node.style.setProperty('--td-top',top+'px');
+      node.style.setProperty('--td-left',left+'px');
+      node.style.setProperty('--td-right',rightInset+'px');
+      node.style.setProperty('--td-bg',background===clear?'':background);
+    }
+    scroller!.style.setProperty('--td-space',(overlay+inset-left)+'px');
+    scroller!.style.setProperty('--td-gutter',narrow?'0px':'42px');
     scroller!.style.setProperty('--td-clip',overlap+'px');
-    html.style.setProperty('--td-bg',background===clear?'':background);
+    if(composer&&nativeOpen){
+      composer.style.setProperty('--td-input-left',inset+'px');
+      composer.style.setProperty('--td-input-bottom',narrow?'60px':'0px');
+      composer.style.setProperty('--td-right',rightInset+'px');
+      composer.style.setProperty('--td-bg',background===clear?'':background);
+    }
     awaiting.style.left=(left+(!narrow&&panelOpen?width:0)+30)+'px';
     aside.style.width=composing?'auto':width+'px';
     aside.hidden=!panelOpen&&!composing;
@@ -4367,7 +4380,7 @@
       const width=Math.round(Math.min(bounds.max,customWidth));
       if(handle.getAttribute('aria-valuenow')===String(width))return;
       scroller.style.setProperty('--td-space',bounds.overlay+width+'px');
-      if(nativeOpen)html.style.setProperty('--td-input-left',bounds.left+width+'px');
+      if(nativeOpen)composer?.style.setProperty('--td-input-left',bounds.left+width+'px');
       aside.style.width=width+'px';
       awaiting.style.left=bounds.left+width+30+'px';
       handle.setAttribute('aria-valuenow',String(width));
@@ -4566,9 +4579,11 @@
     const omitted=!direct&&!selected&&!pendingTarget&&last&&!resumed&&turns[0].virtualized&&
       !turns.some(t=>t.promptId===last[0]);
     const selectedBefore=explicit||resumed||(!moved&&turns.find(turn=>turn.id===selected))||(!direct&&!selected&&startLatest&&turns.at(-1));
+    const area=layout(main);
+    if(!area){entry.hidden=true;return}
     const viewport=oldScroll?.getBoundingClientRect()??
-      new DOMRect(savedX,layout(main)?.top??0,innerWidth-savedX,innerHeight);
-    const visibleStart=Math.max(0,viewport.top,layout(main)?.top??0);
+      new DOMRect(savedX,area.top,innerWidth-savedX,innerHeight);
+    const visibleStart=Math.max(0,viewport.top,area.top);
     const initial=selectedBefore || turns.find(turn=>[turn.user,...turn.answers].some(el=>{
       const b=el.getBoundingClientRect();
       return b.bottom>visibleStart+12&&b.top<Math.min(viewport.bottom,innerHeight);
@@ -4583,12 +4598,12 @@
     }
     // Sample the untouched page and the old reading line before mounting
     // either column. The next layout can already include the active state.
-    if(!geometry()){entry.hidden=true;return}
+    if(!geometry(area)){entry.hidden=true;return}
     active=true;followOriginal=false;mayResume=false;
     probedViewport=undefined;
     if(below(turns))schedule();
     if(!automatic)void view(true);
-    trackSidebar();
+    trackSidebar(area);
     html.dataset.tdActive=useDoc?'document':'classic';
     paintReading();
     tag(main,useDoc?'document':'classic');
@@ -4686,9 +4701,10 @@
       const attr='data-td-'+name;
       for(const el of all('['+attr+']'))el.removeAttribute(attr);
     }
-    scroller?.style.removeProperty('--td-space');
-    scroller?.style.removeProperty('--td-clip');
-    for(const prop of ['--td-left','--td-top','--td-bg','--td-bottom','--td-gutter','--td-right','--td-input-left','--td-input-bottom'])html.style.removeProperty(prop);
+    clearVars(scroller,['--td-space','--td-clip','--td-bottom','--td-gutter']);
+    if(useDoc)clearVars(scroller,panelVars);
+    clearVars(composer,inputVars);
+    clearVars(host,panelVars);
     aside.hidden=utility.hidden=bar.hidden=shade.hidden=restore.hidden=true;
     menu(false);clearPassages();leftReply=undefined;resetSearch();entry.hidden=false;
     if(scroller?.isConnected && route()===key) {
@@ -4914,13 +4930,13 @@
       if(container!==composer){
         dismissReview();
         composerSize.disconnect();
-        if(composer){tag(composer,'form',false);tag(composer,'native',false);tagged.delete(composer)}
+        if(composer){clearVars(composer,inputVars);tag(composer,'form',false);tag(composer,'native',false);tagged.delete(composer)}
         composer=container;
         if(composer){
           tag(composer,'form');
           if(nativeOpen){tag(composer,'native');composerSize.observe(composer)}
         }
-        if(nativeOpen)syncBottom();
+        if(nativeOpen&&!geometry()){suspendReader();return}
         updateControls();
       }
       trackSidebar();
@@ -5088,6 +5104,11 @@
     if(reading(turn))restorePosition();
   }
   const structural=needs+','+'[data-chatgpt-assistant-response],[data-transcript-key],.result-streaming,[data-message-author-role],[data-is-streaming],'+failure;
+  function writingOnPage(){
+    const focused=document.activeElement;
+    return !active&&!pending&&!voice&&focused instanceof HTMLElement&&focused.isContentEditable&&
+      focused.matches(TurndeckPage.editorSelector)?focused:null;
+  }
   const observer = new MutationObserver(records=>{
     if(disposed||!validReader())return;
     if(key!==route()){schedule();return}
@@ -5099,10 +5120,17 @@
       const m=conversation(), e=editor();
       if(m&&e)surface(m,e,key,true);
     }
+    const writing=writingOnPage();
     for(const record of records){
       const node=record.target instanceof Element?record.target:record.target.parentElement;
       if(!node)continue;
       const attr=record.attributeName;
+      // A focused native editor already vetoes auto-open. A text edit
+      // cannot change the transcript. Keep element and owner changes,
+      // including rebuilt editors, chips and dictation controls observable.
+      if(writing&&writing.contains(node)&&!node.closest(configSelector)&&
+         (record.type==='characterData'||record.type==='childList'&&
+          [...record.addedNodes,...record.removedNodes].every(n=>n.nodeType===Node.TEXT_NODE)))continue;
       // A host may reveal an already mounted body without inserting
       // nodes. Re-establish the line *before* that body's first paint.
       if(resuming&&!pendingTarget&&attr&&['hidden','aria-hidden','style','class'].includes(attr)&&node.closest('[data-td-answer]')){
@@ -5519,17 +5547,20 @@
   let watchedSidebar:El|null=null;
   const sidebarSize=new ResizeObserver(()=>{
     if(active&&watchedSidebar?.isConnected&&Math.abs(watchedSidebar.getBoundingClientRect().right-
-      parseFloat(html.style.getPropertyValue('--td-left')))>0.5)resizeReader();
+      parseFloat(host.style.getPropertyValue('--td-left')))>0.5)resizeReader();
   });
-  function trackSidebar(){
-    const sidebar=$('#ds-sidebar');
+  function trackSidebar(area?:NonNullable<ReturnType<typeof layout>>){
+    const sidebar=area?area.sidebar:$('#ds-sidebar');
     if(sidebar===watchedSidebar)return;
     watchedSidebar?.removeAttribute('data-td-edge');
     sidebarSize.disconnect();watchedSidebar=sidebar;
     if(sidebar){
-      const rect=sidebar.getBoundingClientRect();
-      sidebar.toggleAttribute('data-td-edge',rect.height>0&&rect.width>0&&
-        Math.abs(rect.right-parseFloat(html.style.getPropertyValue('--td-left')))<1);
+      if(area)sidebar.toggleAttribute('data-td-edge',area.aligned);
+      else {
+        const rect=sidebar.getBoundingClientRect();
+        sidebar.toggleAttribute('data-td-edge',rect.height>0&&rect.width>0&&
+          Math.abs(rect.right-parseFloat(host.style.getPropertyValue('--td-left')))<1);
+      }
       sidebarSize.observe(sidebar);
     }
   }
@@ -5548,7 +5579,7 @@
   window.addEventListener('popstate',onNavigation,listen);
   const resumeIfIdle=()=>{if(!active&&mayResume&&preferSplit)schedule()};
   document.addEventListener('focusout',resumeIfIdle,listen);
-  document.addEventListener('selectionchange',resumeIfIdle,listen);
+  document.addEventListener('selectionchange',()=>{if(!writingOnPage())resumeIfIdle()},listen);
   document.addEventListener('focusin',event=>{
     if(active && !nativeOpen && !voice && !pending && !nativeInsert && event.target===editor())closeReader(false);
   },listen);
@@ -5587,8 +5618,15 @@
     if(!host.isConnected)dispose();
     return !disposed;
   }
+  // A quiet document need not receive a page event when the extension
+  // is disabled or uninstalled. Check just the runtime identity, without
+  // touching layout, messaging the worker or scanning the conversation.
+  const lifetime=extensionId?window.setInterval(()=>{
+    if(runtime?.id!==extensionId)dispose();
+  },1000):0;
   function dispose(){
     if(disposed)return;
+    clearInterval(lifetime);
     detachActivity();clearTimeout(noticeClock);closeReader(false);disposed=true;checkRelease();readEpoch++;forgetRemoval();clearTimeout(sendNoticeTimer);
     clearTimeout(resizeTimer);observer.disconnect();workspaceSize.disconnect();composerSize.disconnect();panelSize.disconnect();writerSize.disconnect();live.abort();cancelAnimationFrame(refreshFrame);host.remove();
   }

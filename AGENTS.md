@@ -1,4 +1,4 @@
-# Turndeck 10 开发入口
+# Turndeck 11 开发入口
 
 以[开发中心](DEVELOPMENT_CENTER.md)为准。先看[完工标准](DEVELOPMENT_CENTER.md#产品完工标准)和[当前任务](TASK_CENTER.md#当前任务)。产品进入收敛期。接手时先指出哪项承诺缺证或失败，沿[同类问题](ISSUE_CENTER.md#问题归类)追到共用决定，按[一次修改的范围](DEVELOPMENT_CENTER.md#一次修改的范围)处理。结论已成立且没有新证据时停止，不为继续工作扩张范围。
 

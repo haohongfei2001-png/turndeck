@@ -140,7 +140,8 @@ function observe(split) {
       });
     }
   },true);
-  window.addEventListener('keydown', e=>{ if(stream&&e.isTrusted){keyAt=e.timeStamp;track(previous>1?'typingVisible':'typing',e)} },true);
+  window.addEventListener('blur',()=>{if(stream)result.focusLosses++});
+  window.addEventListener('keydown', e=>{ if(stream&&e.isTrusted){result.trustedKeys++;keyAt=e.timeStamp;track(previous>1?'typingVisible':'typing',e)} },true);
   window.addEventListener('input', e=>{
     if (!stream) return;
     const field=e.composedPath()[0], start=keyAt;
@@ -179,6 +180,7 @@ function observe(split) {
     },
     async startStream() {
       typed='';
+      result.trustedKeys=result.focusLosses=0;
       result.streamFrames=0;
       scroll.scrollTop=248;
       const tail=answers.at(-1).querySelector('.markdown');
@@ -270,9 +272,16 @@ async function exercise(page,count,mode,stage) {
     await page.evaluate(()=>bench.startStream());
     await page.keyboard.type(text,{delay:12});
     await page.evaluate(()=>bench.stopStream());
-    assert.equal(enabled?await field.inputValue():await field.textContent(),text);
+    const actual=enabled?await field.inputValue():await field.textContent();
     const keys=await page.evaluate(()=>bench.result.keyReady.splice(0));
-    assert.equal(keys.length,text.length,'Incomplete input samples');
+    if(actual!==text||keys.length!==text.length){
+      const state=await field.evaluate(n=>({
+        keydowns:bench.result.trustedKeys,blurs:bench.result.focusLosses,
+        foreground:document.hasFocus(),target:n===n.getRootNode().activeElement,
+        visible:document.visibilityState
+      }));
+      assert.fail('Incomplete input '+JSON.stringify({expected:text.length,characters:actual?.length,samples:keys.length,...state}));
+    }
     return stats(keys);
   }
   stage('streaming while reading the first answer');

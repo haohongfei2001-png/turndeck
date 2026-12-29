@@ -110,7 +110,7 @@ namespace TurndeckPage {
     return all(selector).find(el=>!el.closest('[data-app-shell-active-page="false"]'))??null;
   }
   export const conversation=()=>currentElement('main[data-slot="conversation"],main#main,main');
-  const editorSelector=shellEditor+', #mobile-composer-prompt, #prompt-textarea[contenteditable=true], textarea#prompt-textarea, form[data-type="unified-composer"] [contenteditable="true"]';
+  export const editorSelector=shellEditor+', #mobile-composer-prompt, #prompt-textarea[contenteditable=true], textarea#prompt-textarea, form[data-type="unified-composer"] [contenteditable="true"]';
   export function editor(){
     const first=currentElement(editorSelector);
     if(!first||!first.closest('[hidden],[aria-hidden=true],.hidden'))return first;
