@@ -254,6 +254,33 @@ module.exports=check=>{
     assert.equal(await p.evaluate(()=>fixture.spare.value),'原生保留');
     if(!hidden)assert.equal(await d.first().inputValue(),'单一目标');
   });
+  check('I152-live-editor-visibility',async({p,r,d,open,sent,wait})=>{
+    await open();await d.fill('目标唯一才允许交付');
+    await p.evaluate(()=>{
+      const box=document.createElement('div'),spare=document.createElement('div');
+      spare.id='prompt-textarea';spare.contentEditable='true';spare.textContent='另一个输入框';
+      box.hidden=true;box.append(spare);document.querySelector('main').append(box);
+      fixture.box=box;
+    });
+    const send=r.locator('.send');
+    for(const [change,blocked] of [['hidden',false],['shown',true],['invisible',false],['visible',true],['cached',false]]){
+      await p.evaluate(change=>{
+        const box=fixture.box;
+        if(change==='shown')box.hidden=false;
+        if(change==='invisible')box.style.visibility='hidden';
+        if(change==='visible')box.style.visibility='visible';
+        if(change==='cached')box.setAttribute('aria-hidden','true');
+      },change);
+      await frame(p);
+      assert.equal(await send.isDisabled(),blocked,change);
+      if(blocked)await d.press('Enter');
+      assert.deepEqual(await sent(),[]);
+      assert.deepEqual(await p.evaluate(()=>[fixture.box.textContent,readText()]),['另一个输入框','']);
+      assert.equal(await d.inputValue(),'目标唯一才允许交付');
+    }
+    await d.press('Enter');await wait(()=>fixture.pending);
+    assert.deepEqual(await sent(),['目标唯一才允许交付']);
+  });
   check('I152-late-duplicate',async({p,d,open,sent,wait})=>{
     await open();await d.fill('交给唯一原生框');
     await p.evaluate(()=>{

@@ -3010,10 +3010,12 @@
     // Menu interaction suspends submission but owns no draft content.
     const watch=!!(e&&composer&&!nativeOpen&&!voice&&!pending);
     const incomplete=!!watch&&below(turns);
-    const inUse=!!(watch&&e&&(incomplete||occupied(e)||nativeQuote(e)));
-    const held=inUse||watch&&nativeMenu();
+    const ambiguous=!!(watch&&e&&!TurndeckPage.soleEditor(e));
+    const inUse=!!(watch&&e&&(incomplete||ambiguous||occupied(e)||nativeQuote(e)));
+    const menuOpen=watch&&nativeMenu();
+    const held=inUse||menuOpen;
     const upload=stagedUpload;
-    const owner=held&&e&&upload?.editor===e&&upload.from===key&&upload.account===account&&
+    const owner=held&&!ambiguous&&!menuOpen&&!incomplete&&e&&upload?.editor===e&&upload.from===key&&upload.account===account&&
       upload.version===tailVersion(turns)&&upload.audience===writerAudience&&upload.configuration===configState()&&
       drafts.includes(upload.draft)&&upload.files===upload.draft.files&&upload.quote===upload.draft.quote&&
       !unavailable(e)&&!populated(e)&&quoteMatches(e,upload.draft)&&hasAttachments(e)&&upload.check()!=='failed'?
@@ -3022,7 +3024,7 @@
       composerBlocked=held;uploadOwner=owner;updateControls();
     }
     if(!e||!composer||inUse){
-      const unavailableOnly=!e||!composer||unavailable(e)&&!populated(e)&&!nativeQuote(e)&&!hasAttachments(e);
+      const unavailableOnly=ambiguous||!e||!composer||unavailable(e)&&!populated(e)&&!nativeQuote(e)&&!hasAttachments(e);
       const message=incomplete?t('末轮尚未加载，可继续写','Latest turn not loaded. Keep writing.'):
         unavailableOnly?t('原输入框暂不可用，可继续写','Composer unavailable. Keep writing.'):
         owner?
@@ -5405,6 +5407,14 @@
       if(attr==='hidden'||attr==='aria-hidden'||attr==='class'||attr==='style'){
         if(node.matches('[data-cancel-dictation],[data-submit-dictation],[data-send-dictation]')||
           node.closest('form')&&node.querySelector('[data-cancel-dictation],[data-submit-dictation],[data-send-dictation]')){
+          schedule();continue;
+        }
+        // A second editor can become visible without a child-list change.
+        // Recheck the same eligibility used at the irreversible boundary.
+        if(active&&!node.closest(selector)&&
+           (attr!=='style'||/(?:^|;)\s*(?:display|visibility)\s*:/i.test(
+             (record.oldValue||'')+';'+(node.getAttribute('style')||'')))&&
+           (node.matches(TurndeckPage.editorSelector)||node.querySelector(TurndeckPage.editorSelector))){
           schedule();continue;
         }
         // Ignore styling churn within Markdown, the composer and native menus.
