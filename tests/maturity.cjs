@@ -61,7 +61,7 @@ module.exports=check=>{
     await p.evaluate(()=>{editor.textContent='原生内容';editor.dispatchEvent(new Event('input',{bubbles:true}))});
     await note.waitFor();assert.ok(await send.isDisabled());
   });
-  for(const mode of ['different','reversed','duplicate','ordinary','time-taken']){
+  for(const mode of ['different','reversed','duplicate','duplicate-shared','shared-wrong','collapsed','ordinary','time-taken']){
     check('I155-clipboard-'+mode,async({p,d,r,open,sent,wait})=>{
       await open();
       await p.evaluate(mode=>{
@@ -71,22 +71,24 @@ module.exports=check=>{
         f.onchange=()=>{
           fixture.imports++;
           const files=[...f.files];f.value='';
-          const seen=new Set();fixture.names=[];fixture.times=[];
+          const seen=new Set();fixture.names=[];fixture.times=[];fixture.nativeFiles=[];let firstUrl;
           if(mode==='reversed')files.reverse();
           for(const file of files){
             const key=JSON.stringify([file.name,file.size,file.lastModified]);
-            if(seen.has(key))continue;
-            seen.add(key);fixture.names.push(file.name);fixture.times.push(file.lastModified);
+            if(seen.has(key)||mode==='collapsed'&&seen.size)continue;
+            seen.add(key);fixture.names.push(file.name);fixture.times.push(file.lastModified);fixture.nativeFiles.push(file);
             const pill=document.createElement('span'),img=new Image();
             pill.dataset.composerImageAttachment='';img.dataset.composerImageAttachmentPreview='';
-            img.alt=file.name;img.src=URL.createObjectURL(file);pill.append(img);owner.append(pill);
+            img.alt=file.name;const url=URL.createObjectURL(file);firstUrl??=url;
+            img.src=['duplicate-shared','shared-wrong'].includes(mode)?firstUrl:url;pill.append(img);owner.append(pill);
           }
         };
+        owner.addEventListener('submit',()=>{fixture.received=Promise.all(fixture.nativeFiles.map(f=>f.text()))},true);
       },mode);
       await d.focus();
       await d.evaluate((n,mode)=>{
         const data=new DataTransfer();
-        for(const [i,value] of (mode==='time-taken'?['A','B','C']:['A',mode==='duplicate'?'A':'B']).entries()){
+        for(const [i,value] of (mode==='time-taken'?['A','B','C']:['A',mode.startsWith('duplicate')?'A':'B']).entries()){
           data.items.add(new File([value],'image.png',{type:'image/png',lastModified:5000+(mode==='ordinary'?i:i===2?1:0)}));
         }
         data.setData('text/plain','图序');
@@ -95,15 +97,18 @@ module.exports=check=>{
       const count=mode==='time-taken'?3:2;
       assert.equal(await r.locator('.draft-file').count(),count);
       await d.press('Enter');
-      if(mode==='duplicate'||mode==='reversed'){
-        await p.waitForTimeout(720);assert.deepEqual(await sent(),[]);
+      if(['reversed','shared-wrong','collapsed'].includes(mode)){
+        await wait(()=>fixture.imports===1);
+        await p.waitForTimeout(mode==='collapsed'?4600:720);assert.deepEqual(await sent(),[]);
         assert.equal(await d.inputValue(),'图序');assert.equal(await r.locator('.draft-file').count(),count);
-        assert.equal(await p.evaluate(()=>fixture.imports),mode==='duplicate'?0:1);
+        assert.equal(await p.evaluate(()=>fixture.imports),1);
       }else{
         await wait(()=>fixture.sent.length===1);assert.deepEqual(await sent(),['图序']);
         const [imports,names,times]=await p.evaluate(()=>[fixture.imports,fixture.names,fixture.times]);
         assert.equal(imports,1);assert.deepEqual(names,Array(count).fill('image.png'));
         assert.equal(new Set(times).size,count);
+        const received=mode==='time-taken'?['A','B','C']:['A',mode.startsWith('duplicate')?'A':'B'];
+        assert.deepEqual(await p.evaluate(()=>fixture.received),received);
         if(mode==='ordinary')assert.deepEqual(times,[5000,5001]);
         if(mode==='time-taken')assert.equal(times[2],5001);
       }

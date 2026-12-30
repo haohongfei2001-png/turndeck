@@ -109,6 +109,29 @@ check('project-scope',async({p,r,d,open,sent})=>{
   await r.locator('.scope-notice').waitFor();assert.equal(await d.count(),0);
   await p.evaluate(()=>document.querySelector('main').removeAttribute('data-project-visibility'));await later(p);
   assert.equal(await d.count(),0);assert.deepEqual(await sent(),[]);
+  await p.evaluate(()=>document.querySelector('main').dataset.projectVisibility='private');await later(p);
+  assert.equal(await d.count(),0);assert.deepEqual(await sent(),[]);
+});
+check('project-visibility-remount',async({p,r,d,open,sent,wait})=>{
+  await open('/g/g-p-sample/c/integration-project-remount');
+  await r.locator('.scope-notice').waitFor();
+  await p.evaluate(()=>document.querySelector('main').dataset.projectVisibility='private');
+  await d.waitFor();await d.fill('ALPHA');
+  await r.locator('[data-td-add]').click();await d.last().fill('BETA');
+  await d.first().focus();await d.first().evaluate(n=>n.setSelectionRange(1,3,'backward'));
+  await p.evaluate(()=>document.querySelector('main').removeAttribute('data-project-visibility'));
+  await r.locator('.scope-notice').waitFor();assert.equal(await d.count(),0);
+  assert.deepEqual(await sent(),[]);
+  // Positive, same-project private evidence returns, not merely the
+  // disappearance of an explicit sharing or audience-change marker.
+  await p.evaluate(()=>document.querySelector('main').dataset.projectVisibility='private');
+  await d.first().waitFor();assert.equal(await d.count(),2);
+  assert.deepEqual(await d.evaluateAll(ns=>ns.map(n=>n.value)),['ALPHA','BETA']);
+  assert.deepEqual(await d.first().evaluate(n=>[n.selectionStart,n.selectionEnd,n.selectionDirection]),[1,3,'backward']);
+  assert.deepEqual(await sent(),[]);
+  await r.locator('.send').first().click();await wait(()=>fixture.sent.length===1);
+  assert.deepEqual(await sent(),['ALPHA']);
+  assert.ok(await d.evaluateAll(ns=>ns.some(n=>n.value==='BETA')));
 });
 check('new-notice',async({p,d,r,open,sent})=>{
   await open();await d.fill('留下');await r.locator('.turn').nth(1).click();

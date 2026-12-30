@@ -3657,8 +3657,12 @@
       if(!write.isConnected)aside.insertBefore(write,handle);
       if(!drafts.length)void loadDrafts();
     }else{
-      // Once a scope changes, never reattach the old private editors on
-      // the strength of an attribute disappearing during a rerender.
+      // A missing declaration on the same project is not an audience
+      // change. Hide its editors until that exact private declaration
+      // returns. Known sharing/conflict (including batched changes) clears
+      // the wait, and disappearance alone never grants access.
+      if(!now&&writerAudience.startsWith('private:')&&writerAudience===pendingProject()&&
+         identity(key)===account&&key===route()&&main===conversation())waitingProject=writerAudience;
       writerAudience='';forgetPrevious();dismissReview();clearQuoteChoice();
       write.remove();compactWriting=false;pencil.hidden=true;
       for(const choice of all('.recover-group',choices))choice.remove();
@@ -4029,11 +4033,8 @@
       let selection=files;
       if(!reuse&&files&&files.length>1&&photoSet(files)&&
           fileFields(owner).some(f=>f.dataset.octaneNativeImagePickerSource==='photos')){
-        selection=await pickerPhotos(files,unchanged);
+        selection=pickerPhotos(files);
         if(!unchanged()||blocked(e))return;
-        if(!selection){
-          notify(['有相同的图片，未发送。请移除重复项。','Duplicate photos. Remove duplicates before sending.']);return;
-        }
       }
       if(!reuse&&quote!==undefined&&!await attachQuote(e,d,unchanged)){
         if(current())explainQuote(d);

@@ -96,20 +96,15 @@ namespace TurndeckMaterials {
     }
     return live();
   }
-  // The web photo picker can collapse different clipboard images with
-  // identical metadata. Compare just those collisions before touching the
-  // form. Only the temporary picker copy gets a distinct timestamp.
-  export async function pickerPhotos(files:File[],live:()=>boolean){
-    const originals=new Map<string,File[]>(),used=new Set(files.map(f=>f.lastModified));
+  // The native picker can collapse same-metadata selections. Preserve
+  // every chosen slot, including equal bytes. Timestamp copies only for
+  // collisions; upload still has to prove each original in its position.
+  export function pickerPhotos(files:File[]){
+    const seen=new Set<string>(),used=new Set(files.map(f=>f.lastModified));
     let copies=files;
     for(const [i,file] of files.entries()){
       const key=JSON.stringify([file.name,file.size,file.lastModified]);
-      const group=originals.get(key);
-      if(!group){originals.set(key,[file]);continue}
-      for(const prior of group){
-        if(await sameBytes(prior,file,live)||!live())return;
-      }
-      group.push(file);
+      if(!seen.has(key)){seen.add(key);continue}
       let time=file.lastModified;
       const delta=time>0?-1:1;
       do{time+=delta}while(used.has(time));
@@ -284,7 +279,9 @@ namespace TurndeckMaterials {
           const batch:{img:HTMLImageElement;url:string}[]=[];
           for(const chip of chips){
             const img=preview(chip);
-            if(!img?.src||batch.some(item=>item.url===img.src))return 'failed';
+            // Equal local URLs are not identity evidence, nor a reason to
+            // reject distinct slots: compare each against its expected bytes.
+            if(!img?.src)return 'failed';
             batch.push({img,url:img.src});
           }
           proofs=batch;check.names=names;
