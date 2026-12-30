@@ -1316,7 +1316,7 @@
   let ticket:{token:string;revision:number;state:string}|undefined;
   function toolbarState(){
     if(!host.isConnected||document.hidden)return 'blocked';
-    if(host.hasAttribute('data-covered')||navigationActive()||openModal())return active?'leave':'blocked';
+    if(!readerAvailable()||navigationActive()||openModal())return active?'leave':'blocked';
     if(!route())return location.pathname==='/'&&editor()?'start':'unavailable';
     if(key!==route()||!account||identity(key)!==account||identifying||!viewReady)return 'unavailable';
     const e=editor();
@@ -2459,6 +2459,12 @@
       const r=node.getBoundingClientRect();
       return r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight;
     });
+  }
+  // A host can stay connected while the site hides or disables it.
+  // Only a usable reader may take the place of the native interface.
+  function readerAvailable(){
+    return !host.hidden&&!host.closest('[inert],[aria-hidden=true]')&&
+      host.checkVisibility({visibilityProperty:true,opacityProperty:true});
   }
   function navigationActive(m=conversation(),e=editor()){
     if(m?.closest('[inert]')||e?.closest('[inert]')&&openModal())return true;
@@ -5444,7 +5450,7 @@
   // again. Only re-sample after the native reading position has moved.
   let followOriginal=false,originalOffset=0,originalWindow=0;
   function open(automatic?:{root:El;snapshot:Turn[]}){
-    if(active||disposed)return;
+    if(active||disposed||!readerAvailable())return;
     const e=editor();
     main=conversation();
     if(!main||e&&dictating(e)||!account||identity(key)!==account||!surface(main,e,key,true)){entry.hidden=true;return}
@@ -5843,6 +5849,11 @@
         return;
       }
       if(covered)host.removeAttribute('data-covered');
+      if(!readerAvailable()){
+        if(active)suspendReader();
+        entry.hidden=true;
+        return;
+      }
       // Recording controls must remain accessible until the site finishes.
       if(voice)checkVoice(voice);
       if(!nativeOpen&&!voice&&e&&dictating(e)){mayResume=false;closeReader(false);entry.hidden=true;return}
@@ -6194,6 +6205,12 @@
       if((record.attributeName==='data-rate-limited'||record.attributeName==='data-loading')&&
          node!==main&&!node.matches(TurndeckComposer.historySelector))continue;
       const attr=record.attributeName;
+      if(node===host&&attr){
+        // Our own resize writes only change custom properties.
+        if(attr!=='style'||/(?:^|;)\s*(?:display|visibility|opacity|content-visibility)\s*:/i.test(
+          (record.oldValue||'')+';'+(host.getAttribute('style')||'')))schedule();
+        continue;
+      }
       if(press)inspectPress(press,node,record,records);
       if(keyPress)inspectPress(keyPress,node,record,records);
       if(active&&(record.type==='characterData'||attr==='hidden'||attr==='aria-hidden')&&

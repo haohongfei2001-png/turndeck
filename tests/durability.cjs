@@ -75,6 +75,27 @@ module.exports=check=>{
     assert.equal(await p.evaluate(()=>document.activeElement.id),'keep');
     assert.deepEqual(await sent(),[]);
   });
+  check('I149-hidden-host',async({p,r,d,open,sent,entry})=>{
+    await open();await d.fill('分栏未发');await d.evaluate(n=>n.setSelectionRange(1,3));
+    const native=p.locator('#prompt-textarea');
+    for(const [attr,value] of [['hidden',''],['aria-hidden','true'],['style','display:none'],['inert','']]){
+      await r.evaluate((el,[k,v])=>el.setAttribute(k,v),[attr,value]);
+      await settle(p);
+      assert.equal(await p.locator('html[data-td-active],[data-td-hidden],[data-td-form]').count(),0,attr);
+      assert.ok(await native.isVisible());await native.focus();assert.ok(await native.evaluate(n=>n===document.activeElement));
+      if(attr==='inert')await native.pressSequentially('keep');
+      await native.blur();
+      await r.evaluate((el,k)=>el.removeAttribute(k),attr);
+      if(attr==='inert'){
+        await entry.waitFor();assert.equal(await native.innerText(),'keep');
+        assert.ok(await d.isHidden());await entry.click();
+      }
+      await d.waitFor();assert.equal(await d.inputValue(),'分栏未发');
+      assert.deepEqual(await d.evaluate(n=>[n.selectionStart,n.selectionEnd]),[1,3]);
+    }
+    await require('./enter.cjs').leave(r);
+    assert.equal(await native.innerText(),'keep');assert.deepEqual(await sent(),[]);
+  });
   check('I149-dispose',async({p,r,d,open})=>{
     await open();await d.fill('退出');
     await r.evaluate(root=>root.remove());await settle(p);
