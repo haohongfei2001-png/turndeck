@@ -4,9 +4,16 @@ namespace TurndeckArchive {
   type Turn=TurndeckTranscript.Turn;
   export type Meta={prompt:string;reply:string;version:string;question:string;prev:string|null;next:string|null};
   type Row=Meta & {body:string;at:number};
-  type Result={ok:boolean;error?:string;mode?:string;historyEpoch?:string;items?:Meta[];item?:Row};
+  type Result={ok:boolean;error?:string;mode?:string;historyEpoch?:string;items?:Meta[];item?:Row;rows?:Row[]};
   export type Access={scope:string;branch:string;key:string;epoch:string;slot:string;previewToken:string;revision?:string};
+  export type QuestionCard={
+    card:HTMLElement;row:HTMLButtonElement;heading:HTMLElement;expand:HTMLButtonElement;
+    index:number;question:string;hits:[number,number][];preview?:[number,number];measured:number;
+  };
   type Hooks={
+    make:(id:string,index:number,select:()=>void,resize:()=>void)=>QuestionCard;
+    paintMatch:(item:QuestionCard)=>void;
+    measure:(items:QuestionCard[])=>void;expand:(item:QuestionCard,full:boolean)=>void;
     access:()=>Access|undefined;send:(request:object)=>Promise<unknown>|undefined;
     live:(item:Meta,y:number)=>void;start:(side:'prev'|'next',origin:'card'|'find')=>void;changed:()=>void;
     label:(cn:string,en:string)=>string;cover:(on:boolean)=>void;remember:()=>void;
@@ -142,11 +149,15 @@ namespace TurndeckArchive {
     const sum=await crypto.subtle.digest('SHA-256',bytes);
     return Array.from(new Uint8Array(sum),b=>b.toString(16).padStart(2,'0')).join('');
   }
-  function chain(live:Turn[],index:Map<string,Meta>,side:'prev'|'next'){
+  function chain(live:Turn[],index:Map<string,Meta>,side:'prev'|'next',prior?:Meta[]){
     const result:Meta[]=[],edge=side==='prev'?live[0]:live.at(-1);
     if(!edge?.promptId||edge.ambiguous||!edge.replyId)return result;
     let point=index.get(edge.promptId);
-    if(!point||point.reply!==edge.replyId||point.question!==edge.question)return result;
+    if(!point||point.question!==edge.question)return result;
+    // A newly mounted revision at a previously verified question changes
+    // its answer, never its ancestors. Keep only that already proven prefix
+    // during capture. Never extend a suffix through a changed reply.
+    if(point.reply!==edge.replyId&&(side!=='prev'||!prior?.includes(point)||!valid(edge)))return result;
     const reverse=side==='prev'?'next':'prev';
     const seen=new Set(live.map(t=>t.promptId));
     while(point?.[side]){
@@ -159,19 +170,99 @@ namespace TurndeckArchive {
   }
   // The saved portions extend the same question rail. Only a few screens
   // of buttons and a single selected answer need a layout tree.
-  function strip(side:'prev'|'next',nav:HTMLElement,select:(m:Meta)=>void,prepare:(m:Meta)=>void,focus:(m:Meta)=>void){
+  function strip(side:'prev'|'next',nav:HTMLElement,h:Hooks,select:(m:Meta)=>void,prepare:(m:Meta)=>void,focus:(m:Meta)=>void){
     const box=document.createElement('div');
     box.className='saved-list';box.setAttribute(side==='prev'?'data-saved-start':'data-saved-end','');
-    const height=60;
-    let items:Meta[]=[],buttons=new Map<string,HTMLButtonElement>();
-    function paint(selected:string,ahead:number,query?:RegExp,current?:Occurrence){
-      if(!box.isConnected||!items.length)return;
+    type Cell={view:QuestionCard;item:Meta;pressed?:boolean;query?:string;ordinal?:number};
+    let items:Meta[]=[],buttons=new Map<string,Cell>(),step=0,gap=0,width=0;
+    // Estimate unopened rows from the same single-line CSS geometry as
+    // native cards. Store only deviations and keep hit testing logarithmic.
+    const heights=new Map<string,number>(),expanded=new Set<string>();
+    let sums=new Float64Array(1);
+    function add(i:number,delta:number){
+      for(let n=i+1;n<sums.length;n+=n&-n)sums[n]+=delta;
+    }
+    function top(i:number){
+      let value=i*step;
+      for(let n=i;n>0;n-=n&-n)value+=sums[n];
+      return value;
+    }
+    function at(y:number){
+      if(y<0)return -1;
+      if(!items.length)return 0;
+      // Descend the same Fenwick tree used for height corrections.
+      // Include the regular pitch even for an unmeasured block.
+      let i=0;
+      for(let bit=1<<(31-Math.clz32(items.length));bit>0;bit>>=1){
+        const next=i+bit;
+        if(next>items.length)continue;
+        const height=bit*step+sums[next];
+        if(height<=y){y-=height;i=next}
+      }
+      return i;
+    }
+    function geometry(){
+      const css=getComputedStyle(nav);
+      gap=parseFloat(css.getPropertyValue('--question-gap'));
+      step=gap+2*parseFloat(css.getPropertyValue('--vertical'))+parseFloat(css.getPropertyValue('--question-line'));
+      width=nav.clientWidth;
+    }
+    function size(){box.style.height=top(items.length)+'px'}
+    function arrange(){
+      for(const {view} of buttons.values()){
+        const y=top(view.index)+'px';
+        if(view.card.style.top!==y)view.card.style.top=y;
+      }
+    }
+    function fit(cells:Cell[]){
+      if(!cells.length||!nav.clientWidth)return;
+      h.measure(cells.map(cell=>cell.view));
+      const y=nav.getBoundingClientRect().top-box.getBoundingClientRect().top;
+      const anchor=Math.max(0,at(y)),before=top(anchor);
+      let changed=false;
+      for(const {view,item} of cells){
+        const height=view.card.offsetHeight;
+        if(!height)continue;
+        const key=item.version,next=height+gap,prior=heights.get(key)??step;
+        if(prior===next)continue;
+        if(next===step)heights.delete(key);else heights.set(key,next);
+        add(view.index,next-prior);changed=true;
+      }
+      if(changed){
+        const scroll=nav.scrollTop;
+        size();arrange();
+        nav.scrollTop=scroll+(top(anchor)-before);
+      }
+    }
+    let mountedFrom=0,mountedTo=0;
+    function uncovered(){
+      if(!items.length||!box.isConnected)return false;
+      const rail=nav.getBoundingClientRect(),y=rail.top-box.getBoundingClientRect().top;
+      if(y>=top(items.length)||y+rail.height<=0)return false;
+      return (mountedFrom>0&&y<top(mountedFrom))||
+        (mountedTo<items.length&&y+rail.height>top(mountedTo));
+    }
+    function mark(cell:Cell,pressed:boolean){
+      if(cell.pressed===pressed)return;
+      const {card,row}=cell.view;
+      row.setAttribute('aria-pressed',String(pressed));row.setAttribute('aria-current',String(pressed));
+      card.classList.toggle('selected',pressed);cell.pressed=pressed;
+    }
+    function change(prompt:string,pressed:boolean){
+      const cell=buttons.get(prompt);if(cell)mark(cell,pressed);
+    }
+    function paint(selected:string,ahead:number,query?:RegExp,hit?:Occurrence){
+      if(!box.isConnected||!items.length||!nav.clientWidth)return;
       const view=nav.getBoundingClientRect(),y=view.top-box.getBoundingClientRect().top;
-      const from=Math.max(0,Math.floor((y-view.height)/height)-3);
-      const to=Math.min(items.length,Math.ceil((y+2*view.height)/height)+3);
+      const first=Math.max(0,at(y)),end=Math.min(items.length,at(y+view.height)+1);
+      // Keep a covered viewport on the same set of real buttons. Refill
+      // a screen at once as either edge reaches the three-row margin.
+      const covered=first<end&&(!mountedFrom||mountedFrom+3<=first)&&
+        (mountedTo===items.length||end+3<=mountedTo);
+      const from=covered?mountedFrom:Math.max(0,at(y-view.height)-3);
+      const to=covered?mountedTo:Math.min(items.length,at(y+2*view.height)+4);
       // Visible rows first. A fast flick looks further ahead, never
       // through the intervening rows of a jump. Repaint drops old work.
-      const first=Math.max(0,Math.floor(y/height)),end=Math.min(items.length,Math.ceil((y+view.height)/height));
       if(first<=end){
         for(let i=first;i<end;i++)prepare(items[i]);
         const extra=Math.max(2,Math.abs(ahead));
@@ -181,52 +272,99 @@ namespace TurndeckArchive {
           if(n<2&&items[other])prepare(items[other]);
         }
       }
-      const keep=new Map<string,HTMLButtonElement>();
-      for(let i=from;i<to;i++){
-        const item=items[i];
-        let b=buttons.get(item.prompt);
-        if(!b){
-          b=document.createElement('button');b.type='button';b.dir='auto';b.className='saved-question';
-          b.dataset.savedPrompt=item.prompt;
-          const label=document.createElement('span');b.append(label);box.append(b);
-        }
-        b.style.top=(i*height)+'px';b.title=item.question;
-        const label=b.firstElementChild as HTMLElement;
-        const at=current?.saved?.version===item.version&&current.part==='question'?current.at:-1;
-        if(label.textContent!==item.question||label.dataset.query!==(query?.source??'')||label.dataset.at!==String(at)){
-          label.dataset.query=query?.source??'';label.dataset.at=String(at);
-          const parts=document.createDocumentFragment();let start=0,n=0;
-          if(query)for(const match of occurrences(item.question,query)){
-            const mark=document.createElement('mark');mark.textContent=match[0];
-            if(n++===at)mark.className='current';
-            parts.append(item.question.slice(start,match.index),mark);start=match.index+match[0].length;
-          }
-          parts.append(item.question.slice(start));label.replaceChildren(parts);
-          label.classList.toggle('revealed',at>=0);
-          const active=label.querySelector<HTMLElement>('mark.current');
-          if(active)label.scrollTop+=active.getBoundingClientRect().top-label.getBoundingClientRect().top;
-        }
-        b.onclick=e=>{if(e.isTrusted)select(item)};
-        b.onfocus=b.onpointerenter=()=>focus(item);
-        b.setAttribute('aria-pressed',String(item.prompt===selected));
-        b.classList.toggle('matched',!!query&&query.test(item.question));
-        keep.set(item.prompt,b);
+      const keep=new Map<string,Cell>(),measure:Cell[]=[],match=query&&new RegExp(query.source,'iu');
+      // A quick round trip must not detach the keyboard target. Preserve
+      // at most its own card, never the intervening pages or a stale binding.
+      const active=(nav.getRootNode() as ShadowRoot).activeElement;
+      let pin=-1;
+      if(box.contains(active))for(const {view,item} of buttons.values()){
+        if(view.card.contains(active)&&items[view.index]?.version===item.version){pin=view.index;break}
       }
-      for(const [id,b] of buttons)if(!keep.has(id))b.remove();
-      buttons=keep;
+      if(pin>=0&&pin<from)mount(pin);
+      for(let i=from;i<to;i++)mount(i);
+      if(pin>=to)mount(pin);
+      function mount(i:number){
+        const item=items[i],pressed=item.prompt===selected;
+        let cell=buttons.get(item.prompt);
+        if(cell?.item.version!==item.version){
+          cell?.view.card.remove();
+          const view=h.make(item.prompt,i,()=>select(item),()=>{
+            if(view.card.classList.contains('full'))expanded.add(item.version);else expanded.delete(item.version);
+            fit([{view,item}]);
+          });
+          view.question=view.heading.textContent=item.question;
+          if(expanded.has(item.version))h.expand(view,true);
+          view.row.title=item.question;
+          view.row.onfocus=view.row.onpointerenter=()=>focus(item);
+          cell={item,view};measure.push(cell);
+        }else if(cell.view.index!==i){
+          cell.view.index=i;cell.view.measured=0;measure.push(cell);
+        }else if(!cell.view.measured)measure.push(cell);
+        mark(cell,pressed);
+        const at=hit?.saved?.version===item.version&&hit.part==='question'?hit.at:-1;
+        if(cell.query!==match?.source||cell.ordinal!==at){
+          const v=cell.view;cell.query=match?.source;cell.ordinal=at;
+          v.hits=match?Array.from(occurrences(item.question,match),m=>[m.index,m.index+m[0].length]):[];
+          v.row.classList.toggle('matched',v.hits.length>0);
+          h.paintMatch(v);
+          if(at>=0&&v.preview&&!v.card.classList.contains('full')){
+            h.expand(v,true);expanded.add(item.version);h.paintMatch(v);measure.push(cell);
+          }
+        }
+        keep.set(item.prompt,cell);
+      }
+      for(const [id,cell] of buttons)if(!keep.has(id))cell.view.card.remove();
+      // Insert predecessors before retained buttons. Appending them would
+      // invert keyboard and assistive reading order after an upward flick.
+      let cursor=box.firstElementChild;
+      for(const {view} of keep.values()){
+        if(view.card===cursor)cursor=cursor.nextElementSibling;
+        else box.insertBefore(view.card,cursor);
+      }
+      mountedFrom=from;mountedTo=to;
+      buttons=keep;arrange();fit(measure);
+      if(hit?.saved&&hit.part==='question'){
+        const v=buttons.get(hit.saved.prompt)?.view;
+        v?.heading.querySelector('mark[data-at="'+hit.at+'"]')?.classList.add('current');
+      }
     }
     function set(list:Meta[]){
-      items=list;box.style.height=items.length*height+'px';
-      if(!items.length){box.remove();box.replaceChildren();buttons.clear();return}
+      if(!list.length){
+        box.remove();box.replaceChildren();buttons.clear();heights.clear();expanded.clear();
+        items=[];sums=new Float64Array(1);return;
+      }
+      if(box.isConnected&&items.length===list.length&&list.every((item,i)=>item===items[i]))return;
+      if(!items.length)geometry();
+      mountedFrom=mountedTo=0;
+      items=list;sums=new Float64Array(list.length+1);
+      if(heights.size||expanded.size){
+        const keys=new Set(items.map(m=>m.version));
+        for(const key of heights.keys())if(!keys.has(key))heights.delete(key);
+        for(const key of expanded)if(!keys.has(key))expanded.delete(key);
+        items.forEach((m,i)=>{const known=heights.get(m.version);if(known)add(i,known-step)});
+      }
+      size();
       if(side==='prev'&&box!==nav.firstChild)nav.prepend(box);
       if(side==='next'&&box!==nav.lastChild)nav.append(box);
     }
-    function reveal(id:string){
-      const at=items.findIndex(m=>m.prompt===id);
-      if(at<0)return;
-      nav.scrollTop+=box.getBoundingClientRect().top-nav.getBoundingClientRect().top+at*height-nav.clientHeight/2;
+    function resize(){
+      if(!items.length||!nav.clientWidth)return;
+      const prior=step,w=width,y=nav.getBoundingClientRect().top-box.getBoundingClientRect().top;
+      const anchor=Math.max(0,at(y)),before=top(anchor);
+      geometry();
+      mountedFrom=mountedTo=0;
+      if(width===w&&step===prior)return;
+      heights.clear();sums.fill(0);
+      for(const {view} of buttons.values())view.measured=0;
+      const scroll=nav.scrollTop;
+      size();nav.scrollTop=scroll+(top(anchor)-before);
     }
-    return {box,set,paint,reveal,get items(){return items}};
+    function reveal(id:string){
+      const i=items.findIndex(m=>m.prompt===id);
+      if(i<0)return;
+      nav.scrollTop+=box.getBoundingClientRect().top-nav.getBoundingClientRect().top+top(i)-nav.clientHeight/2;
+    }
+    return {box,set,paint,change,uncovered,reveal,resize,get items(){return items},get step(){return step},get height(){return top(items.length)}};
   }
   export function create(nav:HTMLElement,root:ShadowRoot,h:Hooks){
     const host=root.host;
@@ -235,7 +373,9 @@ namespace TurndeckArchive {
     notice.className='saved-issue';notice.setAttribute('role','status');root.append(pane,notice);
     let access:Access|undefined,token=0,historyEpoch='',persistent=false,indexed=false;
     let live:Turn[]=[],busy=false,chosen:Meta|undefined,choice=0,search:RegExp|undefined;
+    let requested:{target:Meta;y:number;automatic:boolean}|undefined;
     const index=new Map<string,Meta>(),hot=new Map<string,Row>(),loads=new Map<string,Promise<Row|undefined>>();
+    const points=new Map<string,Promise<Row|undefined>>();
     let cursor:Occurrence|undefined;
     const positions=new Map<string,{y:number;inner:[number,number,number][]}>();
     let pumping=false,collecting=false;
@@ -246,16 +386,17 @@ namespace TurndeckArchive {
     let memory=0,draw=0,timer=0,work=0;
     const seen=new Map<string,{turn:Turn;prev:string|null;next:string|null}>();
     const dirty=new Map<string,Turn>();
-    const outbox=new Map<string,Row>();
-    const head=strip('prev',nav,m=>select(m,'prev'),prepare,focus),tail=strip('next',nav,m=>select(m,'next'),prepare,focus);
+    type Pending=Row & {verifyOnly?:boolean};
+    const outbox=new Map<string,Pending>(),checked=new Set<string>();
+    let retryWrite=0,retryList=0;
+    const head=strip('prev',nav,h,m=>select(m,'prev'),prepare,focus),tail=strip('next',nav,h,m=>select(m,'next'),prepare,focus);
     function allowed(epoch=token){
-      if(!access||epoch!==token)return false;
+      if(!access||epoch!==token)return;
       const now=h.access();
-      return !!now&&now.scope===access.scope&&now.branch===access.branch&&now.key===access.key;
+      if(now&&now.scope===access.scope&&now.branch===access.branch&&now.key===access.key)return now;
     }
-    function request(action:string,data:object={}):Promise<Result|undefined>{
-      const now=h.access();
-      if(!now||!access||now.scope!==access.scope||now.branch!==access.branch)return Promise.resolve(undefined);
+    function request(action:string,data:object={},now=allowed()):Promise<Result|undefined>{
+      if(!now)return Promise.resolve(undefined);
       try{return Promise.resolve(h.send({op:'history',action,...now,private:true,historyEpoch,...data}) as Promise<Result>|undefined)
         .catch(()=>undefined)}catch{return Promise.resolve(undefined)}
     }
@@ -265,6 +406,7 @@ namespace TurndeckArchive {
       notice.hidden=false;clearTimeout(timer);timer=window.setTimeout(()=>notice.hidden=true,6000);
     }
     function putHot(item:Row){
+      if(search)h.changed();
       const old=hot.get(item.prompt);
       if(old){memory-=old.body.length;hot.delete(item.prompt)}
       memory+=item.body.length;hot.set(item.prompt,item);
@@ -274,12 +416,47 @@ namespace TurndeckArchive {
         if(indexed&&!persistent)index.delete(id);
       }
     }
+    let windows=0;
+    async function matches(m:Meta,row:Row|undefined){
+      return row&&row.prompt===m.prompt&&row.reply===m.reply&&row.question===m.question&&
+        row.version===m.version&&await fingerprint(row)===m.version?row:undefined;
+    }
+    const ref=({prompt,version}:Meta)=>({prompt,version});
     function pump(){
-      while(prefetch.size&&loads.size<3){
-        const m=prefetch.values().next().value!;
-        prefetch.delete(m.version);
-        if(index.get(m.prompt)?.version===m.version)void warm(m);
+      if(!prefetch.size||windows>=2)return;
+      // Interleave adjacent rows across two independent requests. A slow
+      // first answer cannot hold the very next choice behind its disk read.
+      const count=2-windows,batches:Meta[][]=Array.from({length:count},()=>[]);
+      let n=0;
+      for(const [version,m] of prefetch){
+        prefetch.delete(version);
+        if(!loads.has(version)&&!points.has(version)&&hot.get(m.prompt)?.version!==version&&index.get(m.prompt)?.version===version)
+          batches[n++%count].push(m);
+        if(n===count*12)break;
       }
+      for(const group of batches)if(group.length)prefetchGroup(group);
+    }
+    function prefetchGroup(group:Meta[]){
+      const epoch=token,[first,...rest]=group;
+      windows++;
+      const batch=request('get',{...ref(first),near:rest.map(ref)}).then(result=>
+        result?.ok&&epoch===token?new Map(result.rows?.map(r=>[r.prompt,r])):undefined);
+      const reads=group.map(m=>{
+        // A click can consume its own digest immediately. select() rechecks
+        // access and the selected version before publishing the answer.
+        const read=batch.then(rows=>matches(m,rows?.get(m.prompt))).catch(()=>undefined);
+        loads.set(m.version,read);return read;
+      });
+      void Promise.all(reads).then(rows=>{
+        if(epoch!==token)return;
+        for(const m of group)loads.delete(m.version);
+        windows--;
+        // Commit only this bounded background batch under a fresh access
+        // check. No async boundary between the check and the last write.
+        if(!allowed(epoch))return;
+        for(const row of rows)if(row&&index.get(row.prompt)?.version===row.version)putHot(row);
+        pump();
+      });
     }
     function prepare(m:Meta){
       if(!persistent||hot.get(m.prompt)?.version===m.version||loads.has(m.version))return;
@@ -287,24 +464,42 @@ namespace TurndeckArchive {
     }
     function focus(m:Meta){
       if(!persistent||index.get(m.prompt)?.version!==m.version||hot.get(m.prompt)?.version===m.version)return;
-      // Reserve one extra slot for the pointer or keyboard. Explicit
-      // selections always skip the speculative queue, even on a slow disk.
-      if(loads.size<4){prefetch.delete(m.version);void warm(m)}
+      if(!loads.has(m.version)&&!points.size){prefetch.delete(m.version);void warm(m)}
     }
     function warm(m:Meta):Promise<Row|undefined>{
       const found=hot.get(m.prompt);
       if(found?.version===m.version)return Promise.resolve(found);
       if(!persistent)return Promise.resolve(undefined);
-      const existing=loads.get(m.version);
-      if(existing)return existing;
+      const existing=loads.get(m.version),epoch=token,stamp=choice;
+      // Give an in-flight viewport one frame to finish. Only a still-current
+      // click can bypass it. No timer or extra read for hover or idle rows.
+      if(existing)return new Promise(resolve=>{
+        let started=false;
+        const demand=()=>{
+          if(started)return;
+          started=true;
+          if(stamp!==choice||requested?.target!==m||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)
+            return resolve(undefined);
+          void pointRead(m).then(resolve);
+        };
+        const timer=window.setTimeout(demand,16);
+        void existing.then(row=>{clearTimeout(timer);if(row)resolve(row);else demand()});
+      });
+      return pointRead(m);
+    }
+    function pointRead(m:Meta):Promise<Row|undefined>{
+      const current=points.get(m.version);
+      if(current)return current;
       const epoch=token;
-      const req=request('get',{prompt:m.prompt,version:m.version}).then(async value=>{
-        const row=value?.item;
-        if(!row||row.prompt!==m.prompt||row.question!==m.question||row.reply!==m.reply||
-           row.version!==m.version||await fingerprint(row)!==m.version||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
-        putHot(row);if(search)h.changed();return row;
-      }).catch(()=>undefined).finally(()=>{if(epoch===token){loads.delete(m.version);pump()}});
-      loads.set(m.version,req);return req;
+      const req=request('get',{...ref(m),preview:true}).then(async value=>{
+        // A transient point failure says nothing about the original
+        // viewport read. Leave that verified result eligible for selection.
+        if(epoch===token&&transient(value))return loads.get(m.version);
+        const row=await matches(m,value?.item);
+        if(!row||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
+        putHot(row);return row;
+      }).catch(()=>undefined).finally(()=>{if(epoch===token){points.delete(m.version);pump()}});
+      points.set(m.version,req);return req;
     }
     function layout(){
       if(!chosen)return;
@@ -316,13 +511,15 @@ namespace TurndeckArchive {
     }
     let lastScroll=0,lastAt=0,lookahead=0;
     function paint(){
+      if(draw){cancelAnimationFrame(draw);draw=0}
       if(!access||!head.items.length&&!tail.items.length){prefetch.clear();return}
       const at=performance.now(),scroll=nav.scrollTop,delta=scroll-lastScroll;
       if(delta){
         const elapsed=Math.max(16,at-lastAt);
         // At most one screen beyond the leading edge. Neither a rail
         // resize nor a distant jump can enqueue a whole conversation.
-        const rows=Math.min(12,Math.ceil(nav.clientHeight/60),Math.ceil(Math.abs(delta)/60*90/elapsed));
+        const step=head.step||tail.step;
+        const rows=Math.min(12,Math.ceil(nav.clientHeight/step),Math.ceil(Math.abs(delta)/step*90/elapsed));
         lookahead=Math.sign(delta)*rows;lastScroll=scroll;lastAt=at;
       }else if(at-lastAt>150)lookahead=0;
       const id=chosen?.prompt||'';
@@ -332,28 +529,35 @@ namespace TurndeckArchive {
       if(!access||draw)return;
       draw=requestAnimationFrame(()=>{draw=0;paint()});
     }
-    nav.addEventListener('scroll',redraw,{passive:true});
-    const sizes=new ResizeObserver(()=>{layout();redraw()});sizes.observe(nav);
+    function scrolled(){if(nav.scrollTop!==lastScroll)redraw()}
+    nav.addEventListener('scroll',scrolled,{passive:true});
+    const sizes=new ResizeObserver(()=>{head.resize();tail.resize();layout();redraw()});sizes.observe(nav);
     function dismiss(){
-      choice++;
-      if(chosen&&!pane.hidden&&!pane.hasAttribute('aria-busy')){
+      choice++;requested=undefined;releaseDisplay();
+    }
+    function keepPosition(){
+      if(chosen&&!pane.hidden){
         const inner:[number,number,number][]=[];
         pane.querySelectorAll<HTMLElement>('pre,table,math').forEach((el,i)=>{
           if(el.scrollLeft||el.scrollTop)inner.push([i,el.scrollLeft,el.scrollTop]);
         });
         positions.set(chosen.version,{y:pane.scrollTop,inner});
       }
+    }
+    function releaseDisplay(){
+      keepPosition();
       if(chosen)h.cover(false);
       chosen=undefined;pane.hidden=true;pane.replaceChildren();
-      pane.removeAttribute('aria-busy');pane.removeAttribute('aria-label');delete pane.dataset.prompt;
+      if(!requested)pane.removeAttribute('aria-busy');
+      pane.removeAttribute('aria-label');delete pane.dataset.prompt;
       host.removeAttribute('data-saved-answer');redraw();
     }
     pane.addEventListener('scroll',()=>{if(chosen&&!pane.hidden)h.remember()},{passive:true});
     function place(){
-      if(chosen&&!pane.hidden&&!pane.hasAttribute('aria-busy')&&allowed())
+      if(chosen&&!pane.hidden&&allowed())
         return {prompt:chosen.prompt,reply:chosen.reply,y:pane.scrollTop};
     }
-    function display(row:Row,y:number){
+    function renderBody(row:Row){
       const {parts,shared,media,source}=JSON.parse(row.body) as Missing & {parts:Part[];shared?:string[]};
       const body=document.createElement('div');body.className='saved-body';
       if(shared?.length){
@@ -372,7 +576,10 @@ namespace TurndeckArchive {
         note.textContent=what+h.label('仅在原对话中可用',' are only available in the original conversation');
         body.append(note);
       }
-      pane.replaceChildren(body);layout();
+      return body;
+    }
+    function display(body:HTMLElement,row:Row,y:number){
+      layout();pane.replaceChildren(body);
       pane.setAttribute('aria-label',row.question);pane.dataset.prompt=row.prompt;
       pane.hidden=false;pane.scrollTop=y;
       const inner=positions.get(row.version)?.inner;
@@ -382,42 +589,98 @@ namespace TurndeckArchive {
       }
       if(search)h.changed();
     }
+    function stillWanted(m:Meta,automatic:boolean){
+      if(!automatic)return true;
+      const place=h.resume();
+      return place?.prompt===m.prompt&&place.reply===m.reply&&(!place.question||place.question===m.question);
+    }
     function select(m:Meta,side:'prev'|'next',y=positions.get(m.version)?.y??0,origin:'card'|'find'|'resume'='card'){
       const automatic=origin==='resume';
-      if(!allowed()||index.get(m.prompt)?.version!==m.version||live.some(t=>t.promptId===m.prompt))return;
-      dismiss();chosen=m;
-      const stamp=choice,epoch=token;
-      h.cover(true);host.setAttribute('data-saved-answer','');
-      const read=(row?:Row)=>{
-        if(stamp!==choice||!allowed(epoch)||index.get(m.prompt)?.version!==m.version)return;
-        try{if(row&&row.version===m.version){display(row,y);if(!automatic)h.remember();return}}catch{}
-        dismiss();index.delete(m.prompt);message();rebuild();
+      const accessNow=allowed();
+      if(!accessNow||index.get(m.prompt)?.version!==m.version||live.some(t=>t.promptId===m.prompt))return;
+      const stamp=++choice,epoch=token;
+      if(chosen?.version===m.version&&!pane.hidden){
+        // Re-selecting the still visible answer cancels a slower choice
+        // without rebuilding its DOM, losing a selection or rewinding it.
+        requested=undefined;pane.removeAttribute('aria-busy');
+        if(!automatic){h.remember();h.start(side,origin)}
+        return;
+      }
+      requested={target:m,y,automatic};
+      const read=(row?:Row,immediate?:Access)=>{
+        if(stamp!==choice)return;
+        // Only a synchronous hot hit shares the click's access check.
+        // Every async completion must verify the current page again.
+        const current=immediate??allowed(epoch);
+        if(!current)return;
+        if(!stillWanted(m,automatic)||index.get(m.prompt)?.version!==m.version){
+          requested=undefined;pane.removeAttribute('aria-busy');return;
+        }
+        try{
+          if(row&&row.version===m.version){
+            // Publish selection and body together. Until verification completes
+            // the old selection keeps its own label, contents and position.
+            const body=renderBody(row),previous=chosen;
+            keepPosition();requested=undefined;chosen=m;
+            pane.removeAttribute('aria-busy');h.cover(true);
+            if(!previous)host.setAttribute('data-saved-answer','');
+            display(body,row,y);
+            // A reselection is not a viewport change. Preserve the pane,
+            // scroll work and real buttons under the pointer.
+            if(!automatic&&previous&&!draw&&nav.scrollTop===lastScroll){
+              head.change(previous.prompt,false);tail.change(previous.prompt,false);
+              (side==='prev'?head:tail).change(m.prompt,true);
+            }else if(!automatic||!immediate)paint();
+            if(!automatic)h.remember();
+            if(persistent)void request('touch',ref(m),current);
+            return;
+          }
+        }catch{}
+        // Failure of this read does not disprove its verified neighbours or
+        // revoke the current selection. Leave the same target retryable.
+        requested=undefined;pane.removeAttribute('aria-busy');message();
       };
       const ready=hot.get(m.prompt);
-      if(ready?.version===m.version)read(ready);
+      // Synchronous auto-resume runs inside rebuild(), which paints below.
+      if(ready?.version===m.version)read(ready,accessNow);
       else{
-        pane.replaceChildren();layout();pane.hidden=false;pane.setAttribute('aria-busy','true');
-        void warm(m).then(row=>{if(stamp===choice)pane.removeAttribute('aria-busy');read(row)});
+        pane.setAttribute('aria-busy','true');
+        void warm(m).then(read);
       }
-      paint();
       if(!automatic)h.start(side,origin);
     }
     function rebuild(){
       if(!access)return;
-      const old=head.items.length;
-      const before=chain(live,index,'prev'),after=chain(live,index,'next');
-      const delta=(before.length-old)*60;
+      const old=head.height;
+      const before=chain(live,index,'prev',head.items),after=chain(live,index,'next');
       head.set(before);tail.set(after);
+      const delta=head.height-old;
       if(delta)nav.scrollTop+=delta;
+      if(requested){
+        const {target:dest,y,automatic}=requested,native=live.find(t=>t.promptId===dest.prompt);
+        if(!stillWanted(dest,automatic)){
+          choice++;requested=undefined;pane.removeAttribute('aria-busy');
+        }else if(native){
+          dismiss();
+          if(!native.ambiguous&&native.question===dest.question)h.live(dest,native.replyId===dest.reply?y:0);
+        }else if(!before.includes(dest)&&!after.includes(dest)){
+          choice++;requested=undefined;pane.removeAttribute('aria-busy');
+        }
+      }
       if(chosen){
         const native=live.find(t=>t.promptId===chosen!.prompt);
         if(native){
           const dest=chosen,y=native.replyId===dest.reply&&native.question===dest.question?pane.scrollTop:0;
-          dismiss();
-          if(!native.ambiguous&&native.question===dest.question)h.live(dest,y);
-        }else if(!before.some(t=>t.prompt===chosen!.prompt)&&!after.some(t=>t.prompt===chosen!.prompt))dismiss();
+          // A native refresh of A can arrive while B is being read. The
+          // automatic handoff of A is not a third selection cancelling B.
+          const pending=requested,stamp=choice;
+          releaseDisplay();requested=undefined;
+          try{
+            if(!native.ambiguous&&native.question===dest.question)h.live(dest,y);
+          }finally{if(choice===stamp)requested=pending}
+        }else if(!before.some(t=>t.prompt===chosen!.prompt)&&!after.some(t=>t.prompt===chosen!.prompt))releaseDisplay();
       }
-      if(!chosen){
+      if(!chosen&&!requested){
         const target=h.resume();
         if(target){
           const m=index.get(target.prompt);
@@ -444,16 +707,33 @@ namespace TurndeckArchive {
       access=undefined;memory=0;historyEpoch='';persistent=indexed=false;notice.hidden=true;
       head.set([]);tail.set([]);seen.clear();dirty.clear();hot.clear();index.clear();loads.clear();positions.clear();outbox.clear();
       live=[];search=undefined;cursor=undefined;notice.textContent='';
-      lastScroll=lastAt=lookahead=0;prefetch.clear();pumping=collecting=false;
+      clearTimeout(retryWrite);clearTimeout(retryList);retryWrite=retryList=0;
+      lastScroll=lastAt=lookahead=windows=0;prefetch.clear();points.clear();checked.clear();pumping=collecting=false;
     }
-    function flush(){
-      if(pumping||!persistent||!outbox.size||!allowed())return;
+    const transient=(result?:Result)=>!result||result.error==='storage';
+    function flush(attempt=0){
+      if(pumping||retryWrite||!persistent||!outbox.size||!allowed())return;
       pumping=true;
-      const epoch=token,items=Array.from(outbox.values()).slice(0,32);
-      for(const item of items)outbox.delete(item.prompt);
+      const epoch=token,items:Pending[]=[];
+      let chars=0;
+      for(const item of outbox.values()){
+        if(items.length&&(items.length>=32||chars+item.body.length>512*1024))break;
+        items.push(item);chars+=item.body.length;
+      }
       void request('put',{items}).then(result=>{
         if(epoch!==token)return;
         pumping=false;
+        if(transient(result)&&attempt<2&&allowed(epoch)){
+          retryWrite=window.setTimeout(()=>{retryWrite=0;flush(attempt+1)},attempt?320:60);
+          return;
+        }
+        // A callback acknowledges only its own immutable snapshot. A newer
+        // answer queued while the transaction was open must still be sent.
+        for(const item of items)if(outbox.get(item.prompt)===item){
+          outbox.delete(item.prompt);
+          if(result?.ok)checked.add(item.version);
+        }
+        if(result?.error==='stale'||result?.error==='denied'){outbox.clear();persistent=false;return}
         if(!result?.ok&&result?.error!=='stale')message(result?.error==='quota');
         flush();
       });
@@ -489,11 +769,14 @@ namespace TurndeckArchive {
         // an amended answer across that boundary.
         if(prior?.question===row.question)meta.prev??=prior.prev;
         if(prior?.version===row.version)meta.next??=prior.next;
-        if(prior?.version!==row.version||prior.prev!==meta.prev||prior.next!==meta.next){
+        const changed=prior?.version!==row.version||prior.prev!==meta.prev||prior.next!==meta.next;
+        if(changed){
           update=true;index.set(row.prompt,meta);
-          if((!indexed||persistent)&&!paused.has(current.turn.assistant!)&&
-             !cleared.get(access!.scope)?.has(JSON.stringify([row.prompt,row.reply])))outbox.set(row.prompt,{...row,...meta});
         }
+        if((changed||persistent&&!checked.has(row.version)&&!outbox.has(row.prompt))&&
+           (!indexed||persistent)&&!paused.has(current.turn.assistant!)&&
+           !cleared.get(access!.scope)?.has(JSON.stringify([row.prompt,row.reply])))
+          outbox.set(row.prompt,{...row,...meta,verifyOnly:!changed});
         putHot({...row,...meta});
       }
       if(update&&index.size>live.length)rebuild();
@@ -509,8 +792,14 @@ namespace TurndeckArchive {
       if(!access||access.scope!==now.scope||access.branch!==now.branch){
         reset();access=now;
         const epoch=token;
-        void request('index').then(result=>{
+        const place=h.resume();
+        const resume=place&&{prompt:place.prompt,reply:place.reply};
+        const open=(attempt:number):void=>{void request('index',{resume}).then(async result=>{
           if(!allowed(epoch))return;
+          if(transient(result)&&attempt<2){
+            retryList=window.setTimeout(()=>{retryList=0;open(attempt+1)},attempt?320:60);
+            return;
+          }
           indexed=true;
           persistent=!!(result?.ok&&result.historyEpoch&&['limited','forever'].includes(result.mode||''));
           if(!persistent){outbox.clear();return}
@@ -521,11 +810,19 @@ namespace TurndeckArchive {
             else if(recent.question===m.question){
               recent.prev??=m.prev;
               if(recent.version===m.version)recent.next??=m.next;
-              const pending=outbox.get(m.prompt);if(pending)Object.assign(pending,recent);
+              const pending=outbox.get(m.prompt);
+              if(pending)Object.assign(pending,recent,{verifyOnly:recent.version===m.version&&recent.prev===m.prev&&recent.next===m.next});
             }
           }
+          if(resume&&result?.item){
+            const m=index.get(resume.prompt);
+            const row=m&&await matches(m,result.item).catch(()=>undefined);
+            if(!allowed(epoch))return;
+            if(row&&index.get(row.prompt)?.version===row.version)putHot(row);
+          }
           rebuild();flush();
-        });
+        })};
+        open(0);
       }
       const prior=live,wasBusy=busy;
       live=turns;busy=generating;
@@ -594,12 +891,15 @@ namespace TurndeckArchive {
     function find(m:Meta){
       const side=head.items.some(t=>t.prompt===m.prompt)?'prev':'next';
       (side==='prev'?head:tail).reveal(m.prompt);
-      if(chosen?.version!==m.version)select(m,side,undefined,'find');
+      if(requested||chosen?.version!==m.version)select(m,side,undefined,'find');
       else paint();
     }
-    return {refresh,invalidate,dismiss,reset,pause,hits,find,highlight,layout,place,
-      get showing(){return !!chosen},get prefix(){return head.box.isConnected?1:0},
+    // A pointer can land before scroll dispatch anywhere on the rail. Only
+    // break frame coalescing when the visible span has outrun real buttons.
+    function ensureVisible(){if(head.uncovered()||tail.uncovered())paint()}
+    return {refresh,invalidate,dismiss,reset,pause,hits,find,highlight,layout,place,ensureVisible,
+      get showing(){return !!chosen},get selecting(){return !!requested},get prefix(){return head.box.isConnected?1:0},
       get end(){return tail.box.isConnected?tail.box:null},
-      dispose(){reset();sizes.disconnect();nav.removeEventListener('scroll',redraw)}};
+      dispose(){reset();sizes.disconnect();nav.removeEventListener('scroll',scrolled)}};
   }
 }

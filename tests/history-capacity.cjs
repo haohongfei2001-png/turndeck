@@ -2,7 +2,7 @@
 // 1,000 with 1,000,000 in separate disposable profiles. No real conversations.
 'use strict';
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict');
-const {launch,install,url,options,status}=require('./history-archive.cjs');
+const {launch,install,url,options,status,centerShort}=require('./history-archive.cjs');
 const rounds=100,tail=24,seed=731016;
 const workerOf=ctx=>ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
 function stats(values){
@@ -170,18 +170,13 @@ async function probeReader(ctx,errors,samples){
   assert.equal(await draft.inputValue(),'x'.repeat(20));
   const positions=[1,39,12,66,21,56,3,49,27,72,33,7,54,23,15,59,28,74,42,1];
   for(const n of positions){
-    const before=await nav.evaluate((nav,{n,count})=>{
-      const box=nav.querySelector('[data-saved-start]'),start=performance.now();
-      nav.scrollTop+=box.getBoundingClientRect().top-nav.getBoundingClientRect().top+
-        box.offsetHeight*(n-.5)/count-nav.clientHeight/2;
-      return {start,i:probe.clicks.length};
-    },{n,count:rounds-tail});
+    const [index,start]=await centerShort(nav,n,rounds-tail);
     await root.locator('.saved-question[data-saved-prompt="p'+n+'"]').click();
-    await page.waitForFunction(i=>!!probe.clicks[i]?.ready,before.i);
-    const click=await page.evaluate(i=>probe.clicks[i],before.i);
+    await page.waitForFunction(i=>!!probe.clicks[i]?.ready,index);
+    const click=await page.evaluate(i=>probe.clicks[i],index);
     assert.equal(click.prompt,'p'+n);
     (samples.clickToReadableFrame??=[]).push(click.ready-click.at);
-    (samples.jumpToReadableFrame??=[]).push(click.ready-before.start);
+    (samples.jumpToReadableFrame??=[]).push(click.ready-start);
   }
   assert.equal(await draft.inputValue(),'x'.repeat(20));
   assert.equal(await page.locator('#thread-list section').count(),2*tail);

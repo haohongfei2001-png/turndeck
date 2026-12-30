@@ -2,7 +2,7 @@
 
 在 ChatGPT 网页里，按问题读回答。读到一半想到下一问，随手写下，选一稿发出，接着读刚才那句话。
 
-**11 版开发中，未发布、未上架。** 下文说明[主线产品定义](DEVELOPMENT_CENTER.md#产品定义)。主线已更新首次进入、排版与设置、草稿核对、保存和提醒。历史加载仍在分支验收，实测范围见[当前基线](TASK_CENTER.md#当前基线)。
+**11 版开发中，未发布、未上架。** 下文说明[主线产品定义](DEVELOPMENT_CENTER.md#产品定义)。主线已更新首次进入、排版与设置、草稿核对、保存和提醒。历史加载已并入唯一的 11 版主线，实测范围见[当前基线](TASK_CENTER.md#当前基线)。
 
 仅匹配 `https://chatgpt.com/*`，安装仅需 `storage` 权限，主动开启桌面通知才申请 `notifications`。沿用网页提问，无需 API 密钥。新对话先在 ChatGPT 写第一问。已有对话点「按问题阅读」或扩展图标进入分栏。能核实访问权限与问答归属时，输入框暂不可用也能进来读、查找和复制。
 
@@ -104,7 +104,10 @@ node tests/history-store.cjs
 node tests/history-options.cjs
 node tests/history-archive.cjs --samples
 node tests/history-archive.cjs --slow
-node tests/history-resume.cjs race clear warm cold parallel --raw
+node tests/history-resume.cjs writer late race clear warm cold parallel --raw
+node tests/history-edge.cjs --repeat=8 --raw
+node tests/history-edge.cjs --tight --repeat=4 --raw
+node tests/history-replay.cjs --raw
 node tests/history-scale.cjs --raw
 node tests/history-scale.cjs 10000 --slow --raw
 node tests/history-scale.cjs 10000 --stress --raw
@@ -112,6 +115,8 @@ node tests/history-capacity.cjs --million --raw
 node tests/history-burst.cjs --raw
 node tests/history-burst.cjs --fast-site --raw
 node tests/history-timing.cjs --raw
+node tests/history-timing.cjs --absolute --raw
+node tests/history-timing.cjs --absolute --separate-mount --raw
 node tests/history-pace.cjs --raw
 node tests/history-pace.cjs --long --raw
 node tests/history-pace.cjs --click-cadence --raw
@@ -134,9 +139,9 @@ node tests/multiline.cjs
 
 `npm test` 含浏览器与集成回归，后者可单跑。`npm run perf` 先核对[计时判定](tests/performance.test.cjs)，再用[合成对照](tests/performance.cjs)测打开、切题、输入和拖宽。
 
-历史测试使用临时配置和合成问答。`--samples` 比较首次与重复点读，按点击处理结束时正文是否已经可用分组。`--slow` 在测试后台为每次正文读取另加 36 ms，仍走原存储事务。`history-timing` 对照无扩展、已装未开和分栏的分批供给。`history-pace` 先记录全部就绪时的实际输入时间，再固定轨迹回放。默认轮动到点击间隔为 92 ms，另测 `--click-cadence` 的 120 ms。两倍时分别为 46 和 60 ms。保留首轮、两倍和首次超速失败，漏点或供给迟到会单列。帧采样不能证明真实屏幕呈现或线上等待。
+历史测试使用临时配置和合成问答。`--samples` 比较首次与重复点读，按点击处理结束时正文是否已经可用分组。`--slow` 在测试后台为每次正文读取另加 36 ms，仍走原存储事务。`history-timing` 对照无扩展、已装未开和分栏的分批供给。`--absolute` 固定输入时刻，`--separate-mount` 在同一批中逐条插入。分开记录输入产生和派发后的耗时。`history-pace` 先记录全部就绪时的实际输入时间，再固定轨迹回放。默认轮动到点击间隔为 92 ms，另测 `--click-cadence` 的 120 ms。两倍时分别为 46 和 60 ms。保留首轮、两倍和首次超速失败，漏点或供给迟到会单列。帧采样不能证明真实屏幕呈现或线上等待。
 
-[历史复验](ISSUE_CENTER.md#11-版独立分支复验)另列本机重开、万轮点读和百万轮资料库。`history-resume` 可按名称单独运行。`history-scale` 默认按固定种子分别测五档，`--stress` 将每类目标增至 1,000 次。`history-capacity` 默认只建 1,000 轮，`--million` 增加临时百万轮库，须预留额外磁盘空间和时间。`history-burst` 验骤停和反向，默认每批等 80 ms，`--fast-site` 等 30 ms。任一轨迹未满足完整条件时返回非零，保留每次输入、改选与未完成的记录。
+[历史复验](ISSUE_CENTER.md#11-版独立分支复验)另列本机重开、万轮点读和百万轮资料库。`history-resume` 可按名称单独运行。`writer` 和 `late` 挂起测试草稿读取，分别验预览按时与迟到。`history-edge` 核对滚动当次的真实按钮、空隙和冲突，`--tight` 加压至 9–16 ms。同时比较滚轮产生和送达相对按下的顺序、实际位移与落点。改选时单列点击处理耗时、下一次改选前的取样帧数和正确可读帧数，仍按原定时刻和实际改选中较早者截止，必须连续两帧。`history-replay` 在本机保存 528 轮，重开后在末答生成中上翻、反向改选、续写，再重开核对下一键。`history-scale` 默认按固定种子分别测五档，`--stress` 将每类目标增至 1,000 次。`history-capacity` 默认只建 1,000 轮，`--million` 增加临时百万轮库，须预留额外磁盘空间和时间。`history-burst` 验骤停和反向，默认每批等 80 ms，`--fast-site` 等 30 ms。任一轨迹未满足完整条件时返回非零，保留每次输入、改选与未完成的记录。
 
 按[测试环境与窗口](DEVELOPMENT_CENTER.md#测试环境与窗口)优先在云端复验。常规测试默认无窗口。访客、工作流与计时脚本显式设置 `TD_HEADFUL=1`、安装脚本设置 `TD_VISIBLE=1` 才开窗。Mac 上的可见测试启动前检查副屏可用区域，启动后核对窗口边界。放不下就停止该项，保留规定视口。只有确需主屏且可以短时使用时，才为单次命令指定 `TD_SCREEN=primary`，不设为全局默认。
 

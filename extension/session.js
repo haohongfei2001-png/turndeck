@@ -782,6 +782,20 @@ function validIds(items,ids){
     ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=80);
 }
 const historyDenied={ok:false,error:'denied'};
+// Chromium can keep the original document URL on MessageSender after
+// pushState. Never trust a replacement route from the request alone.
+// Ask only the exact sending document to recheck its bound conversation.
+async function matchesDocument(sender,{key,scope}){
+  if(!sender.url)return false;
+  const url=new URL(sender.url);
+  if(url.origin!==sender.origin||url.searchParams.get('temporary-chat')==='true')return false;
+  if(url.pathname.replace(/\/+$/,'').endsWith(key))return true;
+  if(typeof sender.documentId!=='string'||!sender.documentId||sender.documentLifecycle&&sender.documentLifecycle!=='active')return false;
+  try{
+    return await chrome.tabs.sendMessage(sender.tab.id,{op:'confirm-route',key,scope},
+      {documentId:sender.documentId})===true;
+  }catch{return false}
+}
 async function manageHistory(message){
   if(message.action==='status')return historyStore.status();
   if(message.action!=='configure'&&!(message.action==='clear'&&message.confirmed===true&&
@@ -797,6 +811,21 @@ async function historyAllowed(tab,message){
   const chat=await conversationOptions(message.scope);
   return !chat.noStore&&message.revision===chat.revision;
 }
+// Share only an outstanding, identical read authorization. Any intervening
+// job (including a clear, lease change or draft edit) is a hard boundary.
+let pendingReader;
+function authorizeHistory(tab,message){
+  if(message.action!=='get')return run(serial,()=>historyAllowed(tab,message));
+  const previous=pendingReader;
+  if(previous&&jobs.get(serial)===previous.job&&previous.tab===tab&&
+    ['scope','key','branch','slot','epoch','revision','previewToken','historyEpoch']
+      .every(k=>message[k]===previous.message[k]))return previous.job;
+  const job=run(serial,()=>historyAllowed(tab,message));
+  pendingReader={job,tab,message};
+  const done=()=>{if(pendingReader?.job===job)pendingReader=undefined};
+  job.then(done,done);
+  return job;
+}
 async function handleHistory(message,sender){
   if(!historyStore||sender.id!==chrome.runtime.id||!local||sender.tab?.incognito)return historyDenied;
   if(sender.url===chrome.runtime.getURL('options.html')&&
@@ -806,12 +835,10 @@ async function handleHistory(message,sender){
      typeof sender.url!=='string'||message.private!==true||typeof message.key!=='string'||
      !/^\/c\/[\w-]{6,100}$/.test(message.key)||typeof message.scope!=='string'||
      !/^[0-9a-f]{64}$/.test(message.scope))return historyDenied;
-  const url=new URL(sender.url);
-  if(url.origin!==sender.origin||url.searchParams.get('temporary-chat')==='true'||
-     !url.pathname.replace(/\/+$/,'').endsWith(message.key))return historyDenied;
+  if(!await matchesDocument(sender,message))return historyDenied;
   // Authorize on the draft queue, then release it. A slow body read or
   // quota-limited batch must not hold up typing, sending, or tab handoff.
-  if(!await run(serial,()=>historyAllowed(tab,message)))return historyDenied;
+  if(!await authorizeHistory(tab,message))return historyDenied;
   const result=await historyStore.content(message);
   if(message.action==='clear-scope'&&result.ok){
     await notifyTabs(await keysOf(storage),{op:'history-reset',reason:'clear',scope:message.scope});
@@ -869,16 +896,16 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const {scope,op}=message;
   if (scope!==undefined && (!/^[0-9a-f]{64}$/.test(scope) || typeof scope!=='string' ||
       !message.key.startsWith('/c/') || !local))return;
-  const currentRoute=()=>!sender.url||sender.url.split(/[?#]/)[0].replace(/\/+$/,'').endsWith(message.key);
+  const currentRoute=()=>matchesDocument(sender,message);
   if(scope&&!privateTab&&op==='conversation'){
-    if(!currentRoute()||!validPatch(message.patch,conversationFields))return;
-    run(serial,()=>changeConversation(id,message)).then(respond,()=>respond(null));
+    if(!validPatch(message.patch,conversationFields))return;
+    run(serial,async()=>await currentRoute()?changeConversation(id,message):undefined).then(respond,()=>respond(null));
     return true;
   }
   if(scope&&!privateTab&&['erase-conversation','has-local-copy','clear-local-copy'].includes(op)){
     run(serial,async()=>{
       const localOnly=op==='clear-local-copy';
-      const explicit=localOnly&&message.confirmed===true&&currentRoute();
+      const explicit=localOnly&&message.confirmed===true&&await currentRoute();
       if(!explicit&&message.confirmed!==message.key.slice(3))return false;
       if(!validCategory(message.category)||!localOnly&&message.category!==undefined)return false;
       if(!await ownsContext(id,message))return false;
@@ -930,7 +957,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       }
       if(op==='flight-read')return state||false;
       if(op==='flight-arm'){
-        if(state||!currentRoute()||prompt||!id(after)||!id(reply)||
+        if(state||!await currentRoute()||prompt||!id(after)||!id(reply)||
            typeof proof!=='string'||proof&&!/^[a-f0-9]{64}$/.test(proof))return false;
         const next={token,prompt,after,reply,proof,since:Date.now()};
         if(message.keep===true){

@@ -2,7 +2,7 @@
 // are in the isolated fixture or its disposable background worker.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
-const {launch,install,url,options,populate,chat,reopen,total,tail}=require('./history-archive.cjs');
+const {launch,install,url,options,populate,chat,reopen,total,tail,centerShort}=require('./history-archive.cjs');
 async function resume(dir,errors,warm){
   const shared=warm?await launch(dir):null;
   const times=[];let tab;
@@ -20,7 +20,7 @@ async function resume(dir,errors,warm){
         }else await p.reload();
         await require('./enter.cjs')(p.locator('#turndeck-root .entry'));
         await p.waitForFunction(()=>probe.shown>0);
-        const time=await p.evaluate(()=>[probe.shown,probe.shown-probe.fixture,probe.shown-probe.open]);
+        const time=await p.evaluate(()=>[probe.shown,probe.shown-probe.fixture,probe.shown-probe.open,probe.shown-probe.active]);
         assert.ok(time.every(Number.isFinite));
         times.push(time);
         assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
@@ -33,10 +33,49 @@ async function resume(dir,errors,warm){
 }
 function summary(series){
   if(process.argv.includes('--raw'))console.log('samples',JSON.stringify(series));
-  return [0,1,2].map(i=>{
+  return series[0].map((_,i)=>{
     const sorted=series.map(r=>r[i]).sort((a,b)=>a-b);
     return [sorted[9],sorted[18],sorted[19]].map(n=>+n.toFixed(1));
   });
+}
+async function delayedWriter(dir,errors,late=false){
+  const ctx=await launch(dir);
+  try{
+    await options(ctx);
+    const worker=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
+    await worker.evaluate(late=>{
+      const original=metadata;
+      metadata=async (tab,message)=>{
+        // In the late case the reader opens before it learns the bookmark.
+        // Both cases then hold the actual writer queue until the body is shown.
+        if(message.op==='context'){
+          if(late&&message.preview&&!self.releasePreview)
+            await new Promise(done=>{self.releasePreview=done});
+          if(!message.preview&&!self.releaseWriter)
+            await new Promise(done=>{self.releaseWriter=done});
+        }
+        return original(tab,message);
+      };
+    },late);
+    const p=await ctx.newPage();
+    p.setDefaultTimeout(6000);
+    p.on('pageerror',e=>errors.push(e.message));
+    await p.addInitScript(install,{first:total-tail+1,total,resuming:true});
+    await p.goto(url);
+    const root=p.locator('#turndeck-root'),draft=root.locator('.draft textarea');
+    await require('./enter.cjs')(root.locator('.entry'));
+    if(late)await worker.evaluate(()=>self.releasePreview());
+    await draft.waitFor();
+    assert.ok(await worker.evaluate(()=>typeof self.releaseWriter==='function'));
+    await p.waitForFunction(()=>probe.shown>0);
+    await draft.fill('此时新写');
+    await worker.evaluate(()=>self.releaseWriter());
+    await draft.nth(1).waitFor({state:'attached'});
+    assert.deepEqual(await draft.evaluateAll(els=>els.map(el=>el.value)),['此时新写','此前未发']);
+    assert.equal(await root.locator('.saved-answer[data-prompt=p1] p').innerText(),'回答 1');
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS - first saved answer before draft claim, both drafts retained',late?'late preview':'ordinary preview');
+  }finally{await ctx.close()}
 }
 async function preempt(dir,errors){
   const ctx=await launch(dir);
@@ -45,13 +84,15 @@ async function preempt(dir,errors){
     const sw=ctx.serviceWorkers().find(w=>w.url().endsWith('/session.js'));
     await sw.evaluate(()=>{
       const original=historyStore.content;
-      const delayed=new Set(['p1','p3','p4']);
+      const delayed=new Set(['p1','p3','p5']);
       self.needed=[];
       historyStore.content=async m=>{
         const r=await original(m);
-        if(m.action==='get'&&delayed.has(m.prompt)){
-          self.needed.push(m.prompt);
+        const waiting=m.action==='get'&&[m,...m.near??[]].find(r=>delayed.has(r.prompt));
+        if(waiting){
+          self.needed.push(waiting.prompt);
           await new Promise(done=>setTimeout(done,1450));
+          self.firstReturned=true;
         }
         return r;
       };
@@ -63,8 +104,10 @@ async function preempt(dir,errors){
     const hit=async n=>nav.locator('.saved-question[data-saved-prompt=p'+n+']').click();
     await hit(1);
     assert.equal(await root.locator('.saved-answer[aria-busy=true]').count(),1);
+    assert.ok(await p.locator('[data-td-answer]:visible').count(),'First pending read cleared the web answer');
     await hit(2);
     await root.locator('.saved-answer[data-prompt=p2] p').waitFor();
+    assert.ok(!await sw.evaluate(()=>self.firstReturned),'A delayed first answer blocked the second');
     await p.waitForTimeout(1550);
     assert.equal(await root.locator('.saved-answer[data-prompt=p2] p').innerText(),'回答 2');
     assert.ok((await sw.evaluate(()=>self.needed)).includes('p1'));
@@ -74,16 +117,18 @@ async function preempt(dir,errors){
       const original=historyStore.content;
       historyStore.content=async m=>{
         const r=await original(m);
-        if(m.action==='get'&&m.prompt==='p327'){
-          self.needed.push(m.prompt);
+        if(m.action==='get'&&[m,...m.near??[]].some(r=>r.prompt==='p327')){
+          self.needed.push('p327');
           await new Promise(done=>setTimeout(done,950));
         }
         return r;
       };
     });
-    await nav.evaluate(el=>el.scrollTop=325*60);
+    await centerShort(nav,327);
     await hit(327);
     assert.equal(await root.locator('.saved-answer[aria-busy=true]').count(),1);
+    assert.equal(await root.locator('.saved-answer[data-prompt=p2] p').innerText(),'回答 2');
+    assert.equal(await root.locator('.saved-answer').getAttribute('aria-label'),'相同的问题');
     await p.evaluate(()=>{document.documentElement.dataset.workspaceId='workspace-2'});
     await p.waitForTimeout(1150);
     assert.ok((await sw.evaluate(()=>self.needed)).includes('p327'));
@@ -190,13 +235,14 @@ async function parallel(dir,errors){
   }finally{await ctx.close()}
 }
 async function main(){
-  const tests={race:preempt,clear:(d,e)=>reopen(d,e,true),warm:(d,e)=>resume(d,e,true),cold:(d,e)=>resume(d,e,false),parallel};
+  const tests={writer:delayedWriter,late:(d,e)=>delayedWriter(d,e,true),race:preempt,clear:(d,e)=>reopen(d,e,true),warm:(d,e)=>resume(d,e,true),cold:(d,e)=>resume(d,e,false),parallel};
   const names=process.argv.slice(2).filter(arg=>arg!=='--raw');
   for(const name of names.length?names:Object.keys(tests)){
     assert.ok(Object.hasOwn(tests,name),'Unknown test '+name);
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-history-')),errors=[];
     try{
-      await populate(dir,errors,name==='warm'||name==='cold');
+      const writer=name==='writer'||name==='late';
+      await populate(dir,errors,writer||name==='warm'||name==='cold',writer?'此前未发':undefined);
       await tests[name](dir,errors);
       assert.deepEqual(errors,[]);
     }finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:3})}

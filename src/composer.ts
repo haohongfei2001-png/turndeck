@@ -93,20 +93,56 @@ namespace TurndeckComposer {
       return true;
   }
   export const historySelector='button[data-testid="load-more-messages"],button[data-load-earlier]';
+  // A scroll is never consent to submit, reset or act on a conversation.
+  // A button outside the composer can still own it through its form ID.
+  function safeHistoryAction(b:El|undefined):b is HTMLButtonElement {
+    return b instanceof HTMLButtonElement&&!b.form&&actionable(b)&&
+      !b.matches('[form],[formaction],[type]:not([type=button i]),[data-composer-submit],[data-composer-primary-action],'+
+        '#composer-submit-button,[data-requires-user-action],[aria-haspopup],[data-send-label],[data-stop-label],'+
+        configSelector)&&!TurndeckPage.otherAction(b)&&
+      !/send|submit|delete|remove|approve|发送|提交|删除|移除|确认操作/i.test([b.ariaLabel,b.title,b.innerText].join(' '));
+  }
   export function historyButton(root:El|undefined|null){
     if(!root)return null;
     const buttons=all(historySelector,root)
       .filter(el=>visible(el)&&el.closest('main')===root&&!el.closest('form,[inert],[hidden],[aria-hidden=true],'+selector)&&
         getComputedStyle(el).visibility==='visible');
     const b=buttons[0];
-    // A scroll is never consent to submit, reset or act on a conversation.
-    // A button outside the composer can still own it through its form ID.
-    if(buttons.length!==1||!(b instanceof HTMLButtonElement)||b.form||!actionable(b)||
-       b.matches('[form],[formaction],[type]:not([type=button i]),[data-composer-submit],[data-composer-primary-action],'+
-         '#composer-submit-button,[data-testid]:not([data-testid="load-more-messages"]),[data-requires-user-action],'+
-         '[aria-haspopup],[data-send-label],[data-stop-label],'+configSelector)||TurndeckPage.otherAction(b)||
-       /send|submit|delete|remove|approve|发送|提交|删除|移除|确认操作/i.test([b.ariaLabel,b.title,b.innerText].join(' ')))return null;
+    if(buttons.length!==1||!safeHistoryAction(b)||b.matches('[data-testid]:not([data-testid="load-more-messages"])'))return null;
     return b;
+  }
+  const historyError=/^(?:(?:未能|无法)加载(?:更早|之前)的消息|加载(?:更早|之前)的消息失败|(?:failed to|could(?: not|n['’]t)|unable to) load (?:earlier|older|previous) messages)[。.]?/i;
+  const retryLabel=/^(?:重试|重新尝试|retry|try again)$/i;
+  // Only inspect the leading siblings on the path to the first native turn.
+  // Never search a reply for an error or a retry label, even on long threads.
+  // false means the host reported failure but has no single safe recovery.
+  export function historyRetry(root:El|undefined|null):HTMLButtonElement|false|null {
+    const first=root&&$(selector,root),host=first?.closest('[data-td-scroll]');
+    if(!first||!host||host.closest('main')!==root)return null;
+    let retry:HTMLButtonElement|null=null;
+    for(let branch:El|null=first;branch&&branch!==host;branch=branch.parentElement){
+      for(let row=branch.previousElementSibling;row;row=row.previousElementSibling){
+        if(!(row instanceof HTMLElement)||!historyError.test(row.textContent?.trim().replace(/\s+/g,' ')??'')||
+           row.closest(inactive)||!visible(row)||getComputedStyle(row).visibility!=='visible')continue;
+        const text=row.innerText.trim().replace(/\s+/g,' '),error=historyError.exec(text);
+        if(!error)continue;
+        const buttons=all('button',row),b=buttons[0];
+        if(retry||buttons.length!==1||!safeHistoryAction(b)||getComputedStyle(b).visibility!=='visible'||
+           getComputedStyle(b).pointerEvents==='none'||b.checkVisibility?.({checkOpacity:true})===false||
+           b.closest(selector+',[data-message-author-role],[data-message-role],[data-virtualized-turn],'+
+             'a,header,nav,aside,dialog,[role=dialog],[role=toolbar],article,.markdown,blockquote,pre,code,'+
+             'form,[contenteditable],[role=textbox],[data-composer],[data-app-shell-active-page=false],'+
+             '[inert],[hidden],[aria-hidden=true],[aria-disabled=true],[aria-busy=true],[data-rate-limited=true]')||
+           $('a,input,textarea,select,[role=button]:not(button),[contenteditable]',row)||
+           b.matches('[aria-labelledby],[aria-controls],[role]:not([role=button]),[popovertarget],[commandfor],'+
+             '[data-testid]:not([data-testid="retry-load-earlier-messages"])'))return false;
+        const label=b.innerText.trim();
+        if(text.slice(error[0].length).trim()!==label||!retryLabel.test(label||b.ariaLabel||'')||
+           [b.ariaLabel,b.title].some(s=>s&&!retryLabel.test(s.trim())))return false;
+        retry=b;
+      }
+    }
+    return retry;
   }
   export function actionable(b:HTMLButtonElement){
     return !TurndeckPage.isStop(b)&&visible(b)&&

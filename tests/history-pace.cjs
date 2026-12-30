@@ -3,7 +3,6 @@
 // text and hit targets. They do not prove physical presentation at 60/120Hz.
 'use strict';
 const assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs');
-const {chromium}=require('playwright');
 const ext=path.resolve(__dirname,'../extension');
 const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
   .replace('data-logged-out','').replace('<html lang="zh-CN">','<html lang="zh-CN" data-user-id="td-pace">');
@@ -32,22 +31,40 @@ function install({total,initial,batch,delay}){
         page.first=older.length+1;page.mount=performance.now();
       },delay);
     });
-    // Keep both physical targets and the actual click recipient. A
-    // stationary release across a scrolling button boundary can produce
-    // a click on nav. Count it only if the intended answer is also shown.
-    let release=0;
-    window.addEventListener('pointerup',e=>{
+    // A physical hit needs the same live button and turn identity at
+    // press, release and click. Record misses without redirecting them.
+    const button=e=>e.composedPath().find(el=>el.classList?.contains('turn')&&el.isConnected&&!el.disabled);
+    const number=row=>row?(+row.dataset.tdTurn.slice(5)+1)/2:0;
+    let down,up,pressed,released;
+    for(const kind of ['pointerdown','pointerup','pointercancel','wheel','click'])window.addEventListener(kind,e=>{
       if(!state.armed||!e.isTrusted)return;
-      const row=e.composedPath().find(el=>el.classList?.contains('turn'));
-      release=row?(+row.dataset.tdTurn.slice(5)+1)/2:0;
-    },true);
-    for(const kind of ['wheel','click'])window.addEventListener(kind,e=>{
-      if(!state.armed||!e.isTrusted)return;
-      const card=e.composedPath().find(el=>el.classList?.contains('turn'));
-      state.events.push({kind,source:e.timeStamp,at:performance.now(),y:e.clientY,dy:e.deltaY,released:kind==='click'&&e.composedPath()[0]?.tagName==='NAV'?release:0,id:card?(+card.dataset.tdTurn.slice(5)+1)/2:0});
+      const card=button(e);
+      if(kind==='pointerdown'){down=card;pressed=number(card);up=undefined;released=0;return}
+      if(kind==='pointerup'){up=card;released=number(card);return}
+      if(kind==='pointercancel'){down=up=undefined;return}
+      const event={kind,source:e.timeStamp,at:performance.now(),y:e.clientY,dy:e.deltaY,id:number(card)};
+      if(kind==='click'){
+        Object.assign(event,{pressed,released,sameButton:!!card&&card===down&&card===up});
+        down=up=undefined;pressed=released=0;
+      }
+      state.events.push(event);
     },{capture:true,passive:true});
-    state.start=()=>{
+    state.start=trackRail=>{
       const root=document.getElementById('turndeck-root').shadowRoot,nav=root.querySelector('nav');
+      // Only the fully mounted, original-speed reference supplies targets.
+      // Deferred cards change height as they approach the viewport. Inspect
+      // the outer boxes so offscreen descendants can stay deferred.
+      const rail=trackRail?nav.getElementsByClassName('card'):null;
+      function firstVisible(){
+        const top=nav.getBoundingClientRect().top;
+        let lo=0,hi=rail.length;
+        while(lo<hi){
+          const mid=(lo+hi)>>1;
+          if(rail[mid].getBoundingClientRect().bottom<=top)lo=mid+1;
+          else hi=mid;
+        }
+        return rail.length===total&&lo<total?lo+1:null;
+      }
       let previous=total+1,ready=total+1;
       state.armed=true;
       function sample(){
@@ -64,19 +81,87 @@ function install({total,initial,batch,delay}){
           }
           previous=first;
         }
-        if(head.offsetHeight)ready=first;
+        ready=head.offsetHeight?first:total+1;
         const current=nav.querySelector('.turn[aria-current=true]');
         const answer=host.querySelector('[data-td-answer] .markdown'),rect=answer?.getBoundingClientRect();
         const box=host.getBoundingClientRect(),n=current?(+current.dataset.tdTurn.slice(5)+1)/2:0;
         const readable=n&&rect?.height&&rect.top>=box.top-1&&rect.top<box.bottom&&
           answer.textContent==='回答 '+n&&answer.closest('[data-turn-id]').dataset.turnId==='turn-'+(2*n)&&
           answer.checkVisibility({visibilityProperty:true,opacityProperty:true})?n:0;
-        state.frames.push({at:performance.now(),ready,readable,selected:n,top:nav.scrollTop});
+        const firstVisibleRow=rail?firstVisible():undefined;
+        state.frames.push({at:performance.now(),ready,readable,selected:n,top:nav.scrollTop,firstVisibleRow});
         requestAnimationFrame(sample);
       }
       sample();
     };
   },{once:true});
+}
+function hit(input,target){
+  return !!input?.sameButton&&input.id===target&&input.pressed===target&&input.released===target;
+}
+// Freeze the visible top row just before the next input on the prepared
+// trace. Never infer a target by dividing scrollTop by the last row's height.
+function calibrateTargets(steps,{events,frames},total){
+  if(!matchInputs(steps,events).inputsOK||
+     steps.some((s,i)=>s.kind==='click'&&!hit(events[i],s.target)))return false;
+  const targets=steps.map((s,i)=>{
+    if(s.kind==='click')return s.target;
+    const next=events[i+1]?.source??Infinity;
+    return frames.findLast(f=>f.at>=events[i].source&&f.at<next)?.firstVisibleRow;
+  });
+  if(!targets.every(n=>Number.isInteger(n)&&n>0&&n<=total)||
+     targets[steps.findLastIndex(s=>s.dy<0)]!==1)return false;
+  steps.forEach((s,i)=>s.target=targets[i]);
+  return true;
+}
+// Match clicks by position in time order, independently of wheel delivery.
+// A dropped or merged wheel must not shift every subsequent selection.
+function matchInputs(steps,events){
+  const byStep=new Map(),clicks=steps.filter(s=>s.kind==='click');
+  const received=events.filter(e=>e.kind==='click'),wheels=events.filter(e=>e.kind==='wheel');
+  let c=0,coalescedWheels=0,distanceOK=true;
+  for(const [i,e] of received.entries()){
+    const time=e.source-events[0].source;
+    let best=-1;
+    for(let j=c;j<clicks.length;j++){
+      if(Math.abs(e.y-clicks[j].y)>=1)continue;
+      if(best<0||Math.abs(clicks[j].at-time)<Math.abs(clicks[best].at-time))best=j;
+      // The same coordinate is reused on returning to the first question.
+      if(received.length-i>=clicks.length-c)break;
+    }
+    if(best<0)continue;
+    byStep.set(clicks[best],e);
+    c=best+1;
+  }
+  // Only contiguous, same-direction steps with matching total distance
+  // can explain one larger event. Do not invent individual dispatch times.
+  const distances=[];
+  for(const sign of [-1,1]){
+    const planned=steps.filter(s=>s.dy*sign>0),actual=wheels.filter(e=>e.dy*sign>0);
+    const sum=list=>list.reduce((total,s)=>total+s.dy,0);
+    distances.push({planned:sum(planned),actual:sum(actual)});
+    // When distance is lost, identical steps cannot be attributed safely.
+    if(Math.abs(sum(planned)-sum(actual))>.001){distanceOK=false;continue}
+    let w=0;
+    for(const e of actual){
+      if(!planned[w])break;
+      let dy=planned[w].dy,last=w;
+      while(Math.abs(dy)<Math.abs(e.dy)-.001&&planned[last+1])dy+=planned[++last].dy;
+      if(Math.abs(dy-e.dy)>.001)break;
+      if(last===w)byStep.set(planned[w],e);
+      else coalescedWheels+=last-w;
+      w=last+1;
+    }
+  }
+  const inputsOK=distanceOK&&events.length===steps.length&&steps.every((s,i)=>byStep.get(s)===events[i]);
+  const diagnostics={eventCount:events.length,expected:steps.length,wheelCount:wheels.length,
+    expectedWheels:steps.length-clicks.length,coalescedWheels,distances,distanceOK,inputsOK};
+  return {byStep,diagnostics,inputsOK};
+}
+// Timestamp the confirming frame. Both samples must belong to the same
+// click, even when the next physical selection beats its scheduled time.
+function confirmed(frames,test,from=-Infinity,until=Infinity){
+  return frames.find((f,j)=>j&&frames[j-1].at>=from&&f.at<until&&test(frames[j-1])&&test(f));
 }
 async function exercise(ctx,prepared,factor,profile){
   const page=await ctx.newPage(),errors=[];
@@ -91,10 +176,15 @@ async function exercise(ctx,prepared,factor,profile){
       n.scrollTop=n.scrollHeight;
       const box=n.getBoundingClientRect(),cards=n.querySelectorAll('.turn');
       const r=cards[cards.length-1].getBoundingClientRect(),b=cards[cards.length-2].getBoundingClientRect();
+      // This fixture consists of single-line questions. Offscreen rendering
+      // must reserve the very same pitch without forcing those rows to lay out.
+      const css=getComputedStyle(n),pitch=r.top-b.top;
+      const expected=(cards.length-1)*pitch+r.height+parseFloat(css.paddingTop)+parseFloat(css.paddingBottom);
       return {x:r.right-26,y:box.top+box.height*.4,h:box.height,
-        row:r.top-b.top,last:r.top+r.height/2,range:n.scrollTop};
+        row:pitch,last:r.top+r.height/2,range:n.scrollTop,error:n.scrollHeight-expected};
     });
     assert.ok(view.row>0&&view.range>0);
+    assert.ok(Math.abs(view.error)<=1,'Single-line rail height drifted by '+view.error+'px');
     if(prepared&&!profile.length){
       const {total,period}=config,unit=view.row*3;
       const first=await root.locator('nav').evaluate(n=>{
@@ -105,8 +195,7 @@ async function exercise(ctx,prepared,factor,profile){
       const move=sign=>{
         for(let distance=0;distance<view.range;distance+=unit){
           const amount=Math.min(unit,view.range-distance);
-          const remain=sign<0?view.range-distance-amount:distance+amount;
-          profile.push({kind:'wheel',at,dy:amount*sign,y:view.y,target:Math.floor(remain/view.row)+1});
+          profile.push({kind:'wheel',at,dy:amount*sign,y:view.y});
           at+=period;
         }
       };
@@ -123,7 +212,7 @@ async function exercise(ctx,prepared,factor,profile){
     }
     await page.mouse.move(view.x,view.y);await page.waitForTimeout(180);
     const client=await ctx.newCDPSession(page);
-    await page.evaluate(()=>pace.start());
+    await page.evaluate(track=>pace.start(track),prepared&&factor===1);
     const actions=profile.map(step=>({...step,at:step.at/factor})),start=performance.now()+60;
     // Dispatch according to a fixed clock. Neither a missing page nor an
     // unacknowledged previous input reschedules the user's next action.
@@ -142,30 +231,36 @@ async function exercise(ctx,prepared,factor,profile){
     // Replay the complete, observed input trace (not the time it takes a
     // slower version to finish a load). Refuse to calibrate on lost events.
     if(prepared&&factor===1){
-      assert.equal(result.events.length,profile.length,'Incomplete calibration');
+      profile.calibrated=calibrateTargets(actions,result,config.total);
       // Passive wheel listeners can run several frames after dispatch.
       // Use input creation time so this delay does not compress the
       // interval before the first click a second time on replay.
-      for(let i=0;i<profile.length;i++)profile[i].at=result.events[i].source-result.events[0].source;
+      if(profile.calibrated)for(let i=0;i<profile.length;i++){
+        profile[i].target=actions[i].target;
+        profile[i].at=result.events[i].source-result.events[0].source;
+      }
     }
     return measure(actions,result,prepared,factor);
   }finally{await page.close()}
 }
-function measure(actions,{events,frames,pages,overlap},prepared,factor){
-  const start=events[0]?.source;assert.ok(start!==undefined);
+function measure(actions,{events,frames,pages,overlap},prepared,factor,raw=process.argv.includes('--raw')){
+  const start=events[0]?.source??frames[0].at;
+  const {byStep,diagnostics}=matchInputs(actions,events);
   const times=[],supply=[],observed=[];let wrong=0,replaced=0;
-  for(const [i,step] of actions.entries()){
-    const due=start+step.at,input=events[i];
-    const armed=frames.find((f,j)=>f.ready<=step.target&&frames[j+1]?.ready<=step.target);
+  const clicks=actions.filter(s=>s.kind==='click');
+  for(const step of actions){
+    const due=start+step.at,input=byStep.get(step);
+    const armed=confirmed(frames,f=>f.ready<=step.target);
     const lead=armed?due-armed.at:null;
     if(step.dy<0)supply.push(lead);
     const detail={...step,lead,dispatch:input?input.source-due:null,handler:input?input.at-input.source:null};
     if(step.kind==='click'){
-      const next=actions[i+1];
-      const valid=input?.kind==='click'&&(input.id||input.released)===step.target;
-      if(valid&&!input.id)detail.railRelease=true;
-      const end=next?.kind==='click'?start+next.at:Infinity;
-      const shown=valid&&frames.find((f,j)=>f.at>=input.at&&f.at<end&&f.readable===step.target&&frames[j+1]?.readable===step.target);
+      const next=clicks[clicks.indexOf(step)+1];
+      detail.actual=input?.id||0;
+      const valid=hit(input,step.target);
+      if(!detail.actual&&input?.released)detail.railRelease=true;
+      const end=next?Math.min(start+next.at,byStep.get(next)?.source??Infinity):Infinity;
+      const shown=valid&&confirmed(frames,f=>f.readable===step.target,input.at,end);
       if(shown){
         detail.click=shown.at-input.source;detail.total=shown.at-start;times.push(detail.click);
       }else if(valid&&end<Infinity){detail.replaced=true;replaced++}
@@ -176,17 +271,18 @@ function measure(actions,{events,frames,pages,overlap},prepared,factor){
   const ms=v=>Math.round(v*10)/10,p95=x=>x.length?ms([...x].sort((a,b)=>a-b)[Math.ceil(x.length*.95)-1]):null;
   const valid=supply.filter(n=>n!==null),minimum=valid.length?ms(Math.min(...valid)):null;
   const first=observed.find(a=>a.target===1&&a.kind==='click');
-  const summary={prepared,factor,events:events.length,expected:actions.length,overlap,
+  const summary={prepared,factor,events:events.length,...diagnostics,overlap,slow:times.filter(t=>t>50).length,
     batches:pages.length,readyFirst:frames.at(-1).ready,minimumLead:minimum,
     late:valid.filter(x=>x<0).length,missing:supply.length-valid.length,wrong,replaced,
     railReleases:observed.filter(x=>x.railRelease).length,clickP95:p95(times),firstQuestionMs:first?.total==null?null:ms(first.total),
     inputDelayP95:p95(observed.map(x=>x.dispatch).filter(n=>n!==null)),
     handlerDelayP95:p95(observed.map(x=>x.handler).filter(n=>n!==null))};
-  return {...summary,...(process.argv.includes('--raw')?{observed,events,pages,frames}:{}),ok:
-    overlap===0&&events.length===actions.length&&summary.late+summary.missing+wrong+replaced===0&&
-    summary.clickP95!==null&&summary.clickP95<=50&&summary.readyFirst===1};
+  return {...summary,...(raw?{observed,events,pages,frames}:{}),ok:
+    overlap===0&&diagnostics.inputsOK&&summary.late+summary.missing+wrong+replaced===0&&
+    summary.clickP95!==null&&!summary.slow&&summary.readyFirst===1};
 }
 async function main(){
+  const {chromium}=require('playwright');
   const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,
     executablePath:require('../scripts/browser-path.cjs')(),locale:'zh-CN',viewport:{width:1360,height:840},
     ignoreDefaultArgs:['--disable-extensions'],args:['--host-resolver-rules=MAP * ~NOTFOUND','--disable-extensions-except='+ext,'--load-extension='+ext]});
@@ -199,11 +295,13 @@ async function main(){
       const {observed,events,pages,frames,...brief}=r;console.error(brief);return r;
     };
     await run(true,1);
-    await run(true,2);
-    for(const speed of [1,2,3,4,6,8])if(!(await run(false,speed)).ok&&speed>=2)break;
-    console.log(JSON.stringify({config,results}));
-    if(results.some(r=>r.factor<=2&&!r.ok))process.exitCode=1;
+    if(profile.calibrated){
+      await run(true,2);
+      for(const speed of [1,2,3,4,6,8])if(!(await run(false,speed)).ok&&speed>=2)break;
+    }
+    console.log(JSON.stringify({config,calibrated:profile.calibrated,results}));
+    if(!profile.calibrated||results.some(r=>r.factor<=2&&!r.ok))process.exitCode=1;
   }finally{await ctx.close()}
 }
-module.exports={install};
+module.exports={install,calibrateTargets,matchInputs,confirmed,measure,hit};
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});

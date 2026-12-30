@@ -270,7 +270,7 @@ module.exports=check=>{
   });
   // Restore a saved line even if the shell initially mounts only its suffix.
   // A real choice or a replacement answer must beat an old bookmark.
-  for(const mode of ['returned','layout','choice','version','absent','staged','stalled','reset'])check('I157-virtual-prefix-'+mode,async({p,r,open,entry,sent})=>{
+  for(const mode of ['returned','layout','layout-busy','choice','version','absent','staged','stalled','reset'])check('I157-virtual-prefix-'+mode,async({p,r,open,entry,sent})=>{
     await open();
     const cards=r.locator('.turn'),scroll=p.locator('#scroll');
     await cards.first().click();
@@ -286,6 +286,17 @@ module.exports=check=>{
       // Some builds represent the gap with padding and report a zero margin.
       list.style.paddingTop='1200px';list.append(...groups.slice(1));host.scrollTop=1510;
       if(mode==='staged'||mode==='stalled')document.querySelector('main').dataset.appShellMainSurface='';
+      if(mode==='layout-busy'){
+        // Hold the opening frame before native scroll dispatch. Keep the
+        // same 90 ms page, 70 ms layout and deadline as the ordinary case.
+        const busy=new MutationObserver(()=>{
+          if(!host.hasAttribute('data-td-resuming'))return;
+          busy.disconnect();
+          const until=performance.now()+145;
+          while(performance.now()<until){} // bounded synthetic long task
+        });
+        busy.observe(host,{attributes:true,attributeFilter:['data-td-resuming']});
+      }
       if(mode==='reset'){
         document.querySelector('main').dataset.appShellMainSurface='';
         const opened=new MutationObserver(()=>{
@@ -319,7 +330,7 @@ module.exports=check=>{
       window.attempts=0;
       window.prependFirst=()=>{
         if(mode==='version')groups[0].querySelector('[data-message-author-role=assistant]').dataset.messageId='different-answer';
-        if(mode==='layout'){
+        if(mode==='layout'||mode==='layout-busy'){
           const body=groups[0].querySelector('.markdown');
           body.hidden=true;
           setTimeout(()=>{body.hidden=false;host.scrollTop=0},70);
@@ -357,7 +368,7 @@ module.exports=check=>{
           window.released=!host.hasAttribute('data-td-resuming');
           setTimeout(prependFirst,90);
         }
-        if(mode==='returned'||mode==='layout'||mode==='version'||mode==='reset')setTimeout(prependFirst,90);
+        if(mode==='returned'||mode==='layout'||mode==='layout-busy'||mode==='version'||mode==='reset')setTimeout(prependFirst,90);
       });
     },{once:true}),mode);
     await p.reload();await require('./enter.cjs')(entry);
@@ -371,7 +382,7 @@ module.exports=check=>{
       assert.equal(await cards.count(),3);
       assert.ok(frames.every(([question,reply])=>question==='turn-5'&&reply==='turn-6'));
       assert.equal(await cards.last().getAttribute('aria-current'),'true');
-    }else if(mode==='returned'||mode==='layout'||mode==='staged'||mode==='reset'){
+    }else if(mode==='returned'||mode==='layout'||mode==='layout-busy'||mode==='staged'||mode==='reset'){
       assert.equal(await cards.count(),paged?4:3);
       assert.equal(await cards.first().getAttribute('aria-current'),'true');
       assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-310)<2);

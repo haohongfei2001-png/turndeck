@@ -35,7 +35,7 @@ fs.rmSync(review.proof,{force:true});
 run('build',node,require.resolve('typescript/bin/tsc'),'-p','.');
 data.build=review.stamp();
 run('center',node,'--test','tests/center.test.cjs');
-run('timing',node,'--test','tests/performance.test.cjs');
+run('timing',node,'--test','tests/performance.test.cjs','tests/history-measure.test.cjs');
 for(const suite of review.suites){
   run(suite,node,'tests/'+suite+'.cjs',...(suite==='upgrade'||suite==='draft-writes'?[previous]:suite==='design'?[visual]:[]));
   assert.deepEqual(review.stamp(),data.build,'Inputs changed during '+suite);

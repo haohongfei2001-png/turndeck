@@ -65,7 +65,7 @@ module.exports = async function verifySession() {
   chrome.storage={session:store(db),local:store(persistent)};
   let now=Date.now();
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/session.js'),'utf8'),{
-    chrome,crypto:require('node:crypto').webcrypto,Date:{now:()=>now}
+    chrome,crypto:require('node:crypto').webcrypto,URL,Date:{now:()=>now}
   });
   const scope='1'.repeat(64);
   const send=(op,extra={},incognito=false)=>new Promise(resolve=>{
@@ -99,7 +99,7 @@ module.exports = async function verifySession() {
   await retry('stage',{items:['next']});
   const alternate='2'.repeat(64);
   const transfer=(tab,op,extra={})=>new Promise(resolve=>
-    receive({op,key,scope:alternate,...extra},{...sender,tab:{id:tab}},resolve));
+    receive({op,key,scope:alternate,...extra},{...sender,url:sender.origin+key,tab:{id:tab}},resolve));
   const expires=[now+50000,now+86400000];
   await transfer(200,'save',{items:['expire','keep'],expires,quotes:[0,1],files:[0,1,1],pending:[1],sources:[{...source,text:'expired fragment'},source]});
   const pair=[...persistent.values()].find(r=>r.items.includes('expire'));
@@ -227,7 +227,7 @@ module.exports = async function verifySession() {
   assert.equal(await restore(),null,'Stale record should remain inaccessible during storage outage');
   chrome.storage.local.set=write;chrome.storage.local.remove=remove;
   const restartWorker=()=>vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../extension/session.js'),'utf8'),{
-    chrome,crypto:require('node:crypto').webcrypto,Date:{now:()=>now}
+    chrome,crypto:require('node:crypto').webcrypto,URL,Date:{now:()=>now}
   });
   restartWorker();
   const kept=await restore();

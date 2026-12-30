@@ -71,9 +71,11 @@ async function locate({n,count}){
   const root=document.querySelector('#turndeck-root').shadowRoot;
   const nav=root.querySelector('nav'),rail=nav.querySelector('[data-saved-start]');
   const start=performance.now(),box=nav.getBoundingClientRect();
-  const y=rail.getBoundingClientRect().top+(n-.5)*rail.offsetHeight/count;
-  if(y<box.top+30||y>box.bottom-30)nav.scrollTop+=y-box.top-box.height/2;
+  const bounds=rail.getBoundingClientRect(),pitch=bounds.height/count,y=bounds.top+(n-.5)*pitch;
+  if(y<box.top+pitch/2||y>box.bottom-pitch/2)nav.scrollTop+=y-box.top-box.height/2;
+  let checks=0;
   do{
+    checks++;
     const b=rail.querySelector('[data-saved-prompt="p'+n+'"]');
     if(b&&!b.disabled){
       if(b.textContent!==(n<3?'相同的问题':'问题 '+n))throw Error('Wrong question '+n);
@@ -83,6 +85,9 @@ async function locate({n,count}){
     }
     await new Promise(requestAnimationFrame);
   }while(performance.now()-start<2500);
+  const target=rail.querySelector('[data-saved-prompt="p'+n+'"]');
+  return {error:'unavailable',checks,elapsed:performance.now()-start,visibility:document.visibilityState,
+    scrollTop:nav.scrollTop,mounted:!!target,offset:target?target.getBoundingClientRect().top-box.top:null};
 }
 function observe(){
   // Capture in install() marks the trusted click. Bubble observes whether
@@ -98,8 +103,10 @@ function observe(){
 async function verify(index){
   const c=probe.clicks[index];
   if(!c)return {error:'missed'};
-  while(!c.ready&&performance.now()-c.at<2500)await new Promise(requestAnimationFrame);
-  if(!c.ready)return {error:'timeout'};
+  let checks=0;
+  while(!c.ready&&performance.now()-c.at<2500){checks++;await new Promise(requestAnimationFrame)}
+  if(!c.ready)return {error:'timeout',checks,elapsed:performance.now()-c.at,visibility:document.visibilityState,
+    prompt:c.prompt,sync:c.sync,shown:document.querySelector('#turndeck-root').shadowRoot.querySelector('.saved-answer')?.dataset.prompt};
   // Verify the first readable frame remained correct across another frame.
   await new Promise(requestAnimationFrame);
   const root=document.querySelector('#turndeck-root').shadowRoot,pane=root.querySelector('.saved-answer');
@@ -154,11 +161,11 @@ async function run(total){
     for(const [kind,n] of plan){
       const pos=await p.evaluate(locate,{n,count});
       const sample={kind,n};
-      if(!pos)sample.error='unavailable';
+      if(pos.error)Object.assign(sample,pos);
       else{
         await p.mouse.click(pos.x,pos.y);
         const c=await p.evaluate(verify,pos.index);
-        if(c.error)sample.error=c.error;
+        if(c.error)Object.assign(sample,c);
         else if(c.prompt!=='p'+n)sample.error='wrong';
         else if(typeof c.sync!=='boolean'||!Number.isFinite(c.ready-c.at))sample.error='missing';
         else Object.assign(sample,{sync:c.sync,locate:pos.found-pos.start,click:c.ready-c.at,total:c.ready-pos.start});

@@ -156,13 +156,15 @@ namespace TurndeckPage {
     return /^(?:send(?: message| prompt)?|发送(?:消息|提示|提示词)?|傳送(?:訊息|提示)?|送出(?:訊息|提示)?)$/i.test(label)||
       !!declared&&label===declared ? b : null;
   }
-  export const isStop = (b:El) => !audioControl(b)&&(b.dataset.testid === 'stop-button' || b.hasAttribute('data-stop-generating')
-    || /^(stop|停止|中止)/i.test(b.ariaLabel || '') || (b.hasAttribute('data-stop-label') && b.ariaLabel===b.getAttribute('data-stop-label')));
+  // Reject unrelated controls from attributes alone. Reading innerText
+  // or client rects here can lay out the entire newly mounted native page.
+  export const isStop = (b:El) => (b.dataset.testid === 'stop-button' || b.hasAttribute('data-stop-generating')
+    || /^(stop|停止|中止)/i.test(b.ariaLabel || '') || (b.hasAttribute('data-stop-label') && b.ariaLabel===b.getAttribute('data-stop-label')))&&!audioControl(b);
   // Evidence of generation is a veto on Send. It is not sufficient
   // authority to click Stop, especially while the primary button is reused.
   function stopCandidates(e:El){
     return all('button',form(e)).filter((b):b is HTMLButtonElement=>
-      b instanceof HTMLButtonElement&&visible(b)&&isStop(b)&&!b.closest('[hidden],[aria-hidden=true]')&&
+      b instanceof HTMLButtonElement&&isStop(b)&&visible(b)&&!b.closest('[hidden],[aria-hidden=true]')&&
       getComputedStyle(b).visibility==='visible');
   }
   export function generationControl(){

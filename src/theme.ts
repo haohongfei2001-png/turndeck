@@ -73,14 +73,16 @@ namespace TurndeckTheme {
     .search svg { width:17px; height:17px }
     .empty { font-size:13px; padding:10px 12px 0; color:var(--muted); text-align:center }
     nav,.drafts { overflow:auto; overscroll-behavior:contain; scroll-padding-block:6px }
-    nav { padding:var(--pad); flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
+    nav { --question-gap:12px; --vertical:9px; --question-line:24px; padding:var(--pad); flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
     /* Follow the site's message colors, including its user-selected accent.
        Short questions hug the text. Long ones can use the full reading width. */
-    .card { position:relative; --card:var(--bubble); background-color:var(--card); --vertical:9px;
-      width:fit-content; min-width:44px; max-width:100%; margin:0 0 12px auto;
+    .card { position:relative; --card:var(--bubble); background-color:var(--card);
+      width:fit-content; min-width:44px; max-width:100%; margin:0 0 var(--question-gap) auto;
       border-radius:21px; transition:box-shadow .08s }
     .card:is(.deferred,.clipped,.full),.card:has(.material) { width:100% }
-    .card.deferred { content-visibility:auto; contain-intrinsic-block-size:auto 54px; overflow:clip }
+    /* Reserve the card alone. Its margin already supplies the row gap. */
+    .card.deferred { content-visibility:auto;
+      contain-intrinsic-block-size:auto calc(var(--question-line) + 2 * var(--vertical)); overflow:clip }
     /* An offscreen row keeps its last height. A fixed inline size also
        keeps a drag from rewrapping distant text. Resume before it enters. */
     /* Container units on descendants would invalidate every distant turn
@@ -95,16 +97,16 @@ namespace TurndeckTheme {
       .card:hover { transition:none; box-shadow:inset 0 0 0 100vw color-mix(in srgb,var(--bubble-text) 4%,transparent) }
       .card.selected:hover { box-shadow:inset 0 0 0 100vw color-mix(in srgb,var(--bubble-text) 3%,transparent) }
     }
-    .card .turn:enabled:active { background-color:color-mix(in srgb,var(--bubble) 87%,var(--bubble-text)); transition:none }
+    .card :is(.turn,.saved-question):enabled:active { background-color:color-mix(in srgb,var(--bubble) 87%,var(--bubble-text)); transition:none }
     .card.selected:before { content:""; position:absolute; right:-8px; top:0; bottom:0; margin:auto;
       width:3px; height:22px; border-radius:4px; background:var(--dot); pointer-events:none }
     .card.selected.full:before { top:var(--vertical); bottom:auto }
-    .turn,.turn:enabled:is(:hover,:active) { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
-      color:var(--bubble-text); background:none; font-size:16px; line-height:24px; overflow-wrap:anywhere;
+    :is(.turn,.saved-question),:is(.turn,.saved-question):enabled:is(:hover,:active) { display:block; text-align:start; width:100%; padding:var(--vertical) var(--inset);
+      color:var(--bubble-text); background:none; font-size:16px; line-height:var(--question-line); overflow-wrap:anywhere;
       /* Interpolating the old card and the released button can cost
          another presentation frame on a 60 Hz display. */
       border-radius:inherit; line-break:strict; text-wrap:pretty; transition:none }
-    .turn span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
+    :is(.turn,.saved-question) span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
       white-space:pre-wrap; overflow:hidden }
     /* Only the last line yields space to the independent disclosure. */
     .clipped:not(.full) span:before { content:""; float:right; width:60px; height:calc(3lh - 1px);
@@ -116,11 +118,11 @@ namespace TurndeckTheme {
     :host([data-dark]) mark { background:#665123; color:var(--ink) }
     mark { background:color-mix(in srgb,#efb928 40%,transparent); color:inherit; border-radius:3px }
     .card:is(.full,:has(.material)) { display:grid; grid-template-columns:minmax(0,1fr) }
-    .card:is(.full,:has(.material)) :is(.turn,.expand) { grid-area:1 / 1 }
+    .card:is(.full,:has(.material)) :is(.turn,.saved-question,.expand) { grid-area:1 / 1 }
     .card:is(.full,:has(.material)) .expand { position:static; align-self:end; justify-self:end;
       margin:0 calc(var(--inset) - 6px) calc(var(--vertical) - 4px) 0 }
-    .card.full:not(.tall) .turn:dir(rtl)+.expand { justify-self:start; margin-inline:calc(var(--inset) - 6px) 0 }
-    .card.full.tall .turn { padding-bottom:46px }
+    .card.full:not(.tall) :is(.turn,.saved-question):dir(rtl)+.expand { justify-self:start; margin-inline:calc(var(--inset) - 6px) 0 }
+    .card.full.tall :is(.turn,.saved-question) { padding-bottom:46px }
     .card.full.tall .expand { position:sticky; bottom:4px; height:36px; min-width:56px;
       justify-content:center; margin-top:32px; isolation:isolate }
     /* The fade can cover the column. Only the visible control may collapse it. */
@@ -137,17 +139,9 @@ namespace TurndeckTheme {
     .turn.new:before,.turn.busy:before { content:""; position:absolute; left:-11px; top:calc(var(--vertical) + 8px);
       box-sizing:border-box; width:8px; height:8px; background:var(--dot); border-radius:50% }
     .saved-list { position:relative; width:100% }
-    .saved-question { position:absolute; right:0; width:fit-content; min-width:44px; max-width:100%;
-      padding:6px var(--inset); background:var(--bubble); color:var(--bubble-text); text-align:start;
-      min-height:42px; border-radius:21px; font-size:16px; line-height:18px; overflow-wrap:anywhere }
-    .saved-question span { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
-    .saved-question span.revealed { display:block; max-height:2lh }
+    .saved-list > .card { position:absolute; right:0; margin:0 }
     .saved-body ::highlight(turndeck-results) { background-color:rgb(232 179 47 / 22%) }
     .saved-body ::highlight(turndeck-passage) { background-color:rgb(232 179 47 / 38%) }
-    .saved-question[aria-pressed=true] { background:color-mix(in srgb,var(--bubble) 93%,var(--bubble-text)) }
-    .saved-question[aria-pressed=true]:before { content:""; position:absolute; right:-8px; top:0; bottom:0;
-      margin:auto; width:3px; height:22px; border-radius:4px; background:var(--dot) }
-    .saved-question.matched { box-shadow:inset 0 0 0 1px var(--dot) }
     .saved-answer { position:fixed; z-index:28; color:var(--ink); background:var(--bg);
       overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; line-height:1.75; padding:38px 24px 80px }
     .saved-body { max-width:48rem; margin:auto }
@@ -162,8 +156,8 @@ namespace TurndeckTheme {
     .saved-issue { position:fixed; z-index:36; left:50%; bottom:28px; transform:translateX(-50%);
       border-radius:14px; box-shadow:var(--float); background:var(--surface); padding:10px 16px }
     :host([data-saved-answer]) :is(.awaiting,.source-action) { display:none }
-    :host([data-saved-answer]) .card.selected:before { display:none }
-    :host([data-saved-answer]) .card.selected { --card:var(--bubble) }
+    :host([data-saved-answer]) nav > .card.selected:before { display:none }
+    :host([data-saved-answer]) nav > .card.selected { --card:var(--bubble) }
     .awaiting { position:fixed; z-index:28; top:calc(var(--td-top) + 58px); right:calc(30px + var(--td-right,0px));
       color:var(--muted); text-align:center }
     .has-progress:before { content:""; position:absolute; left:1px; top:2px;
@@ -368,9 +362,9 @@ namespace TurndeckTheme {
     .search .passages { flex:none; gap:0 }
     .search .passages .icon { width:28px; height:32px }
     .search input { min-width:0; width:0 }
-    .turn.matched { box-shadow:inset 0 0 0 1.5px color-mix(in srgb,#da9e25 70%,transparent) }
+    :is(.turn,.saved-question).matched { box-shadow:inset 0 0 0 1.5px color-mix(in srgb,#da9e25 70%,transparent) }
     mark.current { background:color-mix(in srgb,#efb928 76%,transparent) }
-    .turn span.short { display:block; height:72px }
+    :is(.turn,.saved-question) span.short { display:block; height:72px }
     .card.clipped:not(.full) span.short:before { display:none }
     .short i { display:block; font-style:normal; overflow:hidden }
     .short .lead { height:48px }
@@ -395,7 +389,7 @@ namespace TurndeckTheme {
     aside { --room:calc(100dvh - var(--td-top)) }
     aside:not(.composing):has(.search:not([hidden])) { --room:calc(100dvh - var(--td-top) - var(--pad) - 40px) }
     @media(max-height:660px) {
-      .card { --vertical:8px; margin-bottom:10px }
+      nav { --vertical:8px; --question-gap:10px }
       .write { padding-top:3px; padding-bottom:10px }
     }
     @media (max-height:600px) { .draft { padding-block:10px 7px; row-gap:6px } }

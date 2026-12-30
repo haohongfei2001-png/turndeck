@@ -1,4 +1,4 @@
-// node tests/history-timing.cjs [--raw] after building. Disposable profiles.
+// node tests/history-timing.cjs [--raw] [--absolute] [--separate-mount] after building. Disposable profiles.
 // First measurable layout in an animation frame, not physical presentation.
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
@@ -6,9 +6,10 @@ const {chromium}=require('playwright');
 const extension=path.resolve(__dirname,'../extension');
 const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
   .replace('data-logged-out','').replace('<html lang="zh-CN">','<html lang="zh-CN" data-user-id="td-timing">');
-const setup={initial:24,total:120,batch:12,delay:80,distance:620,pulses:4,interval:24};
+const setup={initial:24,total:120,batch:12,delay:80,distance:620,pulses:4,interval:24,
+  absolute:process.argv.includes('--absolute'),separateMount:process.argv.includes('--separate-mount')};
 const modes=['native','installed','split'];
-function install({total,initial,batch,delay,split}){
+function install({total,initial,batch,delay,split,separateMount}){
   document.addEventListener('DOMContentLoaded',()=>{
     const host=document.querySelector('#scroll'),list=document.querySelector('#thread-list');
     const question=i=>'问题 '+i,answer=i=>'回答 '+i+(i===total?'，长文。'.repeat(1150):'');
@@ -25,7 +26,7 @@ function install({total,initial,batch,delay,split}){
     window.addEventListener('wheel',e=>{
       if(!e.isTrusted||e.deltaY>=0||!state.sample)return;
       const s=state.sample;
-      s.start??=performance.now();s.last=performance.now();s.distance-=e.deltaY;
+      s.source??=e.timeStamp;s.lastSource=e.timeStamp;s.start??=performance.now();s.last=performance.now();s.distance-=e.deltaY;
     },{capture:true,passive:true});
     host.addEventListener('scroll',()=>{
       if(host.scrollTop>0||!state.sample)return;
@@ -33,7 +34,12 @@ function install({total,initial,batch,delay,split}){
       if(s.request!==undefined||s.start===undefined){state.duplicates++;return}
       state.requests++;s.request=performance.now();
       setTimeout(()=>{
-        list.prepend(...older.splice(-batch));s.mount=performance.now();
+        const rows=older.splice(-batch);
+        // Match hosts which insert one wrapper at a time in the same
+        // delivery. Keep the batch, input timing and order checks intact.
+        if(separateMount)for(let i=rows.length-1;i>=0;i--)list.prepend(rows[i]);
+        else list.prepend(...rows);
+        s.mount=performance.now();
         const head='turn-'+(2*older.length+1);
         function ready(){
           const el=split?root().querySelector('nav .turn'):list.querySelector('[data-turn=user]');
@@ -96,7 +102,15 @@ async function run(mode,round){
       const b=await pane.boundingBox();
       await p.mouse.move(b.x+b.width*.48,b.y+b.height*.4);
       await p.evaluate(()=>{timing.sample={distance:0}});
-      for(let i=0;i<setup.pulses;i++){
+      if(setup.absolute){
+        // Send to one clock. An acknowledgement must never pace the
+        // next packet. Retain the original serial comparison separately.
+        const start=performance.now()+50;
+        await Promise.all(Array.from({length:setup.pulses},async (_,i)=>{
+          await new Promise(done=>setTimeout(done,Math.max(0,start+setup.interval*i-performance.now())));
+          await p.mouse.wheel(0,-setup.distance/setup.pulses);
+        }));
+      }else for(let i=0;i<setup.pulses;i++){
         const start=performance.now();
         await p.mouse.wheel(0,-setup.distance/setup.pulses);
         if(i+1<setup.pulses)await p.waitForTimeout(Math.max(0,setup.interval-(performance.now()-start)));
@@ -113,15 +127,22 @@ async function run(mode,round){
         },setup.batch);
         assert.ok(Math.abs(residual)<2,'A wheel delta was applied twice or lost: '+residual+'px');
       }
-      rows.push({mode,round,count,gesture:s.last-s.start,toRequest:s.request-s.start,
+      rows.push({mode,round,count,physical:s.frame-s.source,span:s.lastSource-s.source,delivery:s.start-s.source,
+        gesture:s.last-s.start,toRequest:s.request-s.start,
         toMount:s.mount-s.start,host:s.mount-s.request,layout:s.frame-s.mount,usable:s.frame-s.start});
     }
     assert.equal(await p.evaluate(()=>timing.requests),rows.length);
+    // Opening after the last native prepend must include the whole range.
+    if(mode==='installed'){
+      await require('./enter.cjs')(root.locator('.entry'));
+      const labels=await root.locator('nav .turn').allTextContents();
+      assert.deepEqual(labels,Array.from({length:setup.total},(_,i)=>'问题 '+(i+1)));
+    }
     assert.deepEqual(errors,[]);return rows;
   }finally{await ctx.close()}
 }
 function summary(rows){
-  return Object.fromEntries(['gesture','toRequest','host','toMount','layout','usable'].map(key=>{
+  return Object.fromEntries(['physical','span','delivery','gesture','toRequest','host','toMount','layout','usable'].map(key=>{
     const x=rows.map(row=>row[key]).sort((a,b)=>a-b),n=x.length;
     const ms=v=>Math.round(v*10)/10;
     return [key,{median:ms((x[Math.floor((n-1)/2)]+x[Math.floor(n/2)])/2),p95:ms(x[Math.ceil(n*.95)-1]),max:ms(x[n-1])}];
