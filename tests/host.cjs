@@ -218,6 +218,25 @@ module.exports=check=>{
     await p.evaluate(()=>fixture.held.inert=false);await r.locator('.send:enabled').waitFor();
     await d.press('Enter');await wait(()=>fixture.pending);assert.deepEqual(await sent(),['仍能编辑']);
   });
+  for(const target of ['ready','editor','form'])check('I158-continue-'+target,async({p,r,d,open,sent,wait})=>{
+    await open();await d.fill('甲稿');await r.locator('[data-td-add]').click();
+    const a=d.first(),b=d.nth(1);
+    await b.fill('乙稿');
+    if(target!=='ready'){
+      await p.evaluate(which=>{fixture.held=which==='editor'?editor:editor.closest('form');fixture.held.inert=true},target);
+      await frame(p);await b.press('Enter');await frame(p);assert.deepEqual(await sent(),[]);
+    }
+    await b.fill('乙稿改完');await a.fill('甲稿也改完');
+    if(target!=='ready')await p.evaluate(()=>fixture.held.inert=false);
+    await r.locator('.send:enabled').nth(1).waitFor();await frame(p);
+    assert.deepEqual(await sent(),[]);
+    await b.press('Enter');await wait(()=>fixture.pending);
+    assert.deepEqual(await sent(),['乙稿改完']);
+    await p.evaluate(()=>fixture.finish());await frame(p);
+    assert.equal(await a.inputValue(),'甲稿也改完');
+    await a.press('End');await a.press('a');
+    assert.equal(await a.inputValue(),'甲稿也改完a');assert.deepEqual(await sent(),['乙稿改完']);
+  });
   check('I157-hidden-branch',async({p,r,d,open})=>{
     await open();await p.addStyleTag({content:'.cachedVariant { display:none!important }'});
     await p.evaluate(()=>{

@@ -17,12 +17,21 @@ const previous=baseline(process.argv[2]),visual=process.argv[3]?baseline(process
 const executable=require('./browser-path.cjs')();
 if(executable)process.env.CHROMIUM_PATH=executable;
 const node=process.execPath,data={platform:process.platform,node:process.version,completed:[],browser:[],integration:[]};
+const failures=[];
 function run(name,command,...args){
   const start=Date.now();
   console.log('['+name+']');
   const result=spawnSync(command,args,{cwd:root,encoding:'utf8',maxBuffer:8*1024*1024});
   process.stdout.write(result.stdout||'');process.stderr.write(result.stderr||'');
   if(result.error)throw result.error;
+  // Suites run in separate processes with disposable profiles. Preserve a
+  // failure, but still exercise the independent paths on these exact bytes.
+  // Build, unit checks and any input change remain hard stops.
+  if(result.status!==0&&review.suites.includes(name)){
+    failures.push(name);
+    console.error('Failed '+name+' (exit '+result.status+')');
+    return;
+  }
   assert.equal(result.status,0,'Failed '+name);
   if(name==='browser'||name==='integration'){
     const prefix=name==='browser'?'CHECKED · ':'PASS · ';
@@ -40,6 +49,7 @@ for(const suite of review.suites){
   run(suite,node,'tests/'+suite+'.cjs',...(suite==='upgrade'||suite==='draft-writes'?[previous]:suite==='design'?[visual]:[]));
   assert.deepEqual(review.stamp(),data.build,'Inputs changed during '+suite);
 }
+assert.equal(failures.length,0,'Failed suites: '+failures.join(', '));
 review.verify(data,true);
 run('package','python3','scripts/package.py');
 assert.deepEqual(review.stamp(),data.build);

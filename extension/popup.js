@@ -87,7 +87,7 @@ const paused=()=>prefs.pauseUntil===-1||prefs.pauseUntil>Date.now();
 const local=()=>['split','ready'].includes(snapshot.state);
 const inReader=()=>snapshot.state==='split';
 const value=key=>inReader()?snapshot[key]??prefs[key]:prefs[key];
-let haveLayout=false;
+let haveLayout=false,layoutRevision=0;
 
 function show(answer){
   snapshot=answer;
@@ -190,7 +190,7 @@ async function change(patch){
   if(patch&&!inReader()&&!patch.clear&&!('noStore' in patch)){
     if(privateWindow||!haveLayout||writing)return renderControls();
     localBusy=writing=true;
-    ++generation;
+    ++layoutRevision;
     try{
       const delta=patch.reset?{mode:'single',width:'standard',scale:100}:patch;
       const saved=await message({op:'preferences',patch:delta});
@@ -440,16 +440,21 @@ function update(result){
 }
 async function refresh(){
   if(writing){pending=true;return}
-  const current=++generation;
+  const current=++generation,layoutAtRead=layoutRevision;
   try{
-    const [result,status,allowed]=await Promise.all([
-      activity('list').catch(()=>null),message({op:'status'}).catch(()=>null),
-      bounded(desktopEnabled(),900).catch(()=>false)
-    ]);
+    // Preferences, notification access and conversation activity do not
+    // gate each other. An older read must never undo a newer edit.
+    void message({op:'status'}).then(status=>{
+      if(!status||generation!==current||layoutAtRead!==layoutRevision)return;
+      prefs={...prefs,...status};haveLayout=true;
+      renderControls();layout();
+    }).catch(()=>{});
+    void bounded(desktopEnabled(),900).then(allowed=>{
+      if(generation!==current)return;
+      permission=!!allowed;layout();
+    }).catch(()=>{});
+    const result=await activity('list');
     if(generation!==current)return;
-    permission=!!allowed;
-    if(status){prefs={...prefs,...status};haveLayout=true}
-    renderControls();
     update(result);
     if(!$('#retry').hidden)notice('');
   }catch{

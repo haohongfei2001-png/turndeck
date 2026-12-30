@@ -85,6 +85,8 @@ test('original P0 and new handoff need a task, executable scenario and concrete 
     ['TASK_CENTER.md',/^\| \[I137\].+$/m,''],
     ['TASK_CENTER.md','[接续输入](tests/continuation.cjs)','[接续输入](tests/durability.cjs)'],
     ['tests/focused.cjs',",'continuation'",''],
+    ['tests/host.cjs',"['ready','editor','form']","['editor','form']"],
+    ['tests/durability.cjs',"check('I149-pointer'","if(false)check('I149-pointer'"],
     ['tests/next-input.cjs',"check('I127-unexpected-file'","if(false)check('I127-unexpected-file'"],
     ['ISSUE_CENTER.md',/^(\| <a name="td-i124".+? \| )[^|]+ \|$/m,'$1通过 · 已检查 |']]){
     const raw=read(file);write(file,raw.replace(pattern,change));check(false);write(file,raw);
@@ -93,6 +95,8 @@ test('original P0 and new handoff need a task, executable scenario and concrete 
 });
 test('changing tests or runtime invalidates evidence, and an unexecuted P0 cannot pass',t=>{
   const {file,write,read}=fixture(t);write('extension/content.js','// build');
+  // The synthetic inventory below is not a run of the browser suites.
+  t.mock.method(console,'log',()=>{});
   const review=require(file('scripts/review.cjs')),set=review.records();
   const data={build:review.stamp(),completed:['center','timing',...review.suites,'installed'],integration:require(file('tests/integration.cjs')),browser:require(file('tests/focused.cjs')).browser};
   assert.throws(()=>review.verify({...data,completed:data.completed.slice(0,-1)}),/Missing installation/);
@@ -156,4 +160,26 @@ test('a misplaced Mac window closes before use, without moving other windows',as
   bounds={...area,left:-1000};
   await assert.rejects(open(),/outside selected display/);
   assert.equal(closed,1);
+});
+
+test('independent checks still run after a failed suite without granting a pass',t=>{
+  const {file,write,run}=fixture(t);
+  // Use the actual runner with stand-ins for external processes. No browser,
+  // packaging or real verification record can be touched by this fixture.
+  write('scripts/check-failure.cjs',`
+    const child=require('node:child_process');
+    child.spawnSync=(_,args)=>({stdout:'',stderr:'',status:args.includes('tests/integration.cjs')?1:0});
+    require('./verify.cjs');
+  `);
+  fs.mkdirSync(file('node_modules/typescript/bin'),{recursive:true});
+  write('node_modules/typescript/bin/tsc','// resolved only, never executed');
+  write('scripts/browser-path.cjs','module.exports=()=>undefined');
+  write('extension/content.js','// test runtime');
+  const old=fs.mkdtempSync(path.join(os.tmpdir(),'td-previous-'));
+  t.after(()=>fs.rmSync(old,{recursive:true,force:true}));
+  fs.cpSync(file('extension'),old,{recursive:true});
+  const log=run(process.execPath,['scripts/check-failure.cjs',old],false);
+  assert.match(log,/Failed suites: integration/);
+  assert.ok(log.includes('[browser]')&&log.includes('[print]')&&!log.includes('[package]'));
+  assert.ok(!fs.existsSync(file('.local/verification.json')));
 });

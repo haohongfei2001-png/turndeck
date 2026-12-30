@@ -47,6 +47,12 @@ function records(issues=read('ISSUE_CENTER.md'),tasks=read('TASK_CENTER.md')){
   }
   for(const id of work.keys())assert.ok(states.has(id)&&cases.some(n=>n.startsWith(id+'-')),id+' missing record or test');
   for(const n of cases)assert.ok(work.has(n.split('-')[0]),'Unassigned '+n);
+  // The safety inventory cannot shrink to a negative-only test while
+  // still claiming coverage of a working reader and first valid delivery.
+  for(const [id,names] of [['I149',['native-removed','native-inert','native-hidden','pointer','hidden-host']],
+                           ['I158',['continue-ready','continue-editor','continue-form']]]){
+    assert.ok(p0.has(id)&&names.every(n=>cases.includes(id+'-'+n)),id+' missing usability regression');
+  }
   assert.equal(p0.size,Number(issues.match(/共 (\d+) 项 P0/)?.[1]),'Check P0 inventory');
   return {states,p0,cases,required};
 }

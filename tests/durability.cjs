@@ -96,6 +96,35 @@ module.exports=check=>{
     await require('./enter.cjs').leave(r);
     assert.equal(await native.innerText(),'keep');assert.deepEqual(await sent(),[]);
   });
+  for(const mode of ['removed','inert','hidden'])check('I149-native-'+mode,async({p,r,d,open,sent})=>{
+    await open();await d.fill('只留本页');
+    const result=await r.evaluate((host,mode)=>{
+      const field=document.querySelector('#prompt-textarea'),form=field.closest('form');
+      const question=document.querySelector('[data-td-hidden]');
+      const usable=()=>[getComputedStyle(form).pointerEvents!=='none',
+        field.checkVisibility({opacityProperty:true,visibilityProperty:true}),
+        getComputedStyle(question).display!=='none'];
+      const before=usable();
+      if(mode==='removed')host.remove();else host[mode]=true;
+      // Read in the same task, before a mutation observer or cleanup runs.
+      return [before,usable()];
+    },mode);
+    assert.deepEqual(result,[[false,false,false],[true,true,true]]);
+    await settle(p);
+    await p.locator('#prompt-textarea').fill('原生继续使用');
+    assert.deepEqual(await sent(),[]);
+  });
+  check('I149-pointer',async({p,r,d,open,sent,entry})=>{
+    await open();await d.fill('留在分栏');
+    await r.evaluate(n=>n.style.pointerEvents='none');await settle(p);
+    const native=p.locator('#prompt-textarea');
+    await native.click({timeout:1800});await p.keyboard.type('native');
+    await r.evaluate(n=>n.style.removeProperty('pointer-events'));
+    await entry.waitFor();await entry.click();await d.waitFor();
+    assert.equal(await d.inputValue(),'留在分栏');
+    await require('./enter.cjs').leave(r);
+    assert.equal(await native.innerText(),'native');assert.deepEqual(await sent(),[]);
+  });
   check('I149-dispose',async({p,r,d,open})=>{
     await open();await d.fill('退出');
     await r.evaluate(root=>root.remove());await settle(p);

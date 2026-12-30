@@ -4,27 +4,31 @@
 @property --td-clip { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --td-gutter { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --td-bottom { syntax: "<length>"; inherits: false; initial-value: 0px; }
+/* Native content must recover even before the extension can run cleanup.
+   The same scope supplies the capability check used before entering. */
+@scope (html:has(> body > #turndeck-root:not([hidden],[inert],[aria-hidden=true],[data-covered]))) {
+#turndeck-root { --td-page-ready: 1 }
 @media screen {
-html[data-td-active] [data-td-hidden] { display: none !important; }
+:scope[data-td-active] [data-td-hidden] { display: none !important; }
 /* A partial virtual range is usable for measuring the site, but does not
    identify the saved answer yet. Keep the draft and navigation interactive. */
-html[data-td-active] [data-td-archive] [data-td-answer],
-html[data-td-active] [data-td-resuming] [data-td-answer] {
+:scope[data-td-active] [data-td-archive] [data-td-answer],
+:scope[data-td-active] [data-td-resuming] [data-td-answer] {
   visibility: hidden !important;
 }
-html[data-td-active] [data-td-answer] {
+:scope[data-td-active] [data-td-answer] {
   min-height: 0 !important;
   scroll-margin-top: 0 !important;
   animation: none !important;
 }
-html[data-td-active] [data-td-answer][data-td-shared]::before {
+:scope[data-td-active] [data-td-answer][data-td-shared]::before {
   content: attr(data-td-shared);
   display: block;
   margin: 0 0 .8em;
   font: 400 13px/1.5 system-ui, sans-serif;
   color: color-mix(in srgb, currentColor 68%, transparent);
 }
-html[data-td-active] [data-td-scroll] {
+:scope[data-td-active] [data-td-scroll] {
   /* The reader and the panel must occupy their new columns on the same frame. */
   transition-property: none !important;
   scroll-behavior: auto !important;
@@ -33,20 +37,20 @@ html[data-td-active] [data-td-scroll] {
 }
 /* Give a short native scroll host just enough range to reach its boundary.
    Applied and released synchronously. No nodes enter the site transcript. */
-html[data-td-active] [data-td-scroll][data-td-range]::after {
+:scope[data-td-active] [data-td-scroll][data-td-range]::after {
   content: "" !important;
   display: block !important;
   min-height: calc(100% + 2px) !important;
   flex-shrink: 0 !important;
   pointer-events: none !important;
 }
-html[data-td-active] [data-td-classic] {
+:scope[data-td-active] [data-td-classic] {
   box-sizing: border-box !important;
   min-width: 0 !important;
   width: auto !important;
   flex: 1 1 0% !important;
 }
-html[data-td-active] [data-td-classic] [data-td-scroll] {
+:scope[data-td-active] [data-td-classic] [data-td-scroll] {
   box-sizing: border-box !important;
   margin-left: var(--td-space) !important;
   width: calc(100% - var(--td-space) - var(--td-clip,0px)) !important;
@@ -55,14 +59,14 @@ html[data-td-active] [data-td-classic] [data-td-scroll] {
 }
 /* In the signed-in shell the footer lives INSIDE a full-height scroll
    host. A bottom margin alone leaves its last lines under the input. */
-html[data-td-active] [data-td-classic] [data-td-scroll]:is([data-mcp-app-scroll-host],[data-app-action-timeline-scroll]) {
+:scope[data-td-active] [data-td-classic] [data-td-scroll]:is([data-mcp-app-scroll-host],[data-app-action-timeline-scroll]) {
   max-height: calc(100% - var(--td-bottom)) !important;
   margin-bottom: 0 !important;
 }
-html[data-td-active="document"], html[data-td-active="document"] body {
+:scope[data-td-active="document"], :scope[data-td-active="document"] body {
   overflow: hidden !important;
 }
-html[data-td-active] [data-td-document] {
+:scope[data-td-active] [data-td-document] {
   position: fixed !important;
   inset: var(--td-top) var(--td-right,0px) var(--td-bottom) calc(var(--td-left) + var(--td-space)) !important;
   z-index: 1;
@@ -76,16 +80,16 @@ html[data-td-active] [data-td-document] {
   padding: 0 calc(24px + var(--td-gutter)) 40px 24px !important;
   background: var(--td-bg);
 }
-html[data-td-active] [data-td-document] > * { max-width: 100% !important; }
-html[data-td-active] [data-td-document] [data-mobile-thread],
-html[data-td-active] [data-td-document] [data-mobile-thread-content],
-html[data-td-active] [data-td-document] [data-web-mobile-conversation],
-html[data-td-active] [data-td-document] [data-conversation-transcript] {
+:scope[data-td-active] [data-td-document] > * { max-width: 100% !important; }
+:scope[data-td-active] [data-td-document] [data-mobile-thread],
+:scope[data-td-active] [data-td-document] [data-mobile-thread-content],
+:scope[data-td-active] [data-td-document] [data-web-mobile-conversation],
+:scope[data-td-active] [data-td-document] [data-conversation-transcript] {
   min-width: 0 !important; width: 100% !important; max-width: 760px !important;
   margin-inline: auto !important; min-height: 0 !important;
 }
-html[data-td-active] [data-td-document] [data-td-answer] { margin-block-start: 20px !important; }
-html[data-td-active] [data-td-form][data-td-native] {
+:scope[data-td-active] [data-td-document] [data-td-answer] { margin-block-start: 20px !important; }
+:scope[data-td-active] [data-td-form][data-td-native] {
   position: fixed !important;
   inset: auto var(--td-right,0px) var(--td-input-bottom) var(--td-input-left) !important;
   width: auto !important;
@@ -97,7 +101,7 @@ html[data-td-active] [data-td-form][data-td-native] {
   background: var(--td-bg) !important;
   z-index: 5 !important;
 }
-html[data-td-active] [data-td-form]:not([data-td-native]) {
+:scope[data-td-active] [data-td-form]:not([data-td-native]) {
   /* Leave the native editor mounted and user-accessible via the original-mode button. */
   position: fixed !important;
   left: -200vw !important;
@@ -106,22 +110,22 @@ html[data-td-active] [data-td-form]:not([data-td-native]) {
   pointer-events: none !important;
   opacity: 0 !important;
 }
-html[data-td-active] [data-td-form] [data-td-anchor] {
+:scope[data-td-active] [data-td-form] [data-td-anchor] {
   position: fixed !important;
   inset: var(--td-y) auto auto var(--td-x) !important;
 }
 /* The off-screen composer must never receive a Tab stop during reading. */
-html[data-td-active] [data-td-form]:not([data-td-native]):not([data-td-insert]):not(:has([data-td-mic])) {
+:scope[data-td-active] [data-td-form]:not([data-td-native]):not([data-td-insert]):not(:has([data-td-mic])) {
   interactivity: inert !important;
 }
 /* Keep the edge in the same layout pass as the native sidebar's animation.
    The JS offset remains the fallback with floating or missing navigation. */
 @supports (anchor-name: --td-native) {
-  html[data-td-active] #ds-sidebar[data-td-edge] { anchor-name: --td-native; }
-  html[data-td-active] #turndeck-root::part(panel) {
+  :scope[data-td-active] #ds-sidebar[data-td-edge] { anchor-name: --td-native; }
+  :scope[data-td-active] #turndeck-root::part(panel) {
     left: anchor(--td-native right, var(--td-left));
   }
-  html[data-td-active] [data-td-document] {
+  :scope[data-td-active] [data-td-document] {
     left: calc(anchor(--td-native right, var(--td-left)) + var(--td-space)) !important;
   }
 }
@@ -129,24 +133,24 @@ html[data-td-active] [data-td-form]:not([data-td-native]):not([data-td-insert]):
 /* In the app shell the website measures a whole turn (question + reply)
    before the reader opens. Release only those fixed measurements while
    reading. Keep its source nodes, citations and reply controls in place. */
-html[data-td-active] [data-td-classic][data-app-shell-main-surface] {
+:scope[data-td-active] [data-td-classic][data-app-shell-main-surface] {
   width: 100% !important;
 }
-html[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]),
-html[data-td-active] [data-td-scroll] div:has(> div > [data-virtualized-turn]) {
+:scope[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]),
+:scope[data-td-active] [data-td-scroll] div:has(> div > [data-virtualized-turn]) {
   height: auto !important;
   contain: none !important;
   overflow: visible !important;
 }
-html[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]):not(:has([data-td-answer])) {
+:scope[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]):not(:has([data-td-answer])) {
   display: none !important;
 }
-html[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-td-answer]) {
+:scope[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-td-answer]) {
   margin-top: 0 !important;
 }
-html[data-td-active] [data-td-answer] ::highlight(turndeck-results) { background-color: rgb(232 179 47 / 22%); }
-html[data-td-active] [data-td-answer] ::highlight(turndeck-passage) { background-color: rgb(232 179 47 / 38%); }
-html[data-td-active] [data-app-shell-main-surface] [data-td-scroll] :is([data-thread-user-message-nav], [data-thread-user-message-nav] > *, div:has(> [data-thread-user-message-nav])) {
+:scope[data-td-active] [data-td-answer] ::highlight(turndeck-results) { background-color: rgb(232 179 47 / 22%); }
+:scope[data-td-active] [data-td-answer] ::highlight(turndeck-passage) { background-color: rgb(232 179 47 / 38%); }
+:scope[data-td-active] [data-app-shell-main-surface] [data-td-scroll] :is([data-thread-user-message-nav], [data-thread-user-message-nav] > *, div:has(> [data-thread-user-message-nav])) {
   min-height: 0 !important;
 }
 }
@@ -155,64 +159,65 @@ html[data-td-active] [data-app-shell-main-surface] [data-td-scroll] :is([data-th
   #turndeck-root { display:none !important }
   /* Deny everything outside the selected question and its native response.
      Release every intermediate scroll/virtualization box for pagination. */
-  html[data-td-active] body *:not([data-td-paper], [data-td-paper] *, :has([data-td-paper])),
-  html[data-td-active] [data-td-paper] :is(button, input, textarea, select, form, [contenteditable=true],
+  :scope[data-td-active] body *:not([data-td-paper], [data-td-paper] *, :has([data-td-paper])),
+  :scope[data-td-active] [data-td-paper] :is(button, input, textarea, select, form, [contenteditable=true],
     [role=button], [role=toolbar], [role=menu], [role=status], [hidden], .hidden, .sr-only) {
     display:none !important;
   }
-  html[data-td-active], html[data-td-active] body,
-  html[data-td-active] body :is(:has([data-td-paper]), [data-td-paper]) {
+  :scope[data-td-active], :scope[data-td-active] body,
+  :scope[data-td-active] body :is(:has([data-td-paper]), [data-td-paper]) {
     display:block !important;
     width:auto !important; min-width:0 !important; max-width:none !important;
     margin:0 !important; padding:0 !important;
     background:white !important; color:black !important; color-scheme:light !important;
   }
-  html[data-td-active] body { visibility:hidden !important }
-  html[data-td-active] [data-td-paper], html[data-td-active] body:not(:has([data-td-paper]))::before { visibility:visible !important }
-  html[data-td-active] body [data-td-paper=question] {
+  :scope[data-td-active] body { visibility:hidden !important }
+  :scope[data-td-active] [data-td-paper], :scope[data-td-active] body:not(:has([data-td-paper]))::before { visibility:visible !important }
+  :scope[data-td-active] body [data-td-paper=question] {
     margin-bottom:1.5em !important; font-weight:600; text-align:start !important;
   }
-  html[data-td-active], html[data-td-active] body,
-  html[data-td-active] body :is(:has([data-td-paper]), [data-td-paper], [data-td-paper] *) {
+  :scope[data-td-active], :scope[data-td-active] body,
+  :scope[data-td-active] body :is(:has([data-td-paper]), [data-td-paper], [data-td-paper] *) {
     position:static !important; transform:none !important; contain:none !important;
     content-visibility:visible !important; overflow:visible !important;
     height:auto !important; min-height:0 !important; max-height:none !important;
     overflow-wrap:anywhere !important; -webkit-line-clamp:unset !important;
     clip-path:none !important; mask:none !important; box-shadow:none !important;
   }
-  html[data-td-active] [data-td-paper] :is(pre, code, .whitespace-pre-wrap) {
+  :scope[data-td-active] [data-td-paper] :is(pre, code, .whitespace-pre-wrap) {
     white-space:pre-wrap !important;
   }
-  html[data-td-active] [data-td-paper] :is(img, svg, table, canvas) { max-width:100% !important }
-  html[data-td-active] body:not(:has([data-td-paper]))::before {
+  :scope[data-td-active] [data-td-paper] :is(img, svg, table, canvas) { max-width:100% !important }
+  :scope[data-td-active] body:not(:has([data-td-paper]))::before {
     content:"The complete answer is unavailable. Check the original chat before printing.";
   }
-  html[data-td-active]:lang(zh) body:not(:has([data-td-paper]))::before {
+  :scope[data-td-active]:lang(zh) body:not(:has([data-td-paper]))::before {
     content:"暂时无法确认完整回答，请回到原对话核对后再打印。";
   }
 }
 
 /* The native microphone occupies a visible slot only while being operated.
    Other native inputs remain outside the split reader's tab order. */
-html[data-td-active] [data-td-form]:has([data-td-mic]) { interactivity:auto !important }
-html[data-td-active] [data-td-form]:has([data-td-mic]) :is(button,input,textarea,a,[tabindex],[contenteditable]):not([data-td-mic], [data-td-mic] *, :has([data-td-mic])) { interactivity:inert !important }
-html[data-td-active] button[data-td-mic]:popover-open {
+:scope[data-td-active] [data-td-form]:has([data-td-mic]) { interactivity:auto !important }
+:scope[data-td-active] [data-td-form]:has([data-td-mic]) :is(button,input,textarea,a,[tabindex],[contenteditable]):not([data-td-mic], [data-td-mic] *, :has([data-td-mic])) { interactivity:inert !important }
+:scope[data-td-active] button[data-td-mic]:popover-open {
   position:fixed !important; inset:var(--td-mic-y) auto auto var(--td-mic-x) !important;
   pointer-events:auto !important; margin:0 !important; padding:0 !important;
   width:34px !important; height:34px !important; min-width:0 !important; min-height:0 !important;
   border:0 !important; border-radius:50% !important; background:transparent !important;
 }
-html[data-td-active] button[data-td-mic]:popover-open svg { width:20px !important; height:20px !important }
+:scope[data-td-active] button[data-td-mic]:popover-open svg { width:20px !important; height:20px !important }
 @media print { button[data-td-mic] { display:none!important } }
 /* Reader preferences leave the question rail, native editor and print alone. */
 @media screen {
-  html[data-td-active] [data-td-answer] :is(.markdown,[data-dil-response]):not(.markdown *,[data-dil-response] *) {
+  :scope[data-td-active] [data-td-answer] :is(.markdown,[data-dil-response]):not(.markdown *,[data-dil-response] *) {
     zoom: var(--td-zoom, 1);
     overflow-wrap: anywhere;
   }
-  html[data-td-active][data-td-wide] [data-td-answer],
-  html[data-td-active][data-td-wide] [data-td-answer] :is([data-message-author-role="assistant"],[data-chatgpt-assistant-response]):has(:is(.markdown,[data-dil-response])):not(.markdown *,[data-dil-response] *),
-  html[data-td-active][data-td-wide] [data-td-document] :is([data-mobile-thread],[data-mobile-thread-content],[data-web-mobile-conversation],[data-conversation-transcript]) {
+  :scope[data-td-active][data-td-wide] [data-td-answer],
+  :scope[data-td-active][data-td-wide] [data-td-answer] :is([data-message-author-role="assistant"],[data-chatgpt-assistant-response]):has(:is(.markdown,[data-dil-response])):not(.markdown *,[data-dil-response] *),
+  :scope[data-td-active][data-td-wide] [data-td-document] :is([data-mobile-thread],[data-mobile-thread-content],[data-web-mobile-conversation],[data-conversation-transcript]) {
     max-width: none !important;
   }
+}
 }

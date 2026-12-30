@@ -2463,8 +2463,9 @@
   // A host can stay connected while the site hides or disables it.
   // Only a usable reader may take the place of the native interface.
   function readerAvailable(){
-    return !host.hidden&&!host.closest('[inert],[aria-hidden=true]')&&
-      host.checkVisibility({visibilityProperty:true,opacityProperty:true});
+    const style=getComputedStyle(host);
+    return style.getPropertyValue('--td-page-ready').trim()==='1'&&style.pointerEvents!=='none'&&
+      !host.closest('[inert],[aria-hidden=true]')&&host.checkVisibility({visibilityProperty:true,opacityProperty:true});
   }
   function navigationActive(m=conversation(),e=editor()){
     if(m?.closest('[inert]')||e?.closest('[inert]')&&openModal())return true;
@@ -5840,16 +5841,9 @@
       const e=editor();
       const m=conversation();
       const covered=host.hasAttribute('data-covered');
-      if(navigationActive(m,e)){
-        // Yield both halves together. Hiding just our shell leaves the
-        // original questions and composer suppressed behind the sidebar.
-        if(active)suspendReader();
-        entry.hidden=true;
-        if(!covered)host.setAttribute('data-covered','');
-        return;
-      }
-      if(covered)host.removeAttribute('data-covered');
-      if(!readerAvailable()){
+      const navigating=navigationActive(m,e);
+      if(navigating!==covered)host.toggleAttribute('data-covered',navigating);
+      if(navigating||!readerAvailable()){
         if(active)suspendReader();
         entry.hidden=true;
         return;
@@ -6207,7 +6201,7 @@
       const attr=record.attributeName;
       if(node===host&&attr){
         // Our own resize writes only change custom properties.
-        if(attr!=='style'||/(?:^|;)\s*(?:display|visibility|opacity|content-visibility)\s*:/i.test(
+        if(attr!=='style'||/(?:^|;)\s*(?:display|visibility|opacity|content-visibility|pointer-events)\s*:/i.test(
           (record.oldValue||'')+';'+(host.getAttribute('style')||'')))schedule();
         continue;
       }

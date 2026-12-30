@@ -19,7 +19,7 @@ if(!zh){
     scope:'Deleting a chat in ChatGPT may leave local copies. This clears the selected data for all accounts in this browser profile. Chats, open drafts and preferences are unaffected.',
     warning:'This cannot be undone. Open pages stop saving the cleared data. Copy important drafts before reloading.',
     restore:'Resume the last view and reading position. Enter will send and the draft limit will be 3. Layout, alerts, local storage and drafts stay as they are.',
-    recover:'Save important drafts, quotes and files separately. Check that Turndeck is enabled and allowed on chatgpt.com before refreshing. Update in the same folder and reload the extension. Disable or remove it in the browser’s extension manager. Local copies cannot be restored after removal.'
+    recover:'You can keep using ChatGPT while disconnected. Check that Turndeck is enabled and allowed on chatgpt.com. Update in the same folder and reload the extension. Save page-only or unsaved drafts separately before reloading or closing. Disable or remove it in the browser’s extension manager. Local copies cannot be restored after removal.'
   };
   for(const [id,value] of Object.entries(copy))by(id).textContent=value;
 }

@@ -1,8 +1,8 @@
-# Turndeck 11
+# Turndeck 12
 
 在 ChatGPT 网页里，按问题读回答。读到一半想到下一问，随手写下，选一稿发出，接着读刚才那句话。
 
-**11 版开发中，未发布、未上架。** 下文说明[主线产品定义](DEVELOPMENT_CENTER.md#产品定义)。主线已更新首次进入、排版与设置、草稿核对、保存和提醒。历史加载已并入唯一的 11 版主线，实测范围见[当前基线](TASK_CENTER.md#当前基线)。
+**12 版开发中，未发布、未上架。** 沿用已合入的历史阅读与多稿编辑。原生读写独立可用，分栏失效时放回原页面。见[产品定义](DEVELOPMENT_CENTER.md#产品定义)和[当前基线](TASK_CENTER.md#当前基线)。
 
 仅匹配 `https://chatgpt.com/*`，安装仅需 `storage` 权限，主动开启桌面通知才申请 `notifications`。沿用网页提问，无需 API 密钥。新对话先在 ChatGPT 写第一问。已有对话点「按问题阅读」或扩展图标进入分栏。能核实访问权限与问答归属时，输入框暂不可用也能进来读、查找和复制。
 
@@ -53,12 +53,12 @@
 
 ## 安装开发包
 
-1. 解压 `Turndeck-11.zip` 到固定目录。在 Edge 或 Chrome 扩展管理页打开开发者模式，选择「加载解压缩的扩展」，选直接含 `manifest.json` 的目录。只需本机存储与 chatgpt.com 网页访问。
-2. 首次使用或更新后若已打开网页，先另存未发内容、引文和附件，再刷新 ChatGPT。没有连接时检查扩展已启用、网站访问已允许、页面是 chatgpt.com。如果弹窗提示页面变化，点「重新检查」后重新选择视图。设置没有收到确认时，先重读状态，切勿反复清除。其他网站不提供分栏，工具栏仍可打开设置。
+1. 解压 `Turndeck-12.zip` 到固定目录。在 Edge 或 Chrome 扩展管理页打开开发者模式，选择「加载解压缩的扩展」，选直接含 `manifest.json` 的目录。只需本机存储与 chatgpt.com 网页访问。
+2. 扩展尚未连接时可继续使用原生网页，排版与设置仍可单独调节。安装前已开的页面可在下次打开时加载扩展。没有连接时检查扩展已启用、网站访问已允许、页面是 chatgpt.com。如果弹窗提示页面变化，点「重新检查」后重新选择视图。设置没有收到确认时，先重读状态，切勿反复清除。其他网站不提供分栏，工具栏仍可打开设置。
 3. 升级时先备份原目录和未发内容，将新包**全部文件及子目录**放到原路径，在管理页重新加载同一个扩展，再刷新网页。换目录或先卸载会丢失原身份或本机数据。
 4. 想暂时退出，点「返回原对话」。要停用或移除，在浏览器扩展管理页操作，先另存需要的内容。卸载后无法从扩展找回本机副本。
 
-同路径回退到上一个 11 版开发包前，请先核实没有发送或生成在进行，并另存未发内容。回退到 `e218ea509e69` 时，重叠核对可能使上一问继续占用。基线包 `3d2a16b6e8eb` 已有跨重启保护，缺少本轮主动核实和增量传稿。更早的版本可能无法保护在途请求，或将长稿列为独立稿组，可从稿组入口分别取回。确认内容完整前不要清除副本或卸载扩展。
+需要回退到 11 版开发包时，请先核实没有发送或生成在进行，并另存未发内容。回退到 `e218ea509e69` 时，重叠核对可能使上一问继续占用。基线包 `3d2a16b6e8eb` 已有跨重启保护，缺少本轮主动核实和增量传稿。更早的版本可能无法保护在途请求，或将长稿列为独立稿组，可从稿组入口分别取回。确认内容完整前不要清除副本或卸载扩展。
 
 ## 构建与复验
 
@@ -71,7 +71,7 @@ npx playwright install chromium
 npm run package
 ```
 
-构建后可直接加载 `extension` 目录，压缩包位于 `.local/Turndeck-11.zip`。macOS 上双击 `preview.command` 可在独立的 Chrome for Testing 中预览。浏览器配置保存在 `~/Library/Application Support/Turndeck/Preview`。测试新构建前请完全退出该测试浏览器再打开。
+构建后可直接加载 `extension` 目录，压缩包位于 `.local/Turndeck-12.zip`。macOS 上双击 `preview.command` 可在独立的 Chrome for Testing 中预览。浏览器配置保存在 `~/Library/Application Support/Turndeck/Preview`。测试新构建前请完全退出该测试浏览器再打开。
 
 ### 唯一开发线
 
@@ -85,7 +85,7 @@ npm run package
 npm run verify -- /absolute/path/to/previous/extension
 ```
 
-可用 `CHROMIUM_PATH` 指定支持加载扩展的 Chromium。Mac 缺 Playwright 浏览器且未指定时查找 Chrome for Testing。完整复验按[执行脚本](scripts/verify.cjs)和[用例登记](scripts/review.cjs)运行，打包后按[清单](scripts/runtime.json)核对字节，在独立配置实开工具栏、设置和网页，停用、启用并移除测试副本。失败返回非零，不产生通过凭据。
+可用 `CHROMIUM_PATH` 指定支持加载扩展的 Chromium。Mac 缺 Playwright 浏览器且未指定时查找 Chrome for Testing。完整复验按[执行脚本](scripts/verify.cjs)和[用例登记](scripts/review.cjs)运行，打包后按[清单](scripts/runtime.json)核对字节，在独立配置实开工具栏、设置和网页，停用、启用并移除测试副本。独立套件失败后保留原错误并继续其他套件，构建或输入变化立即停止。任何失败返回非零，不产生通过凭据。
 
 `node scripts/review.cjs` 用 `.local/verification.json` 核实实际执行及源码、测试、运行文件和包。输入变化旧凭据失效。按[账号实测](DEVELOPMENT_CENTER.md#账号实测)另取现场证据。「现场 I编号」写通过、部分或待验及范围，仅本包通过项移出待验清单。当前工具仍解析中心表格，须保留编号、优先级、链接和记录格式。工具演进时只依赖稳定字段，让文案或排版调整不影响无关测试，避免重复登记。
 
@@ -125,7 +125,7 @@ node tests/persistence.cjs
 node tests/draft-writes.cjs /absolute/path/to/previous/extension
 node tests/flight-restart.cjs
 node tests/options-appearance.cjs
-node tests/installed.cjs .local/Turndeck-11.zip
+node tests/installed.cjs .local/Turndeck-12.zip
 node tests/daily.cjs
 node tests/reentry.cjs
 node tests/restart.cjs

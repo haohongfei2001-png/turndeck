@@ -10,7 +10,8 @@ function fixture(){
   globalThis.chrome??={};
   const incognito=location.search==='?private';
   const prefs={mode:'single',width:'standard',scale:100,pauseUntil:0,autoNotify:false};
-  const tab={...prefs,state:'split',canSave:!incognito,canWide:!incognito};
+  const slow=location.search==='?slow';
+  const tab={...prefs,state:slow?'start':'split',canSave:!incognito,canWide:!incognito};
   const tasks=['running','done','done','done','failed','ask','lost'].map((state,i)=>({
     uid:'id'+i,channel:i<5?'a':'b'+i,ordinal:7-i,state,stamp:50-i,deferred:i===3,
     title:i<5?'Moon phases':'<img src="unsafe">',question:'Question '+i,started:Date.now()-180000
@@ -23,6 +24,7 @@ function fixture(){
     sendMessage:async msg=>{
       window.calls.push(msg);
       if(msg.op==='status')return prefs;
+      if(slow&&msg.op==='activity')await new Promise(done=>window.finishList=done);
       if(msg.op==='preferences')return Object.assign(prefs,msg.patch);
       if(msg.action==='return'||msg.action==='open')return {ok:true};
       const target=tasks.find(x=>x.uid===msg.uid);
@@ -86,6 +88,12 @@ async function check(browser,locale,colorScheme,reducedMotion,width){
     assert.deepEqual(await page.evaluate(()=>calls.slice(-2)),[{op:'activity',action:'open',uid:'id6'},'close']);
     await click('#return');
     assert.deepEqual(await page.evaluate(()=>calls.slice(-2)),[{op:'activity',action:'return'},'close']);
+    await page.goto(url+'?slow');
+    await page.waitForFunction(()=>document.body.dataset.state==='start'&&!!window.finishList);
+    assert.ok(await ui('#controls').isVisible(),'A pending activity list must not hide global preferences');
+    await click('#larger');assert.equal(await ui('#percent').innerText(),'110%');
+    await page.evaluate(()=>window.finishList());await ui('[data-group]').waitFor();
+    assert.equal(await ui('#percent').innerText(),'110%');await bounds();
     await page.goto(url+'?private');
     await ui('#larger').waitFor();
     assert.deepEqual(await page.evaluate(()=>calls),[],'Private windows must not read regular activity or preferences');
