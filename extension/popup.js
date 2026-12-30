@@ -41,7 +41,7 @@ $('#controls').setAttribute('aria-label',t('全局排版，其他对话下次打
 const screens={
   checking:[t('正在连接…','Connecting…')],
   disconnected:['','',t('打开 ChatGPT','Open ChatGPT')],
-  start:[''],
+  start:[t('首问后即可分栏读写','Split reading and drafts after your first question')],
   ready:['','',t('进入分栏','Open split view')],
   split:['','',t('返回原对话','Return to chat')],
   leave:['','',t('返回原对话','Return to chat')],

@@ -84,7 +84,9 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     const panel=async percent=>settings.waitForFunction(expected=>{
       const doc=chrome.extension.getViews({type:'popup'})[0]?.document;
       return doc?.querySelector('#controls')?.offsetHeight&&doc.querySelector('#percent').textContent===expected&&
-        doc.querySelector('#widthRow').offsetHeight&&!doc.querySelector('#screen').offsetHeight;
+        doc.querySelector('#widthRow').offsetHeight&&
+        (doc.body.dataset.state==='start'?doc.querySelector('#screen').offsetHeight&&
+          doc.querySelector('#screen h1').textContent==='首问后即可分栏读写':!doc.querySelector('#screen').offsetHeight);
     },percent);
     await popup('start');await panel('100%');
     // Extension pages can inherit a different browser body font than the

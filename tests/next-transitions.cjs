@@ -50,6 +50,63 @@ module.exports=check=>{
     assert.deepEqual(await sent(),[]);assert.deepEqual(await values(),original);
   });
 
+  // Reproduce the actual pointer and keyboard path. The old binary
+  // accepted 2px of the textarea as "visible" and sent an unreadable draft.
+  for(const remain of [0,2,4,10])check('I139-line-'+remain,async({p,r,d,open,sent,wait})=>{
+    await p.setViewportSize({width:1120,height:620});await open();
+    const text='第一稿：保留这句话，不要误发。';
+    const a=d.first(),group=r.locator('.drafts'),send=r.locator('.draft .send').first();
+    await a.fill(text);
+    for(const x of ['第二稿','第三稿']){
+      await r.locator('[data-td-add]').click();
+      await d.last().fill((x+'\n').repeat(18));
+    }
+    const values=()=>d.evaluateAll(ns=>ns.map(n=>n.value)),original=await values();
+    await a.click();await p.waitForTimeout(180);
+    const delta=await a.evaluate((n,h)=>n.getBoundingClientRect().bottom-n.closest('.drafts').getBoundingClientRect().top-h,remain);
+    await group.hover({position:{x:4,y:40}});await p.mouse.wheel(0,delta);
+    await p.waitForTimeout(450);
+    const b=await send.boundingBox();
+    const exposure=await a.evaluate(n=>n.getBoundingClientRect().bottom-n.closest('.drafts').getBoundingClientRect().top);
+    assert.ok(Math.abs(exposure-remain)<2,'Expected clipped line, got '+exposure);
+    assert.ok(await send.evaluate((n,{x,y})=>n.contains(n.getRootNode().elementFromPoint(x,y)),{x:b.x+b.width/2,y:b.y+b.height/2}),
+      'A real click would hit the original footer');
+    const enabled=await send.isEnabled();
+    await p.keyboard.type('x');await p.keyboard.press('Enter');
+    await p.mouse.click(b.x+b.width/2,b.y+b.height/2);
+    await p.waitForTimeout(350);
+    assert.deepEqual(await sent(),[],'Invisible text must never submit');
+    assert.deepEqual(await values(),original);
+    assert.equal(enabled,false,'The visible arrow must reflect the same unavailable state');
+    await group.hover({position:{x:4,y:40}});await p.mouse.wheel(0,-1000);
+    await p.waitForTimeout(350);await a.click();await send.click();
+    await wait(()=>fixture.sent.length===1);
+    assert.deepEqual(await sent(),[text]);
+    assert.deepEqual((await values()).filter(s=>s&&s!==text),original.slice(1));
+  });
+
+  check('I139-readable-short-layout',async({p,r,d,open,wait,sent})=>{
+    await p.setViewportSize({width:1360,height:680});await open();
+    const original=['第一稿：先确认原理。','第二稿：观察同一片叶子，为什么日落以后影子的边缘越来越模糊？','第三稿：进一步想，如果光源变成点光源，影子的边界还有过渡吗？'];
+    await d.first().fill(original[0]);
+    for(const text of original.slice(1)){
+      await r.locator('[data-td-add]').click();
+      await d.last().fill(text);
+    }
+    await p.waitForTimeout(350);
+    const visible=await d.evaluateAll(ns=>ns.map(n=>{
+      const g=n.closest('.drafts').getBoundingClientRect(),b=n.getBoundingClientRect(),
+        s=n.closest('.draft').querySelector('.send'),q=s.getBoundingClientRect();
+      return {readable:b.top>=g.top-.5&&b.bottom<=g.bottom+.5&&q.bottom<=g.bottom+.5,enabled:!s.disabled};
+    }));
+    assert.deepEqual(visible,original.map(()=>({readable:true,enabled:true})));
+    await r.locator('.draft .send').nth(1).click();
+    await p.keyboard.insertText('原位续写');
+    await wait(()=>fixture.sent.length===1);
+    assert.deepEqual(await sent(),[original[1]]);
+    assert.deepEqual(await d.evaluateAll(ns=>ns.map(n=>n.value)),[original[0],'原位续写',original[2]]);
+  });
+
   check('I140-commit-on-frame',async({p,d,open,wait,sent})=>{
     // The DOM button reacts synchronously. The form consumes the committed value.
     // Settle before measuring to keep initial page load out of the comparison.

@@ -174,7 +174,6 @@ namespace TurndeckTheme {
     .drafts { min-height:0; scrollbar-width:none; padding:6px; margin:0 -6px -6px;
       display:flex; flex-direction:column; gap:12px; overflow-anchor:none }
     .continuation { position:absolute; width:1px; height:1px; overflow:hidden; pointer-events:none; opacity:0 }
-    .drafts.scrolled { mask-image:linear-gradient(transparent,#000 12px) }
     .draft { display:flex; flex-wrap:wrap; align-items:center; gap:9px 0;
       padding:13px var(--rim) 7px; background:var(--surface);
       border:1px solid color-mix(in srgb,var(--ink) 10%,transparent);
@@ -388,6 +387,11 @@ namespace TurndeckTheme {
     .pencil[aria-expanded=true] { background:var(--shade); color:var(--muted) }
     aside { --room:calc(100dvh - var(--td-top)) }
     aside:not(.composing):has(.search:not([hidden])) { --room:calc(100dvh - var(--td-top) - var(--pad) - 40px) }
+    @media (min-height:521px) {
+      aside:not(.composing) .write:has(.draft:not([hidden])~.draft:not([hidden])) {
+        max-height:min(72%,calc(var(--room) - 108px))
+      }
+    }
     @media(max-height:660px) {
       nav { --vertical:8px; --question-gap:10px }
       .write { padding-top:3px; padding-bottom:10px }

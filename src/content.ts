@@ -71,7 +71,7 @@
   const openPath='M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M10 4v16 M6 9h1 M6 12h1';
   const penPath='M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7 M10 14l1-4 8-8 3 3-8 8z';
   const searchPath='M21 21l-5.5-5.5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0';
-  const entry = button(['按问题阅读','Read by question'],openPath,()=>open());
+  const entry = button(['进入分栏','Open split view'],openPath,()=>open());
   entry.classList.add('entry');
   entry.removeAttribute('title');
   entry.dataset.tdToggle = '';
@@ -160,7 +160,7 @@
     drafts.slice().reverse().find(d=>d!==pending&&!d.originalOnly);
   const actions=create('div','draft-actions');
   const addText=create('span', '', t('新草稿','New draft'));
-  const add = button(['再写一个问题','Add a draft'],penPath,()=>{
+  const add = button(['新草稿','New draft'],penPath,()=>{
     if(!active||key!==route()||identity(key)!==account)return;
     if(editorRows().length<draftLimit)makeDraft('',true);
   });
@@ -1587,19 +1587,42 @@
     input.style.height='auto';
     input.style.height=Math.max(24,input.scrollHeight)+'px';
   }
-  // A row can have a layout box and still be entirely clipped by the
-  // scrolling draft group. Check the actual target, never choose a substitute.
-  function draftInView(d:Draft,target:HTMLElement=d.input){
-    if(!active||!d.row.isConnected||d.row.hidden)return false;
+  // Use the same visible writing area for editing and whole-draft actions.
+  // A few intersecting pixels do not expose a line of text. An independently
+  // visible material control can still act on its own identified material.
+  function draftClip(target:HTMLElement){
     const row=target.getBoundingClientRect(),area=group.getBoundingClientRect(),frame=write.getBoundingClientRect();
     const left=Math.max(0,row.left,area.left,frame.left),right=Math.min(innerWidth,row.right,area.right,frame.right);
     const top=Math.max(0,row.top,area.top,frame.top),bottom=Math.min(innerHeight,row.bottom,area.bottom,frame.bottom);
+    return {row,left,right,top,bottom};
+  }
+  function draftInView(d:Draft,target:HTMLElement=d.input){
+    if(!active||!d.row.isConnected||d.row.hidden)return false;
+    const {row,left,right,top,bottom}=draftClip(target);
     if(right<=left||bottom<=top)return false;
+    let y=(top+bottom)/2;
+    if(target===d.input){
+      // Align with the textarea's own line grid, including its independent
+      // scroll offset. Require one entire line in the painted area.
+      const style=getComputedStyle(target),line=parseFloat(style.lineHeight);
+      const origin=row.top+target.clientTop+parseFloat(style.paddingTop)-target.scrollTop;
+      const first=origin+Math.max(0,Math.ceil((top-origin-.5)/line))*line;
+      if(!Number.isFinite(first)||first+line>bottom+.5)return false;
+      y=first+line/2;
+    }else if(bottom-top<row.height-.5||right-left<row.width-.5)return false;
     for(const fraction of [.5,.12,.88]){
-      const x=left+(right-left)*fraction,y=top+(bottom-top)*fraction;
-      if(document.elementFromPoint(x,y)===host&&d.row.contains(shadow.elementFromPoint(x,y)))return true;
+      const x=left+(right-left)*fraction;
+      if(document.elementFromPoint(x,y)===host&&target.contains(shadow.elementFromPoint(x,y)))return true;
     }
     return false;
+  }
+  // Offscreen controls remain reachable by normal keyboard navigation; a
+  // clipped row with a visible footer must never advertise a whole-draft
+  // action while its editor has no readable line.
+  function clippedDraft(d:Draft){
+    if(!active||!d.row.isConnected||d.row.hidden)return false;
+    const {top,bottom,left,right}=draftClip(d.row);
+    return bottom>top&&right>left&&!draftInView(d);
   }
   function parkDraftFocus(){
     group.focus({preventScroll:true});
@@ -1656,21 +1679,31 @@
     const clipped=d.row.getBoundingClientRect().bottom-group.getBoundingClientRect().bottom;
     if(clipped>0)group.scrollTop+=clipped;
   });
-  function guardDraftViewport(){
-    revealEdit=undefined;
+  function syncDraftViewport(){
     if(port)unpinMic();
-    group.classList.toggle('scrolled',group.scrollTop>1);
+    if(!active)return;
+    for(const d of drafts)syncEditorActions(d);
     const owner=deliveryReview?.owner;
     if(owner&&!draftInView(owner))dismissReview();
     const field=shadow.activeElement;
-    if(editing&&editing.input===field&&!draftInView(editing))parkDraftFocus();
+    if(!revealEdit&&editing&&editing.input===field&&!draftInView(editing))parkDraftFocus();
   }
+  function guardDraftViewport(){revealEdit=undefined;syncDraftViewport()}
   for(const region of [group,write])region.addEventListener('scroll',guardDraftViewport,{passive:true});
+  const draftViewportSize=new ResizeObserver(syncDraftViewport);
+  const watchedDraftRows=new Set<HTMLElement>();
+  draftViewportSize.observe(group);draftViewportSize.observe(write);
+  function trackDraftViewport(){
+    const rows=new Set(drafts.map(d=>d.row));
+    for(const row of watchedDraftRows)if(!rows.has(row)){draftViewportSize.unobserve(row);watchedDraftRows.delete(row)}
+    for(const row of rows)if(!watchedDraftRows.has(row)){draftViewportSize.observe(row);watchedDraftRows.add(row)}
+  }
   function focusDraft(d:Draft) {
     d.input.focus({preventScroll:true});
     const rect=d.row.getBoundingClientRect(),area=group.getBoundingClientRect();
     if(rect.top<area.top)group.scrollTop+=rect.top-area.top-3;
     else if(rect.bottom>area.bottom)group.scrollTop+=rect.bottom-area.bottom+3;
+    syncEditorActions(d);
   }
   // Keep the same textarea and its editing state until the undo window ends.
   // Creation order survives deletions, sends and new drafts during that window.
@@ -1897,7 +1930,7 @@
         revealCaret(input);
       }else if(action==='send'){
         e.preventDefault();
-        if(!e.repeat && !send.disabled) void submit(draft);
+        if(!e.repeat) void submit(draft);
       }
     });
     updateControls();size(input);if(!restored)syncMics();
@@ -2644,11 +2677,25 @@
       }
     }else if(review)review.remove();
     if(remove.hidden!==blank)remove.hidden=blank;
-    disabled(d.send,!!lostTail||busy||!!pending||waitingForAnswer||nativeOpen||!!voice||d.input.readOnly||!composer||
-      composerBlocked&&uploadOwner!==d||(!d.input.value.trim()&&!hasFiles(d))||!!d.filesMissing||!!$('.quote-choice',d.row));
+    syncEditorActions(d);
     if(!rows)refreshAdd(available);
   }
+  function sendBlocked(d:Draft){
+    return !!lostTail||busy||!!pending||waitingForAnswer||nativeOpen||!!voice||d.input.readOnly||!composer||
+      composerBlocked&&uploadOwner!==d||(!d.input.value.trim()&&!hasFiles(d))||!!d.filesMissing||!!$('.quote-choice',d.row);
+  }
+  function syncEditorActions(d:Draft){
+    const clipped=clippedDraft(d),frozen=voice?.d===d||pending===d;
+    disabled(d.send,sendBlocked(d)||clipped);
+    disabled($<HTMLButtonElement>('.remove',d.row)!,frozen||clipped);
+    disabled($<HTMLButtonElement>('.attach',d.row)!,d.input.readOnly||clipped);
+    const mic=$<HTMLButtonElement>('.mic',d.row)!;
+    // The normal mic readiness is synchronized with the native composer.
+    disabled(mic,clipped||mic.hasAttribute('data-unavailable'));
+    for(const control of d.row.querySelectorAll<HTMLButtonElement>('.review-original,.check-delivery,.copy-original'))disabled(control,clipped);
+  }
   function updateControls() {
+    trackDraftViewport();
     if(continuation&&!continuation.released&&pending!==continuation.from)endContinuation();
     const locked=busy||!!pending||waitingForAnswer;
     const message=cancelText?t('等待发送按钮','Waiting for Send'):abortUpload?t('上传中','Uploading'):busy ? t('正在回答','Generating')
@@ -2673,7 +2720,7 @@
       const {row,input}=d,wasHidden=row.hidden,hidden=d===echoed;
       const frozen=voice?.d===d||pending===d;
       const readOnly=frozen||!!d.originalOnly;
-      for(const b of row.querySelectorAll<HTMLButtonElement>('.quote button,.quote-choice button,.attach,.draft-file button'))
+      for(const b of row.querySelectorAll<HTMLButtonElement>('.quote button,.quote-choice button,.draft-file button'))
         disabled(b,readOnly);
       if(wasHidden!==hidden)row.hidden=hidden;
       if(row.hasAttribute('data-submitting')!==(d===pending))row.toggleAttribute('data-submitting',d===pending);
@@ -2684,7 +2731,6 @@
       if(input.getAttribute('aria-label')!==name)input.setAttribute('aria-label',name);
       if(input.readOnly!==readOnly)input.readOnly=readOnly;
       const remove=$<HTMLButtonElement>('.remove',row)!;
-      disabled(remove,frozen);
       refreshEditor(d,available,remove);
       if(wasHidden&&!hidden)size(input);
     });
@@ -3172,14 +3218,15 @@
     for(const d of drafts){
       const mic=$<HTMLButtonElement>('.mic',d.row)!;
       mic.hidden=!start||!!voice||!!d.originalOnly||needsReview(d);
-      mic.disabled=!ready||d.input.readOnly;
+      mic.toggleAttribute('data-unavailable',!ready||d.input.readOnly);
+      disabled(mic,mic.hasAttribute('data-unavailable')||clippedDraft(d));
     }
     if(port&&(port.target!==start||port.slot.disabled||port.slot.hidden||!port.slot.isConnected))unpinMic();
   }
   function micSlot(d:Draft){
     const slot=button(['开始听写','Start dictation'],'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4',
       event=>{if(event.isTrusted)pin(true)});
-    slot.hidden=true;slot.classList.add('mic');
+    slot.hidden=true;slot.setAttribute('data-unavailable','');slot.classList.add('mic');
     function pin(focus=false){
       const e=editor(),target=e&&voiceButton(e,'start');
       if(!target||!e||!editable(d)||needsReview(d)||!draftInView(d)||!boundComposer(e)||occupied(e)||nativeQuote(e)||voice||pending||switching)return;
@@ -3842,7 +3889,7 @@
   async function submit(d:Draft) {
     const locked=TurndeckDrafts.lock(d),text=locked.text,e=editor(),from=key;
     if(document.hidden||viewportRepair||lostTail||identity(from)!==account||account==='conflict')return;
-    if(nativeOpen || voice || d.originalOnly || d.input.readOnly || !validReader() || !active || !drafts.includes(d) || !draftInView(d) || (!text.trim()&&!hasFiles(d)) || pending || streaming() || waitingForAnswer || busy || from!==route())return;
+    if(sendBlocked(d)||d.originalOnly||!validReader()||!active||!drafts.includes(d)||!draftInView(d)||streaming()||from!==route())return;
     if(!navigator.onLine) {
       notify(offline);
       return;
@@ -6790,7 +6837,7 @@
     archive.dispose();
     clearInterval(lifetime);
     detachActivity();clearTimeout(noticeClock);closeReader(false);disposed=true;checkRelease();readEpoch++;forgetRemoval();clearTimeout(sendNoticeTimer);
-    clearTimeout(resizeTimer);observer.disconnect();workspaceSize.disconnect();composerSize.disconnect();panelSize.disconnect();writerSize.disconnect();live.abort();cancelAnimationFrame(refreshFrame);host.remove();
+    clearTimeout(resizeTimer);observer.disconnect();workspaceSize.disconnect();composerSize.disconnect();panelSize.disconnect();writerSize.disconnect();draftViewportSize.disconnect();live.abort();cancelAnimationFrame(refreshFrame);host.remove();
   }
   host.addEventListener('turndeck:dispose',dispose,{once:true});
   refresh();
