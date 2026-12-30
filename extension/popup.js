@@ -40,19 +40,14 @@ $('#controls').setAttribute('aria-label',t('全局排版，其他对话下次打
 
 const screens={
   checking:[t('正在连接…','Connecting…')],
-  disconnected:[t('在 ChatGPT 里按问题阅读','Read by question in ChatGPT'),
-    t('已打开 ChatGPT？安装或更新后，请先另存未发内容，再刷新原页面。','Already there? After installing or updating, copy unsent text before refreshing the chat.'),
-    t('打开 ChatGPT','Open ChatGPT')],
-  start:[t('先写下第一问','Start with a question'),
-    t('照常在 ChatGPT 提问，或从侧栏打开已有对话。','Ask in ChatGPT or open an existing conversation.')],
+  disconnected:['','',t('打开 ChatGPT','Open ChatGPT')],
+  start:[''],
   ready:['','',t('进入分栏','Open split view')],
   split:['','',t('返回原对话','Return to chat')],
-  busy:[t('请先完成当前操作','Finish the current action'),
-    t('听写、发送或切换草稿组结束后，再切换视图。','Switch views after dictation, sending or draft recovery finishes.')],
-  blocked:[t('请先回到对话','Return to the chat'),
-    t('关闭网页上打开的菜单或对话框，再试一次。','Close any open navigation or dialog in ChatGPT and try again.')],
-  unavailable:[t('此页暂时无法分栏','Split view unavailable'),
-    t('打开有问答的对话，等页面加载完成。若窗口较小，试着放宽窗口。','Open a conversation and let it finish loading. Try widening a small window.'),retry],
+  leave:['','',t('返回原对话','Return to chat')],
+  busy:[''],
+  blocked:[''],
+  unavailable:['','',retry],
   changed:[t('页面状态已变化','The page has changed'),
     t('重新检查当前对话，再继续操作。','Check the current chat again before continuing.'),retry],
   clearUnknown:[t('无法确认是否已清除','Clear not confirmed'),
@@ -90,7 +85,9 @@ const tell=(id,data)=>chrome.tabs.sendMessage(id,{op:'toolbar',...data},{frameId
 const message=data=>bounded(chrome.runtime.sendMessage(data));
 const paused=()=>prefs.pauseUntil===-1||prefs.pauseUntil>Date.now();
 const local=()=>['split','ready'].includes(snapshot.state);
-const value=key=>snapshot[key]??prefs[key];
+const inReader=()=>snapshot.state==='split';
+const value=key=>inReader()?snapshot[key]??prefs[key]:prefs[key];
+let haveLayout=false;
 
 function show(answer){
   snapshot=answer;
@@ -99,9 +96,9 @@ function show(answer){
   $('h1').textContent=title;
   $('#screen p').textContent=description||'';
   $('#screen p').hidden=!description;
-  $('#controls').hidden=state!=='split';
+
   next.replaceChildren();
-  if(state==='split')next.append(icon('back'));
+  if(state==='split'||state==='leave')next.append(icon('back'));
   if(state==='ready')next.append(icon('split'));
   next.append(state==='ready'&&draftCount>0?
     t('回到分栏 · '+draftCount+' 份未发','Resume split view · '+draftCount+(draftCount===1?' draft':' drafts')):action||'');
@@ -113,9 +110,11 @@ function show(answer){
   document.body.dataset.state=state;
 }
 function renderControls(){
-  if(!local())return;
+  const controls=$('#controls');
+  controls.hidden=!inReader()&&(privateWindow||!haveLayout||snapshot.state==='checking');
+  if(controls.hidden)return;
   for(const radio of all('#controls input'))radio.checked=radio.value===value(radio.name);
-  $('#widthRow').hidden=snapshot.canWide===false;
+  $('#widthRow').hidden=inReader()&&snapshot.canWide===false;
   const size=value('scale');
   $('#smaller').disabled=size<=80;
   $('#larger').disabled=size>=150;
@@ -125,10 +124,10 @@ function renderControls(){
 }
 function layout(){
   const detail=group!==null;
-  const web=snapshot.state==='disconnected'&&(tasks.length||back);
+
   const quiet=paused();
   const save=local()&&snapshot.canSave;
-  const canMore=!privateWindow&&(save||(!quiet&&(local()||tasks.length)));
+  const canMore=!privateWindow&&(save||(!quiet&&(haveLayout||tasks.length)));
   if(pane==='menu'&&!canMore)pane='main';
   const confirm=pane==='confirm';
   $('#home').hidden=detail||confirm;
@@ -142,9 +141,10 @@ function layout(){
   $('#privacy').hidden=!save;
   $('#return').hidden=detail||pane!=='main'||!back;
   $('#return bdi').textContent=back;
-  $('#screen').hidden=!!web||!screens[snapshot.state][0];
-  next.hidden=!!web||!screens[snapshot.state][2];
-  $('#restore').hidden=snapshot.state!=='split'||!snapshot.custom;
+  $('#screen').hidden=!screens[snapshot.state][0];
+  next.hidden=!screens[snapshot.state][2];
+  $('#restore').hidden=$('#controls').hidden||
+    (value('mode')==='single'&&value('width')==='standard'&&value('scale')===100);
   more.hidden=!canMore;
   const privateMode=local()&&snapshot.noStore;
   more.classList.toggle('text',next.hidden);
@@ -185,7 +185,27 @@ async function inspect(){
 async function change(patch){
   if(localBusy||settings.disabled)return renderControls();
   const {state,id,token}=snapshot;
-  if(!local()&&(patch||state!=='disconnected'))return;
+  // Layout belongs to the reader, even before the first conversation.
+  // Never ask a native page to enter split view to save a preference.
+  if(patch&&!inReader()&&!patch.clear&&!('noStore' in patch)){
+    if(privateWindow||!haveLayout||writing)return renderControls();
+    localBusy=writing=true;
+    ++generation;
+    try{
+      const delta=patch.reset?{mode:'single',width:'standard',scale:100}:patch;
+      const saved=await message({op:'preferences',patch:delta});
+      if(!saved)throw Error();
+      prefs={...prefs,...saved};
+      scope(t('全局排版','All chats'));
+    }catch{notice(t('未能确认排版设置','Layout not confirmed'),true)}
+    finally{
+      localBusy=writing=false;
+      renderControls();layout();
+      if(pending){pending=false;void refresh()}
+    }
+    return;
+  }
+  if(!local()&&(patch||!['disconnected','leave'].includes(state)))return;
   const current=++revision;
   const focus=document.activeElement;
   localBusy=true;
@@ -225,7 +245,7 @@ async function change(patch){
     }
   }
 }
-next.onclick=()=>local()||snapshot.state==='disconnected'?change():inspect();
+next.onclick=()=>local()||['disconnected','leave'].includes(snapshot.state)?change():inspect();
 settings.onclick=async()=>{
   const current=++revision;
   next.disabled=settings.disabled=true;
@@ -423,14 +443,14 @@ async function refresh(){
   const current=++generation;
   try{
     const [result,status,allowed]=await Promise.all([
-      activity('list'),message({op:'status'}),
+      activity('list').catch(()=>null),message({op:'status'}).catch(()=>null),
       bounded(desktopEnabled(),900).catch(()=>false)
     ]);
     if(generation!==current)return;
     permission=!!allowed;
-    if(status)prefs={...prefs,...status};
-    update(result);
+    if(status){prefs={...prefs,...status};haveLayout=true}
     renderControls();
+    update(result);
     if(!$('#retry').hidden)notice('');
   }catch{
     if(generation===current){

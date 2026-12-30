@@ -108,13 +108,12 @@ header:not(#home) button:first-child {margin-left:-7px}
 #percent::before {left:0}
 footer:has(>button:not([hidden])) {min-height:38px}
 footer {gap:3px}
-#next {flex:1; font-size:13.5px}
-body[data-state=split] #next {margin-left:-7px; color:var(--sub); flex:none}
+#next {font-size:13.5px; margin-left:-7px; color:var(--sub); flex:none}
 #scope {margin-left:auto; color:var(--muted); font-size:12px; text-align:right}
-body:not([data-state=split]) #next,#clear {
+body:is([data-state=changed],[data-state=clearUnknown],[data-state=failure]) #next,#clear {
   min-height:38px; color:var(--paper); background:var(--ink); font-weight:550;
 }
-body:not([data-state=split]) #next:hover,#clear:enabled:hover {opacity:.85}
+body:is([data-state=changed],[data-state=clearUnknown],[data-state=failure]) #next:hover,#clear:enabled:hover {opacity:.85}
 #more.text {width:auto; flex:1; justify-content:space-between; font-size:13px; margin:5px 0 0 -6px}
 #more.text svg {width:15px; height:15px}
 #menu,#confirm {padding-top:9px}
@@ -163,5 +162,5 @@ body:not([data-state=split]) #next:hover,#clear:enabled:hover {opacity:.85}
   #quiet {flex-wrap:wrap}
   #scope:not(:empty) {display:none}
   footer {flex-wrap:wrap}
-  body[data-state=split] #next {margin-right:auto}
+  #next {margin-right:auto}
 }

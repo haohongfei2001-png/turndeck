@@ -385,6 +385,8 @@ check('site-navigation',async({p,r,d,open,sent,wait})=>{
   });
   await later(p);assert.ok(!await d.isVisible(),'Native modal retains control');
   assert.equal(await p.evaluate(()=>document.activeElement.id),'keep-native');
+  assert.equal(await p.locator('html[data-td-active],[data-td-hidden],[data-td-form]').count(),0,
+    'Hiding the extension must also release all native content');
   await p.locator('#keep-native').click();await d.waitFor();
   assert.equal(await d.inputValue(),'下一问');assert.deepEqual(await sent(),[]);
   assert.deepEqual(await d.evaluate(n=>[n.selectionStart,n.selectionEnd]),[1,2]);

@@ -56,7 +56,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         return [win.document.documentElement.scrollWidth-win.innerWidth,win.document.body.innerText];
       });
       assert.ok(data[0]<=0,'Popup overflows');
-      assert.doesNotMatch(data[1],/正文样本|尚未发送/);
+      assert.doesNotMatch(data[1],/正文样本|尚未发送|另存未发内容|复制重要内容|请先回到对话/);
     };
     async function popup(expected){
       await p.bringToFront();
@@ -70,17 +70,37 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       doc.querySelector(selector).click();
     },selector);
     const dismiss=()=>settings.evaluate(()=>chrome.extension.getViews({type:'popup'})[0]?.close());
+    const dialogs=[];
+    p.on('dialog',async dialog=>{dialogs.push(dialog.type());await dialog.dismiss()});
     await p.goto('about:blank');
     await popup('disconnected');
+    await settings.waitForFunction(()=>chrome.extension.getViews({type:'popup'})[0]?.document.querySelector('#controls')?.offsetHeight);
     const opened=ctx.waitForEvent('page');await click('#next');
     const other=await opened;
     await other.waitForURL('https://chatgpt.com/');await other.close();
     await p.goto('https://chatgpt.com/');
     await root.waitFor({state:'attached'});
-    await popup('start');await dismiss();
+    await native.fill('首页原生草稿');
+    const panel=async percent=>settings.waitForFunction(expected=>{
+      const doc=chrome.extension.getViews({type:'popup'})[0]?.document;
+      return doc?.querySelector('#controls')?.offsetHeight&&doc.querySelector('#percent').textContent===expected&&
+        doc.querySelector('#widthRow').offsetHeight&&!doc.querySelector('#screen').offsetHeight;
+    },percent);
+    await popup('start');await panel('100%');
+    await click('#larger');await panel('110%');await dismiss();
+    assert.equal(await native.innerText(),'首页原生草稿');
+    assert.equal(await p.locator('html[data-td-active]').count(),0);
+    await native.press('End');await native.press('a');
+    assert.equal(await native.innerText(),'首页原生草稿a');
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS · toolbar layout before the first question, native input remains editable');
     await p.goto('https://chatgpt.com/c/td-installed-one');
     await entry.waitFor();
-    await popup('ready');
+    await p.evaluate(()=>{
+      const old=document.createElement('div');old.ariaModal='true';old.hidden=true;document.body.append(old);
+    });
+    await popup('ready');await panel('110%');
+    await click('#restore');await panel('100%');
     await p.evaluate(()=>{history.pushState(null,'','/c/td-installed-two');fixture.loadThread()});
     await click('#next');await state('changed');
     await entry.waitFor();
@@ -89,11 +109,32 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     console.log('PASS · toolbar on other sites, first question, stale popup after navigation');
     await p.reload();await entry.waitFor();
     await p.evaluate(()=>document.body.appendChild(document.createElement('dialog')).showModal());
-    await popup('blocked');await dismiss();
+    await popup('blocked');await panel('100%');await dismiss();
+    assert.equal(await p.locator('dialog:modal').count(),1);
     await p.evaluate(()=>document.querySelector('dialog').remove());
     await native.fill('正文样本');
     await popup('ready');await click('#next');
-    await draft.waitFor();await draft.fill('尚未发送');
+    await draft.waitFor();
+    // Reject the storage call entirely, independently of a per-row quota miss.
+    await worker.evaluate(()=>{
+      const area=chrome.storage.session,read=area.get.bind(area);
+      globalThis.restoreRead=()=>{area.get=read;delete globalThis.restoreRead};
+      area.get=async()=>{throw Error('unavailable test storage')};
+    });
+    try{
+      await draft.fill('写入失败时仍能退出');
+      await root.locator('.draft-state.failed').waitFor();
+      assert.doesNotMatch(await root.locator('.status').innerText(),/复制|Copy/i);
+      await popup('split');await click('#next');await entry.waitFor();
+      assert.equal(await native.innerText(),'正文样本');
+      assert.ok(await native.isEditable());
+      assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    }finally{await worker.evaluate(()=>globalThis.restoreRead())}
+    await popup('ready');await click('#next');await draft.waitFor();
+    assert.equal(await draft.inputValue(),'写入失败时仍能退出');
+    await draft.fill('尚未发送');
+    await root.locator('.draft-state.failed').waitFor({state:'detached'});
+    console.log('PASS · storage failure stays with the draft, native access and re-entry remain available');
     await root.locator('[data-td-add]').click();
     await root.locator('textarea').last().fill('第二稿');
     await root.locator('.turn').first().click();
@@ -103,7 +144,13 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await settings.bringToFront();
     await settings.waitForFunction(async()=>!!(await chrome.runtime.sendMessage({op:'status'}))?.split);
     await p.bringToFront();
-    await popup('split');await click('#next');await entry.waitFor();
+    await p.evaluate(()=>document.body.appendChild(document.createElement('dialog')).showModal());
+    await popup('leave');await click('#next');await entry.waitFor();
+    assert.equal(await p.locator('dialog:modal').count(),1);
+    assert.equal(await p.locator('html[data-td-active]').count(),0);
+    await p.evaluate(()=>document.querySelector('dialog').remove());
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS · return to native under a dialog without closing it or sending');
     assert.equal(await native.innerText(),'正文样本');
     await popup('ready');await click('#next');await draft.waitFor();
     assert.deepEqual(await root.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),['尚未发送','第二稿']);
@@ -182,6 +229,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     await native.fill('移除后原生可写');
     assert.equal(await root.count(),0);
     assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    assert.deepEqual(dialogs,[],'No browser prompt on access, editing or exit');
     console.log('PASS · uninstall only the temporary extension and verify native editing');
   }finally{
     if(ctx)await ctx.close();

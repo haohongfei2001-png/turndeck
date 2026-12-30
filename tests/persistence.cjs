@@ -62,6 +62,16 @@ async function check(ctx,worker,phase){
       await root.locator('.draft-state.failed').waitFor();
       assert.equal(await root.locator('.draft-state.failed').count(),1);
       assert.ok(await includes(a)&&!await includes(b)&&await includes(c));
+      assert.doesNotMatch(await root.locator('.status').innerText(),/复制|Copy/i);
+      assert.match(await drafts.nth(1).getAttribute('aria-description'),/可先复制此稿|can copy this draft/);
+      await require('./enter.cjs').leave(root);
+      const native=page.locator('#prompt-textarea');
+      await native.fill('原生可用');assert.equal(await native.innerText(),'原生可用');
+      await native.fill('');
+      assert.deepEqual(await page.evaluate(()=>fixture.sent),[]);
+      await require('./enter.cjs')(root.locator('.entry'));
+      assert.deepEqual(await values(),[a,long,c]);
+      assert.equal(await root.locator('.draft-state.failed').count(),1);
       const switchTo=async id=>page.evaluate(id=>{
         history.pushState({},'','/c/td-recovery-'+id);
         fixture.loadThread();

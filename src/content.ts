@@ -1100,7 +1100,7 @@
   const unsaved=new WeakMap<string[],Set<string>>();
   function showStorage(d:Draft,failed=false){
     const existing=$('.draft-state',d.row);
-    const text=failed?t('未保存，刷新前请复制此稿','Not saved. Copy this draft before reloading.'):
+    const text=failed?t('未保存 · 刷新或关页后可能丢失','Not saved · Changes may be lost on reload or close'):
       d.pageOnly&&(scope||clearedLease)&&(d.input.value||d.quote!==undefined||hasFiles(d))?
         t('仅本页 · 刷新或关页后不保留','This page only · Lost on reload or close'):'';
     if(!text){
@@ -1315,12 +1315,12 @@
   // A popup cannot follow a SPA navigation, account change or document replacement.
   let ticket:{token:string;revision:number;state:string}|undefined;
   function toolbarState(){
-    if(!host.isConnected||document.hidden||host.hasAttribute('data-covered')||
-        navigationActive()||$('dialog[open],[aria-modal="true"]'))return 'blocked';
+    if(!host.isConnected||document.hidden)return 'blocked';
+    if(host.hasAttribute('data-covered')||navigationActive()||openModal())return active?'leave':'blocked';
     if(!route())return location.pathname==='/'&&editor()?'start':'unavailable';
     if(key!==route()||!account||identity(key)!==account||identifying||!viewReady)return 'unavailable';
     const e=editor();
-    if(pending||voice||switching||e&&dictating(e))return 'busy';
+    if(pending||voice||switching||e&&dictating(e))return active?'leave':'busy';
     if(active)return main===conversation()&&scroller?.isConnected?'split':'unavailable';
     return !entry.hidden&&visible(entry)&&!!conversation()&&collect(conversation()!).length?'ready':'unavailable';
   }
@@ -1340,7 +1340,8 @@
     ticket=undefined;
     const state=toolbarState();
     if(!intent||intent.token!==msg.token||intent.revision!==scopeEpoch||
-       intent.state!==state||state!==msg.from||!['split','ready'].includes(state)){
+       intent.state!==state||state!==msg.from||key!==route()||identity(key)!==account||
+       !(state==='split'||state==='ready'||state==='leave'&&!msg.patch)){
       respond({changed:false});return;
     }
     if(msg.patch){
@@ -1367,7 +1368,7 @@
       },()=>respond({changed:false}));
       return true;
     }
-    if(state==='split')closeReader(true);
+    if(active)closeReader(true);
     else open();
     respond({changed:active===(state==='ready')});
   };
@@ -1407,7 +1408,9 @@
     };
     const fail=()=>{
       report(ids.map((_,i)=>i));
-      if(current())notify(['无法核实本机副本，刷新前请复制重要内容','Local copies unverified. Copy important drafts before reloading.']);
+      // The affected editor already carries its own persistent warning.
+      // Only removal has no editor left where that result can be shown.
+      if(!ids.length&&current()&&active)notify(['未确认本机草稿已移除','Local draft removal not confirmed']);
       return false;
     };
     try {
@@ -1615,7 +1618,7 @@
   function neutralReaderTarget(event:Event){
     if(!active||nativeOpen||host.hasAttribute('data-covered'))return false;
     if(event.target===document.body||event.target===html)
-      return !$('dialog[open],[aria-modal="true"]')&&!nativeMenu();
+      return !openModal()&&!nativeMenu();
     if(event.target!==host)return false;
     const field=event.composedPath()[0];
     return field instanceof HTMLElement&&!field.matches('textarea,input,[contenteditable="true"]');
@@ -1717,7 +1720,7 @@
   };
   function describeRetention(input:HTMLTextAreaElement,privateDraft=false){
     const title=input.parentElement?.querySelector('.draft-state.failed')?
-      t('未保存，刷新前请复制此稿','Not saved. Copy this draft before reloading.'):privateDraft?t('此稿仅保留在本页','This draft stays on this page only'):
+      t('未保存 · 刷新或关页前可先复制此稿','Not saved · You can copy this draft before reloading or closing'):privateDraft?t('此稿仅保留在本页','This draft stays on this page only'):
       scope&&!privateTab&&!persistDrafts?t('已关闭保存，新建或改写的稿件只留本页','Saving off. New or edited drafts stay on this page only.'):
       scope&&!privateTab&&persistDrafts?t('未发稿在此设备保留 7 天，可逐条移除','Unsent drafts stay on this device for 7 days. Remove them individually.')
       :recoverable()?t('草稿仅在当前标签页内保留','Drafts stay in this tab only'):t('草稿仅保留在本页','Drafts stay on this page only');
@@ -2159,7 +2162,7 @@
     if(!active||!box||!main||resuming||viewportRepair||pending||nativeOpen||voice||
        document.hidden||!head?.promptId||head.ambiguous||!head.user.isConnected||!box.isConnected||
        key!==route()||account!==identity(key)||account==='conflict'||main!==conversation()||
-       window.getSelection()?.isCollapsed===false||$('dialog[open],[aria-modal=true]')||!validReader())return;
+       window.getSelection()?.isCollapsed===false||openModal()||!validReader())return;
     const retry=TurndeckComposer.historyRetry(main),normal=historyButton();
     const button=retry||normal;
     if(retry===false||retry&&normal||button!==historyControl||(!button&&origin==='button')||
@@ -2341,7 +2344,7 @@
       if(lostTail&&!pending&&!viewportRepair&&!earlier&&tail?.promptId&&tail.virtualized&&
          tail.user.isConnected&&!tail.ambiguous&&region.scrollTop+region.clientHeight+delta>=region.scrollHeight-suffix-1&&
          (!tailProbe||tailProbe.tail!==tail.promptId||performance.now()>tailProbe.until)&&
-         main===conversation()&&route()===key&&account===identity(key)&&!$('dialog[open],[aria-modal=true]')){
+         main===conversation()&&route()===key&&account===identity(key)&&!openModal()){
         requestBoundary(turns,'end',true);
         if(viewportRepair)tailProbe={tail:tail.promptId,until:performance.now()+1500};
       }
@@ -2447,8 +2450,18 @@
   }
   // The site can take over the whole viewport for navigation. Never
   // dismiss it or put a floating entry above its focus boundary.
+  // The site retains inactive dialogs between visits. Their markup alone
+  // must never veto an action or make the toolbar report a blocked page.
+  function openModal(){
+    return all('dialog[open],[aria-modal=true]').some(node=>{
+      if(node.matches(':modal'))return true;
+      if(node.closest(inactive)||!node.checkVisibility({visibilityProperty:true,opacityProperty:true}))return false;
+      const r=node.getBoundingClientRect();
+      return r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<innerWidth&&r.top<innerHeight;
+    });
+  }
   function navigationActive(m=conversation(),e=editor()){
-    if(m?.closest('[inert]')||e?.closest('[inert]')&&$('dialog[open],[aria-modal=true]'))return true;
+    if(m?.closest('[inert]')||e?.closest('[inert]')&&openModal())return true;
     const dialog=currentElement('#ds-sidebar[aria-modal=true][role=dialog]');
     if(!dialog||dialog.closest(inactive)||getComputedStyle(dialog).visibility!=='visible')return false;
     const rect=dialog.getBoundingClientRect();
@@ -5633,7 +5646,11 @@
         originalOffset=scroller.scrollTop;originalWindow=window.scrollY;
       }
     }
-    if(explicitReturn){void view(false);entry.focus({preventScroll:true})}
+    if(explicitReturn){
+      mayResume=false;
+      void view(false);
+      if(!navigationActive()&&!openModal())entry.focus({preventScroll:true});
+    }
     // Keep the editors alive for undo and re-entry, off the page tree.
     endContinuation();composerBlocked=false;uploadOwner=undefined;
     cancelText?.();cancelText=undefined;abortUpload=undefined;stagedUpload=undefined;cancelUpload.remove();
@@ -5818,12 +5835,14 @@
       const m=conversation();
       const covered=host.hasAttribute('data-covered');
       if(navigationActive(m,e)){
-        host.toggleAttribute('data-covered',true);return;
+        // Yield both halves together. Hiding just our shell leaves the
+        // original questions and composer suppressed behind the sidebar.
+        if(active)suspendReader();
+        entry.hidden=true;
+        if(!covered)host.setAttribute('data-covered','');
+        return;
       }
-      if(covered){
-        host.removeAttribute('data-covered');
-        if(active&&m===main&&scroller?.isConnected)reflowColumns();
-      }
+      if(covered)host.removeAttribute('data-covered');
       // Recording controls must remain accessible until the site finishes.
       if(voice)checkVoice(voice);
       if(!nativeOpen&&!voice&&e&&dictating(e)){mayResume=false;closeReader(false);entry.hidden=true;return}
@@ -5875,7 +5894,7 @@
           const focused=document.activeElement;
           const writing=focused instanceof HTMLElement && (focused.isContentEditable ||
             focused.matches('textarea,input,[role="textbox"]'));
-          if(!writing&&window.getSelection()?.isCollapsed!==false&&(!e||!occupied(e)&&!nativeQuote(e))&&!$('dialog[open],[aria-modal="true"]')){
+          if(!writing&&window.getSelection()?.isCollapsed!==false&&(!e||!occupied(e)&&!nativeQuote(e))&&!openModal()){
             mayResume=false;
             const field=suspendedInput;cancelResumeFocus();
             open({root:m,snapshot});
@@ -6425,7 +6444,7 @@
   function actuallyReading(view:Turn){
     if(archive.showing)return false;
     if(document.hidden||!document.hasFocus()||host.hasAttribute('data-covered')||navigationActive()||
-      $('dialog[open],[aria-modal="true"]')||active&&(narrow&&panelOpen||!continuous()&&!reading(view)||!choices.hidden)||
+      openModal()||active&&(narrow&&panelOpen||!continuous()&&!reading(view)||!choices.hidden)||
       (shadow.activeElement instanceof HTMLTextAreaElement)||document.activeElement?.matches('textarea,input,[contenteditable="true"]'))return false;
     const body=view.assistant||view.answers.at(-1);
     if(!body||!body.isConnected)return false;
@@ -6493,7 +6512,7 @@
     activityClock=window.setTimeout(()=>{activityClock=0;scanActivity()},document.hidden?240:70);
   }
   function checkpoint(){
-    if(voice||switching||navigationActive()||$('dialog[open],[aria-modal="true"]'))return;
+    if(voice||switching||navigationActive()||openModal())return;
     const token=crypto.randomUUID(),epoch=scopeEpoch,split=active;
     const view=turns.find(x=>x.id===selected);
     const prompt=view?.promptId,reply=view?.replyId,question=view?.question;
@@ -6510,7 +6529,7 @@
     const anchor=positions.get(selected);
     const saved=anchor&&{...anchor,anchor:anchor.anchor&&{...anchor.anchor},inner:anchor.inner?.slice()};
     checkpoints.set(token,apply=>{
-      if(epoch!==scopeEpoch||!inScope()||switching||voice||navigationActive()||$('dialog[open],[aria-modal="true"]'))return false;
+      if(epoch!==scopeEpoch||!inScope()||switching||voice||navigationActive()||openModal())return false;
       const target=split&&turns.find(item=>item.promptId===prompt&&item.replyId===reply&&!item.ambiguous);
       if(split&&(!active||!target||target.question!==question||!target.user.isConnected||main!==conversation()))return false;
       if(text&&selection&&draft&&(!drafts.includes(draft)||draft.input!==text||!text.isConnected||
@@ -6585,7 +6604,7 @@
     const item=snapshot.find(q=>q.promptId===msg.prompt&&(q.replyId||'')===msg.reply&&!q.ambiguous);
     if(!item){ok(false);return}
     const state=stateFor(item,item===snapshot.at(-1));
-    const blocked=navigationActive()||!!$('dialog[open],[aria-modal="true"]')||!!voice||switching||!!e&&!!dictating(e);
+    const blocked=navigationActive()||openModal()||!!voice||switching||!!e&&!!dictating(e);
     if(msg.action==='inspect'){
       const title=document.title.replace(/^(ChatGPT|OpenAI)\s*[-·|–—]\s*/i,'').trim();
       // Only the local popup may use the first question as a fallback
