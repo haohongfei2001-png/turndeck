@@ -1,4 +1,4 @@
-// Build first, then node tests/history-replay.cjs [--raw]. Real MV3 storage,
+// Build first, then node tests/history-replay.cjs [--raw] [--visible]. Real MV3 storage,
 // three disposable profiles. Only the synthetic 24-pair tail exists on return.
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
@@ -94,13 +94,62 @@ function report(steps,{events,frames}){
     maxDriftMs:ms(Math.max(...drift)),totalMs:ms(last?.at-start),picks,stable,ok};
 }
 
+// The browser can report DOM wheel deltas at a different scale from the
+// automation command. Calibrate on a plain native scroller, before the chat
+// loads, never from the tested rail or its outcome.
+function wheelScale(samples){
+  const inputs=[84,420,-91.5,-420];
+  assert.equal(samples.length,inputs.length,'Incomplete wheel calibration');
+  const ratio=samples[0].actual/inputs[0];
+  assert.ok(Number.isFinite(ratio)&&ratio>0,'Invalid wheel scale');
+  for(const [i,s] of samples.entries()){
+    assert.equal(s.input,inputs[i]);
+    assert.equal(s.count,1,'Calibration must deliver exactly one event');
+    assert.equal(s.mode,0,'Expected pixel wheel events');
+    assert.ok(Math.abs(s.actual-s.input*ratio)<0.1,'Inconsistent wheel scale');
+    assert.ok(Math.abs(s.moved-s.input)<0.5,'Native control did not scroll the command distance');
+  }
+  return ratio;
+}
+async function calibrateWheel(ctx){
+  const p=await ctx.newPage();
+  const client=await ctx.newCDPSession(p);
+  try{
+    await p.setContent('<div id="rail" style="width:340px;height:700px;overflow:auto"><div style="height:50000px"></div></div>');
+    const info=await p.evaluate(async()=>{
+      if(document.querySelector('#turndeck-root'))throw Error('Calibration must be outside the extension page');
+      const rail=document.getElementById('rail');rail.scrollTop=20000;
+      window.deltas=[];rail.addEventListener('wheel',e=>{
+        if(e.isTrusted)deltas.push({actual:e.deltaY,mode:e.deltaMode});
+      },{passive:true});
+      const times=[];
+      for(let i=0;i<22;i++)times.push(await new Promise(requestAnimationFrame));
+      return {dpr:devicePixelRatio,frameMedian:times.slice(1).map((t,i)=>t-times[i]).sort((a,b)=>a-b)[10]};
+    });
+    const samples=[];
+    for(const input of [84,420,-91.5,-420]){
+      const before=await p.evaluate(()=>{deltas.length=0;return rail.scrollTop});
+      await client.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:160,y:230,deltaX:0,deltaY:input});
+      await p.waitForTimeout(200);
+      const end=await p.evaluate(()=>({top:rail.scrollTop,count:deltas.length,...deltas.at(-1)}));
+      samples.push({input,actual:end.actual,mode:end.mode,count:end.count,moved:end.top-before});
+    }
+    return {...info,samples,ratio:wheelScale(samples)};
+  }finally{await client.detach();await p.close()}
+}
+
 async function run(factor){
   const {launch,install,url,populate,tail,total}=require('./history-archive.cjs');
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-replay-')),errors=[];
   const result={factor,errors};
-  let ctx;
+  const visible=process.argv.includes('--visible');
+  let ctx,scale=1;
   async function open(){
-    ctx=await launch(dir);
+    ctx=await launch(dir,visible);
+    if(visible&&!result.calibration){
+      result.calibration=await calibrateWheel(ctx);
+      scale=result.calibration.ratio;
+    }
     const p=await ctx.newPage();
     p.setDefaultTimeout(7500);p.on('pageerror',e=>errors.push(e.message));
     await p.addInitScript(install,{first:total-tail+1,total,resuming:true});
@@ -112,7 +161,7 @@ async function run(factor){
     return {p,root,nav,draft};
   }
   try{
-    await populate(dir,errors,true);
+    await populate(dir,errors,true,undefined,undefined,visible);
     const {p,nav,draft}=await open();
     await p.waitForFunction(()=>probe.shown>0);
     await draft.fill('旧稿');
@@ -140,7 +189,7 @@ async function run(factor){
     await Promise.all(steps.map(async s=>{
       await new Promise(done=>setTimeout(done,Math.max(0,start+s.at-performance.now())));
       const point={x:view.x,y:s.y};
-      if(s.kind==='wheel')return client.send('Input.dispatchMouseEvent',{...point,type:'mouseWheel',deltaX:0,deltaY:s.dy});
+      if(s.kind==='wheel')return client.send('Input.dispatchMouseEvent',{...point,type:'mouseWheel',deltaX:0,deltaY:s.dy/scale});
       const click={...point,button:'left',clickCount:1};
       await Promise.all(['mousePressed','mouseReleased'].map(type=>client.send('Input.dispatchMouseEvent',{...click,type})));
     }));
@@ -177,5 +226,5 @@ async function main(){
     if(!result.ok)process.exitCode=1;
   }
 }
-module.exports={report};
+module.exports={report,wheelScale};
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});

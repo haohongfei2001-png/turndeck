@@ -218,3 +218,17 @@ test('the saved replay cannot use the next selection to confirm a one-frame answ
   const b=saved.report(steps,state);
   assert.equal(b.inputsOK,false);assert.equal(b.picks[0].lateWheels,1);assert.equal(b.ok,false);
 });
+
+
+test('visible replay only calibrates a uniform measured wheel unit, never its result',()=>{
+  const {wheelScale}=require('./history-replay.cjs');
+  const samples=ratio=>[84,420,-91.5,-420].map(input=>({input,actual:input*ratio,mode:0,moved:input,count:1}));
+  assert.equal(wheelScale(samples(1)),1);
+  assert.equal(wheelScale(samples(2)),2);
+  for(const change of [{actual:-91.4},{count:2},{mode:1},{moved:-85},{actual:NaN}]){
+    const data=samples(2);
+    Object.assign(data[2],change);
+    assert.throws(()=>wheelScale(data));
+  }
+  assert.throws(()=>wheelScale(samples(2).slice(0,3)));
+});

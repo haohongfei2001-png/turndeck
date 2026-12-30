@@ -7,9 +7,9 @@ const ext=path.resolve(__dirname,'../extension'),url='https://chatgpt.com/c/td-a
 const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
   .replace('data-logged-out','').replace('<html lang="zh-CN">','<html lang="zh-CN" data-user-id="td-archive">');
 const total=528,tail=24;
-async function launch(dir){
-  const ctx=await chromium.launchPersistentContext(dir,{
-    channel:'chromium',headless:true,executablePath:require('../scripts/browser-path.cjs')(),
+async function launch(dir,visible=false){
+  const ctx=await require('./test-window.cjs').launch(chromium,dir,{
+    channel:'chromium',headless:!visible,executablePath:require('../scripts/browser-path.cjs')(),
     ignoreDefaultArgs:['--disable-extensions'],args:['--host-resolver-rules=MAP * ~NOTFOUND','--disable-extensions-except='+ext,'--load-extension='+ext],
     locale:'zh-CN',viewport:{width:1360,height:840}
   });
@@ -133,8 +133,8 @@ function centerShort(nav,n,count=total-tail){
     return [probe.clicks.length,at];
   },{n,count});
 }
-async function populate(dir,errors,bookmark=false,draft,long){
-  const ctx=await launch(dir);
+async function populate(dir,errors,bookmark=false,draft,long,visible=false){
+  const ctx=await launch(dir,visible);
   try{
     const settings=await options(ctx);
     assert.equal((await status(settings)).mode,'session');
