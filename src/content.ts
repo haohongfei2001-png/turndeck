@@ -693,7 +693,13 @@
     const guard={id:selected,intent:readingIntent,height,bookmark,lineOffset,until:performance.now()+350,painting:true,
       restored:height===undefined&&turns[rows.get(selected)?.index??-1]?.virtualized};
     settling=guard;
-    requestAnimationFrame(()=>requestAnimationFrame(()=>{guard.painting=false}));
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      // The second callback still runs BEFORE paint. A continuous prepend
+      // can queue its final scroll here, delivered in the next scroll phase.
+      // A new user gesture always invalidates the guard synchronously.
+      if(lineOffset!==undefined&&settling===guard)requestAnimationFrame(()=>{guard.painting=false});
+      else guard.painting=false;
+    }));
   }
   // A shrinking image can clamp the old scroll offset to the new bottom.
   // The scroll event and ResizeObserver may arrive in either order.
@@ -886,7 +892,7 @@
     if(layout&&appliedScroll>=0){
       if(layout.id===selected&&layout.intent===readingIntent&&(layout.painting||performance.now()<layout.until)&&
          (layout.height===undefined
-           ? layout.restored||scroller.scrollTop<1||scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-1
+           ? layout.lineOffset!==undefined||layout.restored||scroller.scrollTop<1||scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-1
            : saved&&layout.height!==scroller.scrollHeight)){
         restorePosition();return;
       }
@@ -2131,6 +2137,9 @@
   function endEarlier(){
     clearTimeout(earlier?.timer);earlier=undefined;
   }
+  function idleEarlier(){
+    endEarlier();cancelHistoryIntent();
+  }
   let lastUp=0,lastRetry=-Infinity;
   function historyBlocked(root:El,button:El|null){
     // A disabled or ambiguous history action must not be bypassed by
@@ -2175,7 +2184,7 @@
     if(motion)motion.remaining+=overrun;
     railIntent=readerIntent=0;
     earlier={head:head.promptId,control:normal||undefined,retry:!!retry,line,motion,started:performance.now(),
-      timer:window.setTimeout(()=>{endEarlier();cancelHistoryIntent()},historyTimeout)};
+      timer:window.setTimeout(idleEarlier,historyTimeout)};
     if(button){
       button.click();
     }else if(origin!=='natural'){
@@ -2340,7 +2349,12 @@
     }
     const now=performance.now(),height=region.clientHeight;
     if(!height)return;
-    const fresh=!lastUp||now-lastUp>180;
+    // Wheel input can queue behind the very frame that delivered the
+    // previous packet. A new packet sourced during that frame belongs
+    // to the same burst, without treating an isolated jump as a fling.
+    const queued=pixel&&historyMotion?.region===region&&wheelAt!==undefined&&wheelAt<=now&&
+      wheelAt>=(historyMotion.wheelAt??Infinity)&&wheelAt-historyMotion.last<180&&now-historyMotion.last<historyTimeout;
+    const fresh=!queued&&(!lastUp||now-lastUp>180);
     lastUp=now;
     if(fresh&&nativeDistance(region)+delta<=Math.min(height*1.05,600)){
       syncHistoryControl();
@@ -2348,16 +2362,13 @@
     }
     if(historyMotion&&historyMotion.region!==region)cancelHistoryIntent();
     const gate=historyMotion?.gate;
-    if(!historyMotion||(!earlier&&(gate?now-gate.started>historyTimeout:now-historyMotion.last>180)))
+    if(!historyMotion||(!earlier&&(gate?now-gate.started>historyTimeout:!queued&&now-historyMotion.last>180)))
       historyMotion={region,last:0,speed:0,remaining:0,covered:0,heads:new Set()};
     const motion=historyMotion,delivery=now-motion.last;
-    // Layout can bunch wheel callbacks together or stretch them apart.
-    // Use a recent monotonic input clock only to estimate the next step.
-    // Delivery time still owns the gesture lifetime and request ordering.
-    const stamp=wheelAt&&wheelAt<=now&&now-wheelAt<180?wheelAt:undefined;
+    const stamp=wheelAt&&wheelAt<=now?wheelAt:undefined;
     const interval=stamp&&motion.wheelAt&&stamp>motion.wheelAt?stamp-motion.wheelAt:delivery;
     motion.wheelAt=stamp;
-    if(motion.last&&delivery<180&&interval<180){
+    if(motion.last&&(queued||delivery<180&&interval<180)){
       const speed=-delta/Math.max(8,interval);
       motion.speed=motion.speed ? .4*motion.speed+.6*speed : speed;
     }else motion.speed=0;
@@ -2379,6 +2390,13 @@
     if(earlier){
       // The triggering gesture owns its first batch. Additional input
       // that reaches an already exhausted boundary is not discarded.
+      // An outstanding page is still owned while the same gesture
+      // continues. A quiet timeout must not turn its next packet into
+      // another request for the same head. Never extend a button gate.
+      if(!earlier.control&&earlier.motion===motion&&turns[0]?.promptId===earlier.head){
+        clearTimeout(earlier.timer);
+        earlier.timer=window.setTimeout(idleEarlier,historyTimeout);
+      }
       earlier.motion=motion;
       motion.heads.add(earlier.head);
       motion.remaining+=Math.max(0,-delta-y);
@@ -2393,12 +2411,11 @@
     // Wait for fresh input, not for the preceding batch to be exhausted.
     const explicit=rail&&turns[0]?.user.closest('[data-virtualized-turns-above=true]');
     const approach=!explicit&&motion.supplied&&distance+delta>=motion.supplied-1?0:ahead;
-    // A first pixel-wheel packet has no timing sample yet. At a declared
-    // virtual boundary reserve one more such packet beyond the normal
-    // lead. This only arms one page, never extra travel or a retry.
+    // Reserve one packet on approach to a virtual boundary. Never count
+    // predicted travel as actual movement or authorize another page.
     const base=Math.min(height*1.05,600);
-    const first=explicit&&!historyControl&&pixel&&fresh?base+Math.min(height,-delta):0;
-    const lead=Math.max(base,Math.min(height*3,Math.max(first,approach)));
+    const packet=rail&&!historyControl&&pixel&&!motion.supplied?base+Math.min(height,-delta):0;
+    const lead=Math.max(base,Math.min(height*3,Math.max(packet,approach)));
     if(rail){
       railIntent=now+350;
       // A later wheel packet can both trigger the next page and cross
@@ -4087,20 +4104,27 @@
         clicked=true;send.click(); // exactly once, only following a manual draft submission
         if(!current())return;
         captureFlight();
-        for(let j=0;j<100;) {
+        // A wake is an observation, not a clock tick. Slow frames must not
+        // strand a hidden draft, and bursts of mutations cannot spend time.
+        let remaining=7500;
+        while(remaining>0) {
+          const observed=performance.now();
+          const liveEcho=busy&&receipt?.echo&&turns.at(-1)?.response==='waiting';
           await new Promise<void>(resolve=>{
             const wake=()=>{
               clearTimeout(timer);
               if(wakeSubmission===wake)wakeSubmission=undefined;
               resolve();
             };
-            const timer=window.setTimeout(wake,75);
+            const timer=window.setTimeout(wake,Math.min(75,remaining));
             wakeSubmission=wake;
             if(receipt?.draft===d)receipt.wake=wake;
           });
           if(!current())return;
+          const elapsed=performance.now()-observed;
           if(!turns.at(-1)?.user.isConnected){
-            schedule();j++;continue;
+            remaining-=elapsed;
+            schedule();continue;
           }
           // A prepended historical question, whitespace-altered code or a
           // local echo without a reply is not confirmation of this send.
@@ -4121,7 +4145,7 @@
           if(files?.length&&delivered?.response==='ready'&&turns.at(-2)?.id===lastId&&!previous.has(delivered.id)
             &&!filesReceived(delivered,d))break;
           // Thinking is not a receipt. Don't time out a live, matched request.
-          if(!busy||!receipt?.echo||delivered?.response!=='waiting')j++;
+          if(!liveEcho&&(!busy||!receipt?.echo||delivered?.response!=='waiting'))remaining-=elapsed;
           if(receipt?.draft===d&&receipt.echo&&delivered&&turns.at(-2)?.id===lastId&&!previous.has(delivered.id)
             &&echoMatches(delivered,d,text)&&d.input.value===text
             &&delivered.response==='ready') {

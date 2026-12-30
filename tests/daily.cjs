@@ -77,12 +77,36 @@ async function daily(p,rounds=24,minutes=0){
         other.focus();other.setSelectionRange(at,end,'backward');
       },{once:true});
     },[at,end]);
+    // The synthetic form is the authority. Preserve evidence before the
+    // transient warning clears, even if a stalled frame never reaches it.
+    await root.evaluate(host=>{
+      const ui=host.shadowRoot,form=document.querySelector('form');
+      fixture.trace={start:performance.now(),edits:0,clicks:0,submits:0,hidden:document.hidden,notices:[]};
+      if(fixture.watching)return;
+      fixture.watching=true;
+      const mark=kind=>{const t=fixture.trace;t[kind]++;t[kind+'Ms']=Math.round(performance.now()-t.start)};
+      form.addEventListener('input',()=>mark('edits'),true);
+      form.addEventListener('click',e=>{if(e.target.closest('button[type=submit],button[data-testid=send-button]'))mark('clicks')},true);
+      form.addEventListener('submit',()=>mark('submits'),true);
+      document.addEventListener('visibilitychange',()=>{if(document.hidden)fixture.trace.hidden=true});
+      const status=ui.querySelector('.status');
+      new MutationObserver(()=>{if(status.textContent)fixture.trace.notices.push(status.textContent)}).observe(status,{childList:true});
+    });
     await field.last().press('Enter');
     if(!early)await field.first().evaluate((n,at)=>{n.focus();n.setSelectionRange(at,at)},at);
     const caret=()=>field.first().evaluate(n=>[n.selectionStart,n.selectionEnd,n.getRootNode().activeElement===n]);
     assert.deepEqual(await caret(),[at,end,true],'Lost the insertion point before typing');
     await p.keyboard.insertText('。');
-    await wait(()=>p.evaluate(()=>fixture.pending),'Missing submission '+q);
+    try{await wait(()=>p.evaluate(()=>fixture.pending),'Missing submission '+q)}
+    catch(error){
+      console.error('SUBMISSION',i+1,JSON.stringify(await root.evaluate(host=>{
+        const ui=host.shadowRoot,t=fixture.trace;
+        return {...t,elapsed:Math.round(performance.now()-t.start),received:fixture.sent.length,
+          pending:fixture.pending,occupied:!!readText(),drafts:ui.querySelectorAll('.draft').length,
+          focus:ui.activeElement===ui.querySelector('textarea'),disabled:[...ui.querySelectorAll('.send')].at(-1)?.disabled};
+      })));
+      throw error;
+    }
     await p.evaluate(()=>fixture.finish());
     await wait(async()=>await field.count()===2,'Did not reconcile '+q);
     questions.push(q);quotes.push(i%4===0?'光在空气中的散射':'');
