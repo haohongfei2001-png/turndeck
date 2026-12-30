@@ -85,6 +85,8 @@ npm run package
 npm run verify -- /absolute/path/to/previous/extension
 ```
 
+Mac 自动化进程下若原生空白页也持续约 200 毫秒一帧，用 `npm run verify:mac -- /absolute/path/to/previous/extension`。它复用本项目的临时启动器，在独立调度下无窗口执行同一个完整复验，不改变时限、用例或浏览器帧率。与原进程结果分列，不抵消慢帧失败，不计作实屏。
+
 可用 `CHROMIUM_PATH` 指定支持加载扩展的 Chromium。Mac 缺 Playwright 浏览器且未指定时查找 Chrome for Testing。完整复验按[执行脚本](scripts/verify.cjs)和[用例登记](scripts/review.cjs)运行，打包后按[清单](scripts/runtime.json)核对字节，在独立配置实开工具栏、设置和网页，停用、启用并移除测试副本。独立套件失败后保留原错误并继续其他套件，构建或输入变化立即停止。任何失败返回非零，不产生通过凭据。
 
 `node scripts/review.cjs` 用 `.local/verification.json` 核实实际执行及源码、测试、运行文件和包。输入变化旧凭据失效。按[账号实测](DEVELOPMENT_CENTER.md#账号实测)另取现场证据。「现场 I编号」写通过、部分或待验及范围，仅本包通过项移出待验清单。当前工具仍解析中心表格，须保留编号、优先级、链接和记录格式。工具演进时只依赖稳定字段，让文案或排版调整不影响无关测试，避免重复登记。

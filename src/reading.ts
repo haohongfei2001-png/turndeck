@@ -39,14 +39,13 @@ namespace TurndeckReading {
     if(group&&end!==y)group.style.translate='0 '+(end-y)+'px';
     const owned=end!==y&&group?.style.translate;
     let closed=false;
-    // For a hidden prefix the scroll event itself proves that the native
-    // boundary was reached. Release the borrowed offset after dispatch,
-    // without waiting two more paints on a throttled tab. A tail probe still
-    // preserves the currently visible group for both frames.
+    // The native event confirms the boundary. Restore after dispatch
+    // for automatic probes in either direction. A user scrolling down
+    // can still need the translated group through the following frame.
     function reached(){
       if(scroll.scrollTop===end){delivered?.();window.setTimeout(restore,0)}
     }
-    if(edge==='start')scroll.addEventListener('scroll',reached,{passive:true});
+    if(edge==='start'||!gesture)scroll.addEventListener('scroll',reached,{passive:true});
     function restore(){
       if(closed)return;
       closed=true;clearTimeout(timer);cancelAnimationFrame(frame);

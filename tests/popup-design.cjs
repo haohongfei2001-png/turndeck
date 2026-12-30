@@ -59,7 +59,20 @@ async function check(browser,locale,colorScheme,reducedMotion,width){
     await ui('[data-group]').waitFor();await bounds();
     assert.equal(await ui('#activity img,[data-ring]').count(),0);
     await click('#larger');assert.equal(await ui('#percent').innerText(),'110%');
-    await click('[value=continuous]');await click('[value=wide]');
+    const selection=()=>ui('.segment').first().evaluate(el=>{
+      const pill=getComputedStyle(el,'::before');
+      return [new DOMMatrix(pill.transform).m41,parseFloat(pill.width),pill.transitionDuration];
+    });
+    const [left,step,duration]=await selection();
+    assert.equal(left,0);assert.equal(duration,reducedMotion==='reduce'?'0s':'0.22s');
+    await click('[value=continuous]');
+    await page.waitForFunction(()=>document.querySelector('[value=continuous]').checked);
+    await ui('.segment').first().evaluate(async el=>{
+      getComputedStyle(el,'::before').transform;
+      await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{})));
+    });
+    assert.ok(Math.abs((await selection())[0]-step)<1);
+    await click('[value=wide]');
     await click('#restore');assert.equal(await ui('#percent').innerText(),'100%');
     await click('#more');await bounds();
     await click('#noStore');assert(await ui('#noStore').isChecked());

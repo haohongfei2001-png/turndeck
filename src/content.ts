@@ -4743,7 +4743,7 @@
   // The virtualizer can supply a provisional suffix before the saved pair,
   // and then an empty box before the answer. Publish selection and text in
   // one layout. A missing prefix must never block a readable fallback.
-  type ReadingWait={box:El;until:number;timer:number;layout?:ResizeObserver;heads:Set<string>;delivered?:number};
+  type ReadingWait={box:El;until:number;timer:number;layout?:ResizeObserver;heads:Set<string>;delivered?:()=>void};
   let resuming:ReadingWait|undefined;
   function publishReading(){
     if(!resuming)return;
@@ -4769,14 +4769,7 @@
     const grace=180;
     const finish=()=>{
       if(resuming!==wait)return;
-      // A delayed scroll dispatch can leave almost no time for the site's
-      // first response. Share the existing layout allowance with that one
-      // confirmed delivery. Neither further scrolls nor pages reset it.
       const now=performance.now(),end=wait.until+grace;
-      if(pendingTarget&&'bookmark' in pendingTarget&&wait.delivered!==undefined){
-        const remaining=Math.min(end,wait.delivered+grace)-now;
-        if(remaining>0){wait.timer=window.setTimeout(finish,remaining);return}
-      }
       if(refreshFrame&&!viewportRepair){cancelAnimationFrame(refreshFrame);refresh()}
       if(resuming!==wait)return;
       if(!pendingTarget&&!viewportRepair&&active){
@@ -4798,6 +4791,16 @@
     const limit=main?.hasAttribute('data-app-shell-main-surface')?1500:220;
     const wait:ReadingWait=resuming={box,until:performance.now()+limit,timer:window.setTimeout(finish,limit),
       heads:new Set([turns[0].promptId??''])};
+    // Arm the existing one-shot allowance at native scroll delivery.
+    // If both timers run late, an earlier site response must run before
+    // the fallback. Testing the clock in the old timer loses that order.
+    wait.delivered=()=>{
+      wait.delivered=undefined;
+      const now=performance.now(),remaining=wait.until-now;
+      if(remaining>=grace||remaining<=-grace)return;
+      clearTimeout(wait.timer);
+      wait.timer=window.setTimeout(finish,Math.min(grace,remaining+grace));
+    };
   }
   function advancePrefix(){
     const wait=resuming,head=turns[0];
@@ -4812,8 +4815,12 @@
   function startPrefix(){
     const wait=resuming;
     if(!wait||pending||viewportRepair||below(turns))return;
-    if(main?.hasAttribute('data-app-shell-main-surface'))afterPrefixLayout(wait,turns[0]);
-    else requestBoundary(turns,'start',false,()=>{if(resuming===wait)wait.delivered??=performance.now()});
+    if(main?.hasAttribute('data-app-shell-main-surface')){
+      // Opening already measured the viewport. Let same-task native
+      // end-follow settle, without spending a frame waiting for a resize.
+      const head=turns[0];
+      window.setTimeout(()=>probePrefix(wait,head),0);
+    }else probePrefix(wait,turns[0]);
   }
   function afterPrefixLayout(wait:NonNullable<typeof resuming>,head:Turn){
     // A native resize callback may still be pinning the previous offset.
@@ -4824,16 +4831,17 @@
       observer.disconnect();
       // Run after the host's own resize delivery. A later page must still
       // have the same head and belong to this uninterrupted restoration.
-      window.setTimeout(()=>{
-        if(resuming!==wait||!pendingTarget||!('bookmark' in pendingTarget)||pending||viewportRepair||
-           !active||key!==route()||!validReader()||head.promptId!==turns[0]?.promptId||
-           !head.user.isConnected||below(turns)||performance.now()>=wait.until)return;
-        requestBoundary(turns,'start');
-      },0);
+      window.setTimeout(()=>probePrefix(wait,head),0);
     });
     // Non-selected native groups may be display:none. The viewport itself
     // still has a layout box when the app shell finishes placing that page.
     observer.observe(wait.box);
+  }
+  function probePrefix(wait:ReadingWait,head:Turn){
+    if(resuming!==wait||!pendingTarget||!('bookmark' in pendingTarget)||pending||viewportRepair||
+       !active||key!==route()||!validReader()||head.promptId!==turns[0]?.promptId||
+       !head.user.isConnected||below(turns)||performance.now()>=wait.until)return;
+    requestBoundary(turns,'start',false,()=>{if(resuming===wait)wait.delivered?.()});
   }
   function publishWhenReady(){
     const wait=resuming;
@@ -5742,7 +5750,8 @@
       // A rail probe only borrowed the offset. Its own restoration is
       // not a transcript update. Replay a refresh that had to stop for
       // the repair, including a page mounted inside the scroll handler.
-      if(!page||!reached||refreshDuringRepair||earlier!==page||page.motion!==historyMotion||
+      if(!gesture&&edge==='end')settleViewport();
+      else if(!page||!reached||refreshDuringRepair||earlier!==page||page.motion!==historyMotion||
          page.touched||busy||pending||resuming||document.hidden)schedule();
     },edge,continuous(),gesture,()=>{reached=true;delivered?.()});
   }
@@ -5955,9 +5964,14 @@
         // During a pending click do not reconcile the historic prefix as
         // a rejection. Wait for the matching prompt or submission timeout.
         if(pending)return;
-        // No proof of a new destination. Leave the native view available
-        // rather than presenting a shorter list as the end of the chat.
-        suspendReader();entry.hidden=true;return;
+        // A proven prefix still owns its current answer and draft. Keep
+        // the missing tail identity as the submission barrier. A changed
+        // pair or branch must not inherit the old selection.
+        const kept=next.find(t=>t.id===selected);
+        if(!kept?.replyId||!overlappingRange(next)){
+          suspendReader();entry.hidden=true;return;
+        }
+        browsingHistory=true;
       }
       const touched=earlier?.touched;
       const loadedPage=settleEarlier(next),historyLine=loadedPage?.page.line;
@@ -6062,20 +6076,23 @@
     } catch {closeReader(false);entry.hidden=true}
     finally {checkRelease()}
   }
-  let settlingPrefix=false;
+  // Reconcile a virtual boundary before paint. Waiting for a second
+  // frame after scroll delivery can leave the rail and the body on
+  // different pages. Coalesce mutations and never interrupt a live probe.
+  let settlingViewport=false;
+  function settleViewport(){
+    if(settlingViewport||disposed)return;
+    settlingViewport=true;
+    queueMicrotask(()=>{
+      settlingViewport=false;
+      if(viewportRepair||disposed||!active)return;
+      cancelAnimationFrame(refreshFrame);refresh();
+    });
+  }
   function schedule(){
-    if(resuming&&!viewportRepair&&!disposed){
-      // Only during a pending restoration, consume a newly mounted page
-      // before the next paint. Ordinary streaming still uses one frame.
-      if(!settlingPrefix){
-        settlingPrefix=true;
-        queueMicrotask(()=>{
-          settlingPrefix=false;
-          if(!resuming||viewportRepair||disposed)return;
-          cancelAnimationFrame(refreshFrame);refresh();
-        });
-      }
-      return;
+    if(active&&!viewportRepair&&!disposed){
+      const tail=turns.at(-1);
+      if(resuming||tail?.virtualized&&!tail.user.isConnected){settleViewport();return}
     }
     if(document.hidden&&!disposed)scheduleActivity();
     if(!refreshFrame&&!disposed)refreshFrame=requestAnimationFrame(refresh);
@@ -6205,6 +6222,10 @@
           (record.oldValue||'')+';'+(host.getAttribute('style')||'')))schedule();
         continue;
       }
+      // The bookmarked body can be unhidden without inserting any nodes.
+      // Resolve that layout now, before ResizeObserver and the next paint.
+      if(resuming&&!pendingTarget&&(attr==='hidden'||attr==='aria-hidden')&&
+         node.closest('[data-td-answer]'))schedule();
       if(press)inspectPress(press,node,record,records);
       if(keyPress)inspectPress(keyPress,node,record,records);
       if(active&&(record.type==='characterData'||attr==='hidden'||attr==='aria-hidden')&&

@@ -8,6 +8,7 @@
     "test:center": "node --test tests/center.test.cjs",
     "build": "node scripts/center.cjs && tsc -p .",
     "verify": "node scripts/verify.cjs",
+    "verify:mac": "/bin/zsh scripts/perf-mac.zsh --verify",
     "test": "npm run build && node tests/browser.cjs && node tests/integration.cjs",
     "test:site": "npm run build && node tests/site.cjs",
     "test:integration": "npm run build && node tests/integration.cjs",

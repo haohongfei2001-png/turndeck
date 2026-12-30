@@ -289,7 +289,7 @@ module.exports=check=>{
   });
   // Restore a saved line even if the shell initially mounts only its suffix.
   // A real choice or a replacement answer must beat an old bookmark.
-  for(const mode of ['returned','layout','layout-busy','choice','version','absent','staged','stalled','reset'])check('I157-virtual-prefix-'+mode,async({p,r,open,entry,sent})=>{
+  for(const mode of ['returned','layout','layout-busy','deadline','choice','version','absent','staged','stalled','reset'])check('I157-virtual-prefix-'+mode,async({p,r,open,entry,sent})=>{
     await open();
     const cards=r.locator('.turn'),scroll=p.locator('#scroll');
     await cards.first().click();
@@ -305,7 +305,7 @@ module.exports=check=>{
       // Some builds represent the gap with padding and report a zero margin.
       list.style.paddingTop='1200px';list.append(...groups.slice(1));host.scrollTop=1510;
       if(mode==='staged'||mode==='stalled')document.querySelector('main').dataset.appShellMainSurface='';
-      if(mode==='layout-busy'){
+      if(mode==='layout-busy'||mode==='deadline'){
         // Hold the opening frame before native scroll dispatch. Keep the
         // same 90 ms page, 70 ms layout and deadline as the ordinary case.
         const busy=new MutationObserver(()=>{
@@ -387,7 +387,15 @@ module.exports=check=>{
           window.released=!host.hasAttribute('data-td-resuming');
           setTimeout(prependFirst,90);
         }
-        if(mode==='returned'||mode==='layout'||mode==='layout-busy'||mode==='version'||mode==='reset')setTimeout(prependFirst,90);
+        if(mode==='deadline'){
+          // Delivery came late. The page's 90 ms response and the fallback
+          // will both be runnable after one more occupied main-thread task.
+          setTimeout(()=>{
+            const until=performance.now()+200;
+            while(performance.now()<until){}
+          },0);
+        }
+        if(['returned','layout','layout-busy','deadline','version','reset'].includes(mode))setTimeout(prependFirst,90);
       });
     },{once:true}),mode);
     await p.reload();await require('./enter.cjs')(entry);
@@ -401,7 +409,7 @@ module.exports=check=>{
       assert.equal(await cards.count(),3);
       assert.ok(frames.every(([question,reply])=>question==='turn-5'&&reply==='turn-6'));
       assert.equal(await cards.last().getAttribute('aria-current'),'true');
-    }else if(mode==='returned'||mode==='layout'||mode==='layout-busy'||mode==='staged'||mode==='reset'){
+    }else if(mode==='returned'||mode==='layout'||mode==='layout-busy'||mode==='deadline'||mode==='staged'||mode==='reset'){
       assert.equal(await cards.count(),paged?4:3);
       assert.equal(await cards.first().getAttribute('aria-current'),'true');
       assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-310)<2);
@@ -421,7 +429,7 @@ module.exports=check=>{
     assert.deepEqual(await sent(),[]);
     assert.ok(await p.evaluate(()=>[...document.querySelectorAll('[data-virtualized-turn]')].every(g=>!g.style.translate)));
   });
-  for(const mode of ['returned','batch','absent'])check('I157-virtual-tail-'+mode,async({p,r,d,open,sent})=>{
+  for(const mode of ['returned','batch','absent'])check('I157-virtual-tail-'+mode,async({p,r,d,open,sent,wait})=>{
     await open();await r.locator('.turn').first().click();await d.fill('未发');
     await p.evaluate(()=>{
       const nodes=[...list.children];
@@ -448,11 +456,34 @@ module.exports=check=>{
     await p.waitForTimeout(420);
     assert.deepEqual(await p.evaluate(()=>[fixture.attempts,fixture.shift,fixture.groups[0].style.translate]),[1,0,'']);
     if(mode==='absent'){
-      assert.ok(await d.isHidden());await p.evaluate(()=>list.append(fixture.groups[2]));
+      // The selected pair still exists. A missing destination should
+      // disable submission without closing either column or stealing focus.
+      assert.ok(await d.isVisible()&&await d.isEditable());
+      assert.ok(await d.evaluate(n=>n.getRootNode().activeElement===n));
+      assert.equal(await r.locator('.turn:visible').count(),2);
+      assert.equal(await r.locator('.turn').first().getAttribute('aria-current'),'true');
+      assert.ok(await r.locator('.send').isDisabled());
+      await d.press('Enter');await d.press('End');await d.press('x');
+      assert.equal(await d.inputValue(),'未发x');assert.deepEqual(await sent(),[]);
+      assert.ok(Math.abs(await p.locator('#scroll').evaluate(el=>el.scrollTop)-310)<2);
+      // Evict a second batch and restore only the intermediate tail.
+      // Neither that older answer nor a layout refresh authorizes sending.
+      await p.evaluate(()=>fixture.groups[1].remove());await frame(p);
+      assert.equal(await r.locator('.turn:visible').count(),1);
+      await p.evaluate(()=>list.append(fixture.groups[1]));await frame(p);
+      assert.equal(await r.locator('.turn:visible').count(),2);
+      assert.ok(await r.locator('.send').isDisabled());
+      await d.press('Enter');assert.deepEqual(await sent(),[]);
+      await p.evaluate(()=>list.append(fixture.groups[2]));
+      await r.locator('.send:enabled').waitFor();
+      assert.equal(await d.inputValue(),'未发x');assert.deepEqual(await sent(),[]);
     }
-    await d.waitFor();assert.equal(await d.inputValue(),'未发');assert.deepEqual(await sent(),[]);
+    await d.waitFor();assert.equal(await d.inputValue(),mode==='absent'?'未发x':'未发');assert.deepEqual(await sent(),[]);
     assert.equal(await r.locator('.turn:visible').count(),3);assert.equal(await r.locator('.turn').first().getAttribute('aria-current'),'true');
     assert.ok(Math.abs(await p.locator('#scroll').evaluate(el=>el.scrollTop)-310)<2);
+    if(mode==='absent'){
+      await d.press('Enter');await wait(()=>fixture.pending);assert.deepEqual(await sent(),['未发x']);
+    }
   });
   check('I157-virtual-range',async({p,r,d,open,sent,wait})=>{
     await open();await d.fill('明确末轮才能发');

@@ -87,6 +87,17 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         doc.querySelector('#widthRow').offsetHeight&&!doc.querySelector('#screen').offsetHeight;
     },percent);
     await popup('start');await panel('100%');
+    // Extension pages can inherit a different browser body font than the
+    // identical HTML opened as a file. Check the actual toolbar document.
+    const metrics=await settings.evaluate(()=>{
+      const w=chrome.extension.getViews({type:'popup'})[0],doc=w.document;
+      const labels=[...doc.querySelectorAll('#controls .row>span')].map(el=>w.getComputedStyle(el).fontSize);
+      const group=doc.querySelector('.segment'),pill=w.getComputedStyle(group,'::before');
+      const stepWidths=[...doc.querySelectorAll('.steps button')].map(b=>b.offsetWidth);
+      return [w.innerWidth,labels,group.offsetWidth,group.offsetHeight,pill.width,pill.height,stepWidths];
+    });
+    assert.deepEqual(metrics,[368,['14px','14px','14px'],188,34,'91px','28px',[52,84,52]]);
+    console.log('PASS · installed popup typography, selector size and selection indicator');
     await click('#larger');await panel('110%');await dismiss();
     assert.equal(await native.innerText(),'首页原生草稿');
     assert.equal(await p.locator('html[data-td-active]').count(),0);
