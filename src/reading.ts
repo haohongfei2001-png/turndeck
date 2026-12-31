@@ -85,14 +85,14 @@ namespace TurndeckReading {
     // The native event confirms the boundary. Restore after dispatch
     // for automatic probes in either direction. A user scrolling down
     // can still need the translated group through the following frame.
-    function reached(){
-      if(scroll.scrollTop===end){delivered?.();window.setTimeout(restore,0)}
+    function reached(event:Event){
+      if(event.target===scroll&&scroll.scrollTop===end){delivered?.();window.setTimeout(restore,0)}
     }
-    if(edge==='start'||!gesture)scroll.addEventListener('scroll',reached,{passive:true});
+    if(edge==='start'||!gesture)scroll.addEventListener('scroll',reached,{capture:true,passive:true});
     function restore(){
       if(closed)return;
       closed=true;clearTimeout(timer);cancelAnimationFrame(frame);
-      scroll.removeEventListener('scroll',reached);
+      scroll.removeEventListener('scroll',reached,true);
       if(owned&&group&&group.style.translate===owned)group.style.removeProperty('translate');
       if(range)scroll.removeAttribute('data-td-range');
       if(end!==y&&scroll.scrollTop===end)scroll.scrollTop=y;

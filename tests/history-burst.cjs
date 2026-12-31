@@ -1,4 +1,4 @@
-// Build first, then node tests/history-burst.cjs [--raw] [--fast-site] [--initial=60] [--visible].
+// Build first, then node tests/history-burst.cjs [--raw] [--fast-site] [--initial=60] [--visible] [--from-open].
 // Disposable Chromium profile, synthetic chat only. Two matching animation
 // frames establish readable layout, not physical screen presentation.
 'use strict';
@@ -11,6 +11,7 @@ const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
 const initial=Number(process.argv.find(a=>a.startsWith('--initial='))?.slice(10)??24);
 assert.ok(Number.isSafeInteger(initial)&&initial>=24&&initial<120);
 const config={total:120,initial,batch:12,delay:process.argv.includes('--fast-site')?30:80,period:92,clickPeriod:120,observe:1500};
+if(process.argv.includes('--from-open'))config.fromOpen=true;
 const raw=process.argv.includes('--raw');
 const {install,calibrateTargets,matchInputs,confirmed,hit,calibrateWheel}=require('./history-pace.cjs');
 // Record distances and exact hit points once on the fully mounted rail.
@@ -85,6 +86,7 @@ function report(prepared,factor,steps,state){
   const row={prepared,factor,plannedMs:ms(end.at),inputsMs:sources.length?ms(Math.max(...sources)-start):null,
     upwardMs:ms(stop.at),actualUpwardMs:upward.length?ms(Math.max(...upward)-start):null,events:events.length,...diagnostics,slow,
     batches:pages.length,overlap,peakMissing,late,firstAtEnd:frames.at(-1)?.ready,
+    beforeInput:pages.filter(page=>page.mount<start).length,firstRequestMs:pages.length?ms(pages[0].request-start):null,
     stopToSupplyMs:reached?ms(Math.max(0,reached.at-start-stop.at)):null,
     lastClickToReadableMs:last.readableMs,recoveryMs:restored?ms(restored.at-due):null,
     totalMs:restored?ms(restored.at-start):null,observedMs:ms(frames.at(-1).at-start),

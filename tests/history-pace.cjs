@@ -7,7 +7,7 @@ const ext=path.resolve(__dirname,'../extension');
 const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
   .replace('data-logged-out','').replace('<html lang="zh-CN">','<html lang="zh-CN" data-user-id="td-pace">');
 const config={total:process.argv.includes('--long')?504:120,initial:24,batch:12,delay:80,period:92,clickPeriod:120,clickCadence:process.argv.includes('--click-cadence')};
-function install({total,initial,batch,delay}){
+function install({total,initial,batch,delay,fromOpen=false}){
   document.addEventListener('DOMContentLoaded',()=>{
     const list=document.querySelector('#thread-list'),host=document.querySelector('#scroll'),older=[];
     list.replaceChildren();
@@ -20,9 +20,12 @@ function install({total,initial,batch,delay}){
     list.append(...older.splice(-initial));
     list.dataset.virtualizedTurnsAbove=String(!!older.length);
     const state=window.pace={events:[],pages:[],frames:[],overlap:0};
+    // The default host ignores all requests until the trace starts.
+    // The app shell can supply history as soon as the reader opens.
+    if(fromOpen)document.querySelector('main').dataset.appShellMainSurface='';
     let loading=false;
     host.addEventListener('scroll',()=>{
-      if(!state.armed||host.scrollTop>0||!older.length)return;
+      if(!state.armed&&!fromOpen||host.scrollTop>0||!older.length)return;
       if(loading){state.overlap++;return}
       const page={request:performance.now()};state.pages.push(page);loading=true;
       setTimeout(()=>{

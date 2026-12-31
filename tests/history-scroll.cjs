@@ -346,6 +346,125 @@ module.exports=check=>{
     }
     assert.equal(await d.inputValue(),'保留草稿');assert.deepEqual(await sent(),[]);
   });
+  for(const kind of ['repick','reverse','between','held'])check('I157-history-reorder-'+kind,async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      list.replaceChildren();
+      for(let n=1;n<=40;n++){append('user','问题 '+n);append('assistant','回答 '+n)}
+    },{once:true}));
+    await open();
+    const nav=r.locator('nav'),client=await p.context().newCDPSession(p);
+    await d.fill('保留草稿');
+    await nav.evaluate(n=>n.scrollTop=39);await frame(p);
+    const base=await p.evaluate(()=>Date.now()/1000-.05);
+    const {x,y}=await nav.boundingBox();
+    const move=(dy,ms)=>client.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:x+100,y:y+110,
+      deltaX:0,deltaY:dy,timestamp:base+ms/1000});
+    const hit=async()=>{
+      const point=await nav.evaluate(n=>{
+        const edge=n.getBoundingClientRect().top;
+        const b=[...n.querySelectorAll('.turn')].find(b=>b.getBoundingClientRect().top>edge+50);
+        const r=b.getBoundingClientRect();
+        return {x:r.right-25,y:r.top+r.height/2,q:b.innerText};
+      });
+      await p.mouse.move(point.x,point.y);
+      return point.q;
+    };
+    let chosen=await hit();await p.mouse.down();await p.mouse.up();
+    const t=await p.evaluate(()=>Date.now()/1000);
+    await move(162,(t-base)*1000);await frame(p);
+    assert.equal(await nav.evaluate(n=>n.scrollTop),201);
+    if(kind!=='reverse'){
+      chosen=await hit();await p.mouse.down();
+      if(kind!=='held')await p.mouse.up();
+    }
+    if(kind==='reverse'||kind==='between'){
+      await move(kind==='reverse'?-54:162,(t-base)*1000+18);await frame(p);
+    }
+    await move(-162,0);await frame(p);
+    if(kind==='held'){
+      assert.equal(await nav.evaluate(n=>n.scrollTop),201);
+      await p.mouse.up();await frame(p);
+    }
+    const expected=kind==='reverse'?108:kind==='between'?324:162;
+    assert.equal(await nav.evaluate(n=>n.scrollTop),expected,'Arrival order changed the final displacement');
+    assert.equal(await nav.locator('.turn[aria-current=true]').innerText(),chosen);
+    assert.equal(await p.locator('[data-td-answer] .markdown').innerText(),chosen.replace('问题','回答'));
+    assert.equal(await d.inputValue(),'保留草稿');assert.deepEqual(await sent(),[]);
+  });
+  for(const mode of ['ready','limited','repick','inflight','resume','shell'])check('I157-history-reserve-'+mode,async({p,r,d,open,sent})=>{
+    await p.addInitScript(require('./history-pace.cjs').install,{total:120,initial:24,batch:12,delay:100,fromOpen:mode==='shell'});
+    await open();
+    const nav=r.locator('nav'),cards=nav.locator('.turn');
+    const position=()=>cards.last().evaluate(b=>b.getBoundingClientRect().top);
+    if(mode!=='shell'){
+      await cards.last().click();await d.fill('保留草稿');
+      await r.locator('.more').click();await r.locator('.collapse-action').click();
+      await p.evaluate(limited=>{
+        if(limited)document.querySelector('main').dataset.rateLimited='true';
+        pace.armed=true;
+      },mode==='limited');
+      await r.locator('.restore').click();
+    }
+    const y=await position();
+    if(mode==='repick'||mode==='resume'){
+      await cards.nth(22).click();
+      if(mode==='resume'){
+        const b=await nav.boundingBox();
+        await p.mouse.move(b.x+110,b.y+120);
+      }
+    }
+    if(mode==='inflight'){
+      const b=await nav.boundingBox();
+      await p.mouse.move(b.x+110,b.y+120);await p.mouse.wheel(0,-120);
+    }
+    await p.waitForTimeout(470);
+    const count=mode==='limited'?0:mode==='repick'||mode==='inflight'?1:3;
+    assert.deepEqual(await p.evaluate(()=>[pace.pages.length,pace.overlap]),[count,0]);
+    assert.equal(await cards.count(),24+count*12);
+    assert.ok(Math.abs(await position()-y-(mode==='inflight'?120:0))<1,'Preparation displaced an existing question');
+    if(mode!=='shell'){
+      const n=mode==='repick'||mode==='resume'?119:120;
+      assert.equal(await nav.locator('.turn[aria-current=true]').innerText(),'问题 '+n);
+      assert.equal(await p.locator('[data-td-answer] .markdown').innerText(),'回答 '+n);
+      assert.equal(await d.inputValue(),'保留草稿');
+    }
+    assert.deepEqual(await sent(),[]);
+  });
+  check('I157-history-undelivered-boundary',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      list.replaceChildren();
+      for(let i=0;i<24;i++){
+        const g=document.createElement('div');g.dataset.virtualizedTurn='';
+        append('user','问题 '+i);append('assistant','回答 '+i+(i===23?'。长文'.repeat(1800):''));
+        g.append(list.children[list.children.length-2],list.lastElementChild);
+        list.append(g);
+      }
+      list.dataset.virtualizedTurnsAbove='true';
+    },{once:true}));
+    await open();
+    const nav=r.locator('nav'),host=p.locator('#scroll');
+    await nav.locator('.turn').last().click();await d.fill('保留草稿');
+    await host.evaluate(el=>el.scrollTop=350);await frame(p);
+    const y=await host.evaluate(el=>{
+      const start=el.scrollTop;
+      fixture.requests=0;
+      el.addEventListener('scroll',()=>{if(!el.scrollTop){fixture.requests++;el.scrollTop=start}});
+      window.addEventListener('wheel',()=>{
+        fixture.probed=el.scrollTop===0;el.scrollTop=start;
+      },{once:true,passive:true});
+      return start;
+    });
+    assert.ok(y>0);
+    await up(p,nav);await frame(p);await frame(p);
+    assert.equal(await p.evaluate(()=>fixture.probed),true);
+    assert.equal(await p.evaluate(()=>fixture.requests),0);
+    await up(p,nav);await frame(p);await frame(p);
+    assert.equal(await p.evaluate(()=>fixture.requests),1,'An undelivered probe blocked a new gesture');
+    await up(p,nav);await frame(p);
+    assert.equal(await p.evaluate(()=>fixture.requests),1,'Repeated a delivered request');
+    assert.equal(await host.evaluate(el=>el.scrollTop),y);
+    assert.equal(await d.inputValue(),'保留草稿');assert.deepEqual(await sent(),[]);
+  });
   check('I157-history-wheel-during-press',async({p,r,d,open,sent})=>{
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
       list.replaceChildren();
@@ -822,7 +941,7 @@ module.exports=check=>{
     assert.deepEqual(await p.evaluate(()=>fixture.quote),['光穿过大气的距离','message-4']);
     assert.equal(await d.first().inputValue(),'保留');
   });
-  for(const mode of ['burst','held','held-wheel','held-dual','held-late','held-idle','held-edit','held-rate','held-replace','short','flick','flick-press','throw','throw-end','flick-reverse','reverse','leave','edit','horizontal','first','opening','runway','carry','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
+  for(const mode of ['burst','held','held-wheel','held-dual','held-late','held-idle','held-edit','held-rate','held-replace','short','flick','flick-press','throw','throw-end','flick-reverse','reverse','leave','edit','horizontal','first','opening','runway','carry','cross','reorder','reorder-up','reorder-up-pick','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
     const flick=mode.startsWith('flick');
     const initial=mode==='short'||flick?2:mode==='runway'?90:45,reader=mode.startsWith('reader');
     const several=['burst','held','held-wheel','held-dual','held-late','short','flick','throw','reader'].includes(mode),exact=mode==='reader-exact';
@@ -870,7 +989,7 @@ module.exports=check=>{
     await (reader?cards.first():cards.last()).click();await d.fill('翻阅不影响编辑');
     if(reader)await frame(p);
     const region=reader?p.locator('#scroll'):nav;
-    if(flick||mode.startsWith('throw')||mode==='carry'||mode==='runway')await p.evaluate(()=>document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true');
+    if(flick||mode.startsWith('throw')||mode==='carry'||mode==='runway'||mode.startsWith('reorder-up'))await p.evaluate(()=>document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true');
     if(mode==='runway')await region.evaluate(n=>n.scrollTop=n.clientHeight*4.4);
     else if(mode==='first'||mode==='opening')await region.evaluate((n,opening)=>{
       document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true';
@@ -884,6 +1003,54 @@ module.exports=check=>{
       const groups=el.querySelectorAll('[data-virtualized-turn]');
       return hold?groups[3].getBoundingClientRect().top-groups[0].getBoundingClientRect().top:0;
     },exact);
+    if(mode.startsWith('reorder-up')){
+      const client=await p.context().newCDPSession(p);
+      const height=await nav.evaluate(n=>{n.scrollTop=239;return n.scrollHeight});
+      await frame(p);
+      const timestamp=await p.evaluate(()=>Date.now()/1000-.01);
+      await p.mouse.wheel(0,-280);await wait(()=>!!fixture.release);
+      if(mode==='reorder-up-pick'){
+        await cards.nth(2).click();await p.mouse.wheel(0,-20);await frame(p);
+      }
+      await client.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:box.x+100,y:box.y+110,
+        deltaX:0,deltaY:-40,timestamp});await frame(p);
+      await p.evaluate(()=>fixture.release());await frame(p);
+      const added=await nav.evaluate(n=>n.scrollHeight)-height;
+      assert.equal(await nav.evaluate(n=>n.scrollTop),mode==='reorder-up-pick'?added-20:added+239-280-40);
+      assert.equal(await p.evaluate(()=>fixture.requests),1);
+      assert.equal(await d.inputValue(),'翻阅不影响编辑');assert.deepEqual(await sent(),[]);
+      return;
+    }
+    if(mode==='reorder'){
+      const client=await p.context().newCDPSession(p);
+      const height=await nav.evaluate(n=>{n.scrollTop=239;return n.scrollHeight});
+      await frame(p);await p.mouse.wheel(0,-200);await wait(()=>!!fixture.release);await frame(p);
+      assert.equal(await nav.evaluate(n=>n.scrollTop),39);
+      const timestamp=await p.evaluate(()=>Date.now()/1000);
+      const target=cards.nth(2),chosen=await target.innerText();
+      await target.click();await p.mouse.wheel(0,162);await frame(p);
+      assert.equal(await nav.evaluate(n=>n.scrollTop),201);
+      const queued=await p.evaluate(()=>Date.now()/1000);
+      // An old packet was produced before the click but delivered after
+      // the next page moved the old boundary. Only 39 px were available.
+      await p.evaluate(()=>fixture.release());await frame(p);
+      const added=await nav.evaluate(n=>n.scrollHeight)-height;
+      assert.ok(added>0);
+      assert.equal(await nav.evaluate(n=>n.scrollTop),added+201);
+      await client.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:box.x+100,y:box.y+110,
+        deltaX:0,deltaY:-162,timestamp});await frame(p);
+      assert.equal(await nav.evaluate(n=>n.scrollTop),added+162);
+      assert.equal(await p.evaluate(()=>fixture.requests),1);
+      // The next packet in source order may use the newly arrived rows,
+      // even if the browser queued it during the mounting frame.
+      await client.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:box.x+100,y:box.y+110,
+        deltaX:0,deltaY:-270,timestamp:queued});await frame(p);
+      assert.equal(await nav.evaluate(n=>n.scrollTop),added+162-270);
+      assert.equal(await nav.locator('.turn[aria-current=true]').innerText(),chosen);
+      assert.equal(await p.locator('[data-td-answer] .markdown').innerText(),chosen.replace('问题','回答'));
+      assert.equal(await d.inputValue(),'翻阅不影响编辑');assert.deepEqual(await sent(),[]);
+      return;
+    }
     if(flick||mode.startsWith('throw')){
       assert.equal(await nav.evaluate(n=>n.scrollHeight<=n.clientHeight),flick);
       const stride=await cards.evaluateAll(rows=>rows[1].getBoundingClientRect().top-rows[0].getBoundingClientRect().top);

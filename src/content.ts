@@ -408,7 +408,7 @@
   close.dataset.tdToggle='';
   utility.append(more,choices);
   menu(false);
-  const restore=button(['显示问题栏','Show questions'],openPath,()=>setPanel(true));
+  const restore=button(['显示问题栏','Show questions'],openPath,showQuestions);
   restore.classList.add('restore');
   const handle=create('div','resize-handle');
   handle.setAttribute('role','separator');handle.tabIndex=0;
@@ -523,7 +523,7 @@
     (event.shiftKey?dismiss:first).focus();
   });
   const bar=create('div','mobile-bar');
-  const pick=button(['选择问题','Choose a question'],'M8 6h13M8 12h13M8 18h13M3 6h.3M3 12h.3M3 18h.3',()=>setPanel(true));
+  const pick=button(['选择问题','Choose a question'],'M8 6h13M8 12h13M8 18h13M3 6h.3M3 12h.3M3 18h.3',showQuestions);
   pick.className='pick';
   const pickText=create('span');
   pick.append(pickText);
@@ -2205,7 +2205,40 @@
   let browsingHistory=false;
   let railIntent=0,readerIntent=0,touchY=0,readerLead=0;
   const historyOffset=new WeakMap<El,number>();
+  function newMotion(region:El):HistoryMotion{
+    return {region,last:0,speed:0,remaining:0,covered:0,heads:new Set()};
+  }
+  // Opening the reader can expose a short native window before there is
+  // wheel input. Borrow the same in-flight request, never invent travel.
+  let opening:HistoryMotion|undefined;
+  const reserveLimit=3;
+  function prepareRail(){
+    if(!active||!panelOpen||busy||lostTail||pendingTarget||archive.showing||historyControl||earlier||
+       !turns[0]?.virtualized||!hasNativeHistory(turns[0])||nav.scrollTop>=2*nav.clientHeight||
+       nav.firstElementChild?.hasAttribute('data-saved-start'))return;
+    opening=historyMotion=newMotion(nav);
+    requestEarlier('rail');
+    if(!earlier){opening=undefined;cancelHistoryIntent()}
+  }
+  // A click can interrupt the first batch. A new approach to the rail
+  // may use the remainder of the opening budget. Never resume
+  // unspent scrolling, button requests, or a page that made no progress.
+  nav.addEventListener('pointermove',e=>{
+    const motion=opening,head=turns[0];
+    if(!motion||historyMotion||!e.isTrusted||e.buttons||e.pointerType!=='mouse')return;
+    opening=undefined;
+    if(motion.last||motion.heads.size>=reserveLimit||!panelOpen||busy||lostTail||pendingTarget||
+       archive.showing||historyControl||nav.scrollTop>=4*nav.clientHeight)return;
+    if(earlier){
+      if(earlier.motion===motion)historyMotion=motion;
+    }else if(head?.virtualized&&head.promptId&&hasNativeHistory(head)&&!motion.heads.has(head.promptId)){
+      historyMotion=motion;
+      requestEarlier('rail');
+    }
+  },{passive:true});
+  let inputBoundary=-Infinity,endedAt=-Infinity;
   function cancelHistoryIntent(){
+    endedAt=inputBoundary;
     if(historyMotion)historyOffset.delete(historyMotion.region);
     railIntent=readerIntent=0;historyMotion=undefined;
   }
@@ -2213,7 +2246,7 @@
     clearTimeout(earlier?.timer);earlier=undefined;
   }
   function idleEarlier(){
-    endEarlier();cancelHistoryIntent();
+    opening=undefined;endEarlier();cancelHistoryIntent();
   }
   let lastUp=0,lastRetry=-Infinity;
   function historyBlocked(root:El,button:El|null){
@@ -2304,7 +2337,7 @@
     // of a page flag. A zero estimate can be transient during hydration.
     const flag=head.user.closest('[data-virtualized-turns-above]');
     if(flag)return flag.getAttribute('data-virtualized-turns-above')==='true';
-    const margin=nativeRange()&&head.user.closest('[data-virtualized-turn]')?.parentElement?.style.marginTop;
+    const margin=main?.hasAttribute('data-app-shell-main-surface')&&head.user.closest('[data-virtualized-turn]')?.parentElement?.style.marginTop;
     return !!margin&&margin.endsWith('px')&&parseFloat(margin)>0;
   }
   // One horizon for both a wheel packet and a completed page. When the
@@ -2375,13 +2408,16 @@
       motion.gate={button:page.control,head,started:page.started};
       return;
     }
-    // Only fresh input or real unspent movement can start another batch.
+    // Before the first packet, fill a bounded area of the short rail.
+    // Once input arrives, only the user's actual motion drives the lead.
+    const reserve=!motion.last&&motion.heads.size<reserveLimit&&panelOpen&&!busy&&!lostTail&&
+      region.scrollTop<4*region.clientHeight&&supplied<2*region.clientHeight;
     const projected=historyLead(motion,more);
     const travel=motion.remaining+motion.covered;
     if(more&&!historyControl&&head.virtualized&&
-       (travel>=1||motion.last>page.started&&performance.now()-motion.last<80&&
+       (reserve||travel>=1||motion.last>page.started&&performance.now()-motion.last<80&&
         projected>0&&nativeDistance(region)<=projected)&&
-       turns.slice(0,at).every(t=>t.promptId&&t.replyId&&t.assistant&&!t.shared&&!t.ambiguous)){
+       turns.slice(0,at).every(t=>t.promptId&&t.replyId&&t.assistant&&!t.shared&&!t.ambiguous&&(!reserve||responseOf(t)==='ready'))){
       requestEarlier('rail');
       return;
     }
@@ -2427,6 +2463,7 @@
   }
   function upward(region:El,delta:number,pixel=false,wheelAt?:number){
     if(!active||!scroller||!delta)return;
+    opening=undefined;
     const rail=region===nav;
     if(!rail&&!continuous()&&!offscreen)return;
     if(delta>0){
@@ -2458,7 +2495,7 @@
     if(historyMotion&&historyMotion.region!==region)cancelHistoryIntent();
     const gate=historyMotion?.gate;
     if(!historyMotion||(!earlier&&(gate?now-gate.started>historyTimeout:!queued&&now-historyMotion.last>180)))
-      historyMotion={region,last:0,speed:0,remaining:0,covered:0,heads:new Set()};
+      historyMotion=newMotion(region);
     const motion=historyMotion,delivery=now-motion.last;
     const stamp=wheelAt&&wheelAt<=now?wheelAt:undefined;
     const interval=stamp&&motion.wheelAt&&stamp>motion.wheelAt?stamp-motion.wheelAt:delivery;
@@ -4373,7 +4410,10 @@
     }
   },true);
   nav.addEventListener('pointercancel',e=>{
-    if(press?.pointer===e.pointerId){press.cancelled=true;nav.classList.remove('held')}
+    if(press?.pointer===e.pointerId){
+      if(press.delta)wheel=undefined;
+      press.cancelled=true;nav.classList.remove('held');
+    }
   },true);
   window.addEventListener('pointerup',e=>{
     const held=press;
@@ -4382,6 +4422,7 @@
       press=undefined;nav.classList.remove('held');
       if(held.delta&&!held.cancelled&&active&&panelOpen&&held.row.isConnected){
         nav.scrollTop+=held.delta;
+        if(wheel)wheel.top=nav.scrollTop;
         archive.ensureVisible();
       }
     },0);
@@ -4398,8 +4439,41 @@
     else {keyPress=undefined;if(press)press.cancelled=true}
     if(stalePress(row,held)){e.preventDefault();e.stopPropagation()}
   },true);
-  let wheel:{at:number;from:number;delta:number;top:number;max:number;fraction:number}|undefined;
-  let inputBoundary=-Infinity;
+  // Keep coordinates only for the current rolling input window. A click
+  // changes selection, never the coordinate system of an earlier wheel.
+  type RailPoint={end:number;max:number};
+  type RailStep=RailPoint&{at:number;delta:number};
+  let wheel:{top:number;start:RailPoint;steps:RailStep[]}|undefined;
+  function prependRail(top:number){
+    if(!wheel||wheel.top!==top)return;
+    const prior=wheel.steps.at(-1)!;
+    const end=nav.scrollTop,max=nav.scrollHeight-nav.clientHeight,delta=end-top;
+    if(delta<=0||Math.abs(max-prior.max-delta)>1)return;
+    // Rebase after the last applied packet. The next forward packet can
+    // use these rows even if it was queued before the mounting frame.
+    // A packet preceding the reversal still sees the original boundary.
+    wheel.steps.push({at:prior.at,delta,max,end:prior.end+delta});
+    wheel.top=end;
+  }
+  function railTarget(top:number,max:number,at:number,delta:number){
+    if(!wheel||wheel.top!==top||(wheel.steps.at(-1)??wheel.start).max!==max)
+      wheel={top,start:{end:top,max},steps:[]};
+    const {steps}=wheel;
+    // Resolve just the out-of-order suffix. Clamp each displacement in
+    // source order at both edges. Never dispatch events or replay actions.
+    let i=steps.length;
+    while(i&&steps[i-1].at>at)i--;
+    const prior=i?steps[i-1]:wheel.start;
+    steps.splice(i,0,{at,delta,end:0,max:prior.max});
+    let y=prior.end;
+    for(;i<steps.length;i++){
+      const step=steps[i];
+      step.end=y=Math.max(0,Math.min(step.max,y+step.delta));
+    }
+    const cutoff=steps[steps.length-1].at-160;
+    while(steps[0].at<cutoff)wheel.start=steps.shift()!;
+    return y;
+  }
   nav.addEventListener('wheel',event=>{
     if(!event.isTrusted||!active)return;
     const region=wheelIntent(event);
@@ -4412,34 +4486,23 @@
     const max=nav.scrollHeight-nav.clientHeight;
     if(max<=0)return;
     event.preventDefault();
-    const top=nav.scrollTop,at=event.timeStamp,delta=event.deltaY;
-    const limit=(y:number)=>Math.max(0,Math.min(max,y));
-    // Input from before the press can arrive after a reversal. Clip it
-    // against the original boundary before applying the newer movement.
-    const prior=wheel?.top===top&&wheel.max===max?wheel:undefined;
-    if(prior&&at<inputBoundary&&inputBoundary<=prior.at&&at<prior.at){
-      prior.from=limit(prior.from+delta);
-      const target=limit(prior.from+prior.delta);
-      nav.scrollTop=target;prior.top=nav.scrollTop;prior.fraction=target-prior.top;
-    }else{
-      const same=prior&&at>=prior.at&&at-prior.at<=160&&prior.delta*delta>0;
-      const fraction=same?prior.fraction:0;
-      // Preserve a delayed packet across the native down/up hit test.
-      if(press?.at!==undefined&&!press.cancelled&&at<press.at){
-        press.delta=limit(top+(press.delta??0)+delta+fraction)-top;
-        wheel=undefined;return;
-      }
-      // Consecutive packets in one direction form one displacement.
-      // Clip after summing, so a late pre-press packet still precedes
-      // the whole reversal, even if the rail reached its limit.
-      const run=same&&prior.at>=inputBoundary?prior:undefined;
-      const from=run?.from??limit(top+(press?.delta??0));
-      const distance=delta+(run?.delta??fraction);
-      if(press)press.delta=undefined;
-      const target=limit(from+distance);
-      nav.scrollTop=target;
-      wheel={at,from,max,delta:distance,top:nav.scrollTop,fraction:target-nav.scrollTop};
+    const top=nav.scrollTop,at=event.timeStamp;
+    const target=railTarget(top,max,at,event.deltaY);
+    // An earlier packet in this same upward gesture still owns its
+    // clipped travel. It can add distance, never issue another request.
+    const motion=historyMotion;
+    if(event.deltaY<0&&at<inputBoundary&&at>endedAt&&inputBoundary-at<=160&&
+       motion?.region===nav&&motion.wheelAt===inputBoundary&&earlier?.motion===motion)
+      motion.remaining+=Math.max(0,target-top-event.deltaY);
+    // A pre-press packet may not slide the button before native release.
+    // Fresh movement consumes the entire outstanding displacement once.
+    if(press?.at!==undefined&&!press.cancelled&&at<press.at){
+      press.delta=target-top;
+      return;
     }
+    if(press)press.delta=undefined;
+    nav.scrollTop=target;
+    wheel!.top=nav.scrollTop;
     if(top!==nav.scrollTop)archive.ensureVisible();
   },{passive:false});
   function createCard(id:string,index:number,saved?:{select:()=>void;resize:()=>void}):Card {
@@ -5259,6 +5322,10 @@
   function revealSelected(){
     if(panelOpen)rows.get(selected)?.card.scrollIntoView({block:'nearest'});
   }
+  function showQuestions(event:MouseEvent){
+    setPanel(true);
+    if(event.isTrusted)prepareRail();
+  }
   function setPanel(show:boolean){
     if(!active)return;
     rememberPosition();
@@ -5448,8 +5515,8 @@
            !e.composedPath().includes(host)&&(keyScroll||e.target instanceof Element&&e.target.closest('main')))originalGesture=true;
         return;
       }
-      if(event!=='wheel')inputBoundary=Math.max(inputBoundary,e.timeStamp);
-      else if(e.timeStamp<inputBoundary)return;
+      if(event==='wheel'&&e.timeStamp<inputBoundary)return;
+      inputBoundary=Math.max(inputBoundary,e.timeStamp);
       const path=e.composedPath(),rail=path.includes(nav);
       if(active&&continuous()){
         if(event==='wheel')readerScroll=path.includes(scroller!)&&!(e as WheelEvent).ctrlKey&&!!(e as WheelEvent).deltaY;
@@ -5724,7 +5791,7 @@
     syncNative();
     if(omitted)startPrefix();
     else archive.refresh(turns,busy);
-
+    if(!omitted&&!direct&&main.hasAttribute('data-app-shell-main-surface'))prepareRail();
   }
   // Print the verified native message nodes in place. Never copy the whole
   // page or the shadow tree, even briefly, into a printable document.
@@ -5765,7 +5832,7 @@
     archive.reset();press=keyPress=undefined;nav.classList.remove('held');wheel=undefined;
     stopResize?.();
     lastUp=0;lastRetry=-Infinity;retryControl=false;
-    endEarlier();cancelHistoryIntent();historyLatency=110;offscreen=tailProbe=undefined;browsingHistory=false;
+    opening=undefined;endEarlier();cancelHistoryIntent();historyLatency=110;offscreen=tailProbe=undefined;browsingHistory=false;
     viewportRepair?.();publishReading();
     if(explicitReturn)pendingTarget=undefined;
     editedSize.disconnect();revealEdit=undefined;
@@ -5903,8 +5970,12 @@
     let reached=false;
     refreshDuringRepair=false;
     const prefix=page&&nativeRange()&&scroller.scrollTop>0?next[0]?.user.closest<El>('[data-virtualized-turn]'):undefined;
+    const moved=page&&!prefix&&scroller.scrollTop>0;
     if(current||offscreen&&gesture)viewportRepair=TurndeckReading.recoverViewport(current,scroller,()=>{
       viewportRepair=undefined;
+      // The site can restore its offset before receiving the boundary
+      // scroll. A probe it never saw must not lock the next real gesture.
+      if(moved&&!reached&&earlier===page)idleEarlier();
       // A rail probe only borrowed the offset. Its own restoration is
       // not a transcript update. Replay a refresh that had to stop for
       // the repair, including a page mounted inside the scroll handler.
@@ -6249,6 +6320,7 @@
       }
       if(changes||stateChanged) {
         renderTurns(false,prefix);updateControls();
+        if(railTop!==undefined&&loadedPage?.at===added&&sameTail)prependRail(railTop);
       }
       restoreHistoryLine(historyLine);
       if(returning||rebound){restorePosition();keepLine()}
