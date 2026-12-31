@@ -47,6 +47,20 @@ namespace TurndeckTranscript {
     const literal=promptText(body);
     return literal.trim()?literal:name||image?.alt||(/^zh/i.test(document.documentElement.lang||navigator.language)?'附件':'Attachment');
   };
+  function describePrompt(el:El,msg:El|null,user:El|null){
+    const promptId=msg?.dataset.messageId||el.dataset.messageId||
+      user?.closest<El>('[data-accepted-prompt-id]')?.dataset.acceptedPromptId||el.dataset.transcriptKey;
+    return {promptId,question:textOf(user||msg||el)};
+  }
+  export function currentPrompt(turn:Turn){
+    const el=turn.user;
+    if(!el.isConnected||el.closest(inactive)||$('textarea,[contenteditable="true"]',el))return false;
+    const msg=all('[data-message-author-role]',el).find(node=>!node.closest(inactive))??null;
+    if(msg&&msg.dataset.messageAuthorRole!=='user')return false;
+    const user=el.hasAttribute('data-transcript-key')?shellPrompt(el):null;
+    const live=describePrompt(el,msg,user);
+    return live.promptId===turn.promptId&&live.question===turn.question;
+  }
   export const selector = '[data-turn-transcript] [data-transcript-key], [data-conversation-transcript] > [data-message-role], [data-testid^="conversation-turn-"], section[data-turn], article[data-turn]';
   // Native branch selectors can keep inactive alternatives mounted. Never use
   // offsetHeight here: our own CSS also hides every unselected turn.
@@ -141,8 +155,7 @@ namespace TurndeckTranscript {
       if(role==='user') {
         // Native editing needs its own controls and must not become a card.
         if($('textarea,[contenteditable="true"]',el) || (msg && msg.dataset.messageAuthorRole!=='user'))return [];
-        const promptId=msg?.dataset.messageId || el.dataset.messageId ||
-          user?.closest<El>('[data-accepted-prompt-id]')?.dataset.acceptedPromptId || el.dataset.transcriptKey;
+        const {promptId,question}=describePrompt(el,msg,user);
         // The shell reuses transcript keys, even across distinct file-only
         // prompts. The accepted prompt identity survives that reuse.
         let id = el.dataset.turnId || (shell?promptId:el.dataset.transcriptKey) || promptId || el.id || el.dataset.testid;
@@ -156,7 +169,7 @@ namespace TurndeckTranscript {
         }
         if(!id||ids.has(id)||excluded&&!promptId)return [];
         ids.add(id);
-        current = {user:el, question:textOf(user||msg||el), id, answers:[], promptId, virtualized:!!el.closest('[data-virtualized-turn]')};
+        current = {user:el, question, id, answers:[], promptId, virtualized:!!el.closest('[data-virtualized-turn]')};
         if(excluded){current.excluded=excluded;excluded=undefined}
         turns.push(current);
       } else if(current && !excluded && (role==='assistant'||role==='tool'||role==='reasoning'||role==='analysis')){

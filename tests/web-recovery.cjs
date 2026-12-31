@@ -53,6 +53,53 @@ module.exports=check=>{
     await p.keyboard.insertText('又');
     assert.equal(await d.inputValue(),'读又里');assert.deepEqual(await sent(),[]);
   });
+  // The mode and visible controls must remain stable, not merely reopen at the end.
+  for(const mode of ['main','scroll'])check('I146-stable-surface-'+mode,async({p,r,d,open,sent})=>{
+    await open();await r.locator('.turn').first().click();
+    await p.locator('#scroll').evaluate(el=>el.scrollTop=330);await settle(p);
+    const y=await p.locator('#scroll').evaluate(el=>el.scrollTop);
+    await d.fill('继续写这里');await d.evaluate(el=>el.setSelectionRange(1,3,'backward'));
+    await p.evaluate(mode=>{
+      fixture.modeWrites=[];const html=document.documentElement;
+      const observer=new MutationObserver(rs=>fixture.modeWrites.push(...rs.map(r=>r.oldValue)));
+      observer.observe(html,{attributes:true,attributeOldValue:true,attributeFilter:['data-td-active']});
+      const old=document.querySelector(mode==='main'?'main':'#scroll'),next=document.createElement(old.tagName);
+      next.id=old.id;next.append(...old.childNodes);old.replaceWith(next);
+    },mode);
+    await settle(p);await settle(p);
+    assert.deepEqual(await p.evaluate(()=>fixture.modeWrites),[], 'no split/native mode churn during a verified remount');
+    assert.equal(await r.locator('.turn').first().getAttribute('aria-current'),'true');
+    assert.equal(await d.inputValue(),'继续写这里');
+    assert.deepEqual(await d.evaluate(el=>[el.selectionStart,el.selectionEnd,el.selectionDirection]),[1,3,'backward']);
+    assert.ok(Math.abs(await p.locator('#scroll').evaluate(el=>el.scrollTop)-y)<3);
+    await p.keyboard.insertText('又');assert.equal(await d.inputValue(),'继又这里');
+    await r.locator('.turn').last().click();assert.equal(await r.locator('.turn').last().getAttribute('aria-current'),'true');
+    assert.deepEqual(await sent(),[]);
+  });
+  for(const action of ['restore','change'])check('I146-stable-missing-answer-'+action,async({p,r,d,open,sent})=>{
+    await open();await r.locator('.turn').first().click();
+    await p.locator('#scroll').evaluate(el=>el.scrollTop=330);await settle(p);
+    const y=await p.locator('#scroll').evaluate(el=>el.scrollTop);
+    await d.fill('仍然可以写');await d.evaluate(el=>el.setSelectionRange(1,3,'backward'));
+    await p.evaluate(()=>{
+      fixture.modeWrites=[];new MutationObserver(rs=>fixture.modeWrites.push(...rs.map(r=>r.oldValue)))
+        .observe(document.documentElement,{attributes:true,attributeOldValue:true,attributeFilter:['data-td-active']});
+      const pair=[list.children[0],list.children[1]];pair.forEach(n=>n.remove());
+      fixture.returnPair=()=>list.prepend(...pair);
+    });
+    await settle(p);await settle(p);
+    assert.deepEqual(await p.evaluate(()=>fixture.modeWrites),[]);
+    assert.ok(await d.isVisible());assert.equal(await r.locator('.turn[aria-current=true]').count(),0);
+    assert.equal(await p.locator('[data-td-answer]:visible').count(),0,'never show a different answer as current');
+    assert.deepEqual(await d.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd,el.selectionDirection]),['仍然可以写',1,3,'backward']);
+    if(action==='change')await r.locator('.turn').last().click();
+    await p.evaluate(()=>fixture.returnPair());await settle(p);await settle(p);
+    const target=action==='change'?r.locator('.turn').last():r.locator('.turn').first();
+    assert.equal(await target.getAttribute('aria-current'),'true');
+    if(action==='restore')assert.ok(Math.abs(await p.locator('#scroll').evaluate(el=>el.scrollTop)-y)<3);
+    assert.deepEqual(await p.evaluate(()=>fixture.modeWrites),[]);
+    assert.equal(await d.inputValue(),'仍然可以写');assert.deepEqual(await sent(),[]);
+  });
   check('I146-native-takes-focus',async({p,d,open,sent})=>{
     await open();await d.fill('原稿');
     await p.evaluate(()=>{

@@ -188,7 +188,8 @@ module.exports=check=>{
       if(key)await p.keyboard.up('Space');else await p.mouse.up();
       await frame(p);
       const current=()=>nav.locator('.turn[aria-current=true]').innerText();
-      assert.equal(await current(),mode==='unrelated'?'问题 甲':'问题 5',mode);
+      assert.equal(await current(),mode==='edit'?'问题 5':'问题 甲',mode);
+      if(mode==='reply'||mode==='space'||mode==='roundtrip')assert.equal(await p.locator('[data-td-answer]:visible .markdown').innerText(),'修订 '+mode,mode);
       // No quarantine interval. A fresh action on the new version works immediately.
       if(key)await first.press('Enter');else await first.click();
       assert.equal(await current(),'问题 甲');
@@ -250,7 +251,8 @@ module.exports=check=>{
       }else await first.click();
       await frame(p);
       const current=()=>nav.locator('.turn[aria-current=true]').innerText();
-      assert.equal(await current(),mode==='stream'||mode==='stream-redraw'||mode==='unrelated'||mode==='same-text'?'问题 1':'问题 5',mode);
+      // Only a different question at release is a different click target.
+      assert.equal(await current(),mode==='prompt'?'问题 5':'问题 1',mode);
       await first.click();
       assert.equal(await current(),mode==='prompt'?'编辑后':'问题 1');
       assert.equal(await d.inputValue(),'保留原稿');assert.deepEqual(await sent(),[]);

@@ -640,10 +640,6 @@
         const saved=bookmarks.find(b=>matches(turn,b));
         if(saved&&!edited)rememberFor(turn,bookmarkPlace(turn,saved));
         const card=rows.get(turn.id);
-        // A stable wrapper can acquire a different prompt or reply
-        // between down and up, even changing back before the click.
-        if(card&&press?.row===card.row)press.cancelled=true;
-        if(card&&keyPress?.row===card.row)keyPress.cancelled=true;
         if(edited && card)setExpanded(card,false);
         if(turn.id===selected)reset=true;
       }
@@ -1303,13 +1299,17 @@
   let ticket:{token:string;revision:number;state:string}|undefined;
   function toolbarState(){
     if(!host.isConnected||document.hidden)return 'blocked';
-    if(!readerAvailable()||navigationActive()||openModal())return active?'leave':'blocked';
-    if(!route())return location.pathname==='/'&&editor()?'start':'unavailable';
-    if(key!==route()||!account||identity(key)!==account||identifying||!viewReady)return 'unavailable';
-    const e=editor();
-    if(pending||voice||switching||e&&dictating(e))return active?'leave':'busy';
-    if(active)return main===conversation()&&scroller?.isConnected?'split':'unavailable';
-    return !entry.hidden&&visible(entry)&&!!conversation()&&collect(conversation()!).length?'ready':'unavailable';
+    const e=editor(),current=key===route()&&!!account&&identity(key)===account;
+    const covered=!readerAvailable()||navigationActive()||openModal();
+    const busyAction=pending||voice||switching||e&&dictating(e);
+    if(active)return covered||!current||busyAction||main!==conversation()||!scroller?.isConnected?'leave':'split';
+    if(covered)return 'blocked';
+    if(!route())return location.pathname==='/'&&e?'start':'unavailable';
+    if(!current||identifying||!viewReady)return 'unavailable';
+    if(busyAction)return 'busy';
+    // Refresh owns entry readiness. Open itself verifies the current native
+    // transcript once at activation; popup inspection must not rescan it.
+    return !entry.hidden&&visible(entry)?'ready':'unavailable';
   }
   const toolbar:PolicyListener=(msg,sender,respond)=>{
     if(disposed||!extensionId||sender.id!==extensionId||
@@ -1328,8 +1328,7 @@
     const leaving=active&&!msg.patch&&(state==='split'||state==='leave')&&
       (msg.from==='split'||msg.from==='leave');
     if(!intent||intent.token!==msg.token||intent.revision!==scopeEpoch||intent.state!==msg.from||
-       key!==route()||identity(key)!==account||
-       !leaving&&(state!==msg.from||state!=='split'&&state!=='ready')){
+       !leaving&&(key!==route()||identity(key)!==account||state!==msg.from||state!=='split'&&state!=='ready')){
       respond({changed:false});return;
     }
     if(msg.patch){
@@ -1639,7 +1638,7 @@
     // site's own keyboard handler from seeing a reader command.
     if(active&&event.isTrusted&&!event.repeat&&(event.key===' '||event.key==='Enter')){
       const row=shadow.activeElement;
-      keyPress=beginPress(keyPress,row);
+      keyPress=beginPress(row);
       if(keyPress&&event.key===' '){inputBoundary=Math.max(inputBoundary,event.timeStamp);cancelHistoryIntent()}
     }
     if(event.metaKey||event.ctrlKey||event.altKey||
@@ -4273,104 +4272,52 @@
   type Card=TurndeckArchive.QuestionCard;
   // Only the original button owns a click. Scroll events move the rail,
   // never complete a cancelled press or turn blank space into a selection.
-  type Press={row:HTMLButtonElement;pointer?:number;dirty:boolean;cancelled?:boolean;text?:MutationObserver};
+  type Press={row:HTMLButtonElement;pointer?:number;turn?:Turn;cancelled?:boolean};
   let press:Press|undefined,keyPress:Press|undefined;
   function pressedTurn(row:HTMLButtonElement){
     const card=rows.get(row.dataset.tdTurn||'');
     return card&&card.row===row?turns[card.index]:undefined;
   }
-  function beginPress(previous:Press|undefined,row:Element|null,pointer?:number){
-    previous?.text?.disconnect();
-    if(!(row instanceof HTMLButtonElement)||!row.matches('.turn,.saved-question'))return;
-    const held:Press={row,pointer,dirty:!!refreshFrame};
-    const turn=pressedTurn(row);
-    if(turn){
-      // Keep old text only for the held prompt, never for streaming output.
-      held.text=new MutationObserver(records=>{
-        for(const r of records){
-          const value=r.target.nodeValue;
-          if(value&&value!==r.oldValue&&turn.question.includes(value)&&
-             !r.target.parentElement?.closest('button,[aria-hidden="true"],[hidden],.hidden'))held.cancelled=true;
-        }
-      });
-      held.text.observe(turn.user,{subtree:true,characterData:true,characterDataOldValue:true});
-    }
-    return held;
-  }
-  function inspectPress(held:Press,node:Element,record:MutationRecord,batch:MutationRecord[]){
-    if(held.cancelled)return;
-    const turn=pressedTurn(held.row);
-    if(!turn)return;
-    const user=turn.user.contains(node),reply=turn.answers.some(el=>el.contains(node));
-    if(!user&&!reply){
-      if(record.type==='attributes'&&node.contains(turn.user))held.dirty=true;
-      return;
-    }
-    held.dirty=true;
-    // A→B→A can finish in one batch. Only invalidate an ID bound to
-    // this question or answer, never an adjacent turn or a new token.
-    const bound=user?turn.promptId:turn.replyId;
-    const item=record.addedNodes[0];
-    if(item&&!item.isConnected&&!record.previousSibling&&!record.nextSibling&&record.addedNodes.length===1){
-      // A whole intermediate replacement may already be detached.
-      if(user&&item instanceof Text&&node.textContent===turn.question&&item.data.trim()&&item.data!==turn.question)
-        held.cancelled=true;
-      if(item instanceof HTMLElement&&bound&&item.dataset.messageId&&item.dataset.messageId!==bound&&
-         (user?node===turn.user&&item.dataset.messageAuthorRole==='user':
-           node===turn.assistant?.parentElement&&item.dataset.messageAuthorRole==='assistant'))held.cancelled=true;
-    }
-    const {attributeName:attr,oldValue:old}=record;
-    if(!attr||!['data-message-id','data-turn-id','data-accepted-prompt-id','data-dil-message-id','data-transcript-key'].includes(attr))return;
-    const id=node.getAttribute(attr);
-    if(id===old)return;
-    const prefix=reply&&(attr==='data-dil-message-id'||attr==='data-transcript-key')?turn.id+'/':'';
-    if(old&&bound===prefix+old||id&&bound===prefix+id&&
-       (old!==null||batch.some(r=>r.target===node&&r.attributeName===attr&&r.oldValue===id)))held.cancelled=true;
+  function beginPress(row:Element|null,pointer?:number){
+    if(row instanceof HTMLButtonElement&&row.matches('.turn,.saved-question'))
+      return {row,pointer,turn:pressedTurn(row)};
   }
   function stalePress(row:HTMLButtonElement,held?:Press){
-    if(held?.row!==row)held=undefined;
-    if(held?.cancelled)return true;
-    if(!refreshFrame)return false;
-    // A release can edit the question before the scheduled refresh.
-    // Reuse the native parser only when this binding may have changed.
-    const prior=pressedTurn(row);
-    if(!prior||held&&!held.dirty&&prior.user.isConnected&&prior.answers.every(el=>el.isConnected))return false;
-    const next=main&&collect(main).find(t=>t.id===prior.id);
-    return !next||!!revision(prior,next);
+    if(held&&(held.cancelled||held.row!==row))return true;
+    const expected=held?.turn??pressedTurn(row);
+    if(!expected)return false; // Saved questions have their own versioned source.
+    let target=pressedTurn(row);
+    // Reconcile a detached native pair before reading, but do not force a
+    // whole transcript scan for an ordinary click or streaming token.
+    if(refreshFrame&&target&&(!target.user.isConnected||target.answers.some(el=>!el.isConnected))){
+      cancelAnimationFrame(refreshFrame);refresh();target=pressedTurn(row);
+    }
+    return !active||!target||!row.isConnected||key!==route()||identity(key)!==account||
+      target.question!==expected.question||target.promptId!==expected.promptId||
+      !target.promptId&&target.user!==expected.user||!TurndeckTranscript.currentPrompt(target);
   }
   function ownedRow(event:Event){
     return event.target instanceof Element?event.target.closest<HTMLButtonElement>('button.turn,button.saved-question'):null;
   }
   nav.addEventListener('pointerdown',e=>{
-    if(!e.isTrusted||e.button!==0)return;
-    press=beginPress(press,ownedRow(e),e.pointerId);
+    if(e.isTrusted&&e.button===0)press=beginPress(ownedRow(e),e.pointerId);
   },true);
-  nav.addEventListener('pointercancel',e=>{
-    if(press&&press.pointer===e.pointerId){press.cancelled=true;press.text?.disconnect()}
-  },true);
-  // A drag out of a button or a focus change need not generate click.
-  // Let the native activation finish first, then release the old observer.
+  nav.addEventListener('pointercancel',e=>{if(press?.pointer===e.pointerId)press.cancelled=true},true);
   window.addEventListener('pointerup',e=>{
     const held=press;
-    if(e.isTrusted&&held&&held.pointer===e.pointerId)window.setTimeout(()=>{
-      if(press===held){held.text?.disconnect();press=undefined}
-    },0);
+    if(e.isTrusted&&held?.pointer===e.pointerId)window.setTimeout(()=>{if(press===held)press=undefined},0);
   },{...listen,capture:true});
   window.addEventListener('keyup',e=>{
     const held=keyPress;
-    if(e.isTrusted&&held&&(e.key===' '||e.key==='Enter'))window.setTimeout(()=>{
-      if(keyPress===held){held.text?.disconnect();keyPress=undefined}
-    },0);
+    if(e.isTrusted&&held&&(e.key===' '||e.key==='Enter'))window.setTimeout(()=>{if(keyPress===held)keyPress=undefined},0);
   },{...listen,capture:true});
   nav.addEventListener('click',e=>{
     if(!e.isTrusted)return;
     const row=ownedRow(e),held=e.detail?press:keyPress;
     if(!row)return;
-    held?.text?.disconnect();
-    if(e.detail)press=undefined;else keyPress=undefined;
-    if(stalePress(row,held)){
-      e.preventDefault();e.stopPropagation();
-    }
+    if(e.detail){press=undefined;if(keyPress)keyPress.cancelled=true}
+    else {keyPress=undefined;if(press)press.cancelled=true}
+    if(stalePress(row,held)){e.preventDefault();e.stopPropagation()}
   },true);
   let lastWheel=-Infinity,wheelFraction=0,wheelTop=-1,inputBoundary=-Infinity;
   nav.addEventListener('wheel',event=>{
@@ -4651,7 +4598,7 @@
     });
     if(batch)nav.insertBefore(batch,archive.end);
     if(prepend)nav.insertBefore(prepend,nav.children[archive.prefix]||null);
-    const title=turns.find(x=>x.id===selected)?.question??'';
+    const title=turns.find(x=>x.id===selected)?.question??offscreen?.question??'';
     if(pickText.textContent!==title)pickText.textContent=title;
     // A verified prepend cannot change the clipping of an old question.
     // Width changes still invalidate the whole rail via the resize observer.
@@ -4693,7 +4640,8 @@
     for(const answer of view?.answers??[])answerSize.observe(answer);
     if(offscreen&&!view){
       awaiting.hidden=false;
-      awaiting.textContent=t('向下滚动可返回刚才的回答','Scroll down to return to your answer');
+      awaiting.textContent=browsingHistory?t('向下滚动可返回刚才的回答','Scroll down to return to your answer'):
+        t('当前回答暂未加载','This answer is not loaded yet');
       return;
     }
     const tail=turns.at(-1);
@@ -5488,6 +5436,48 @@
   }
   let scopeEpoch=0,identifying=false;
 
+  // The split shell belongs to the conversation, not to a particular native
+  // scroll element. Attach the viewport once and transfer it on a coherent
+  // remount; only a real loss of the conversation relinquishes the shell.
+  function bindViewport(){
+    scroller!.addEventListener('scroll',rememberPosition,{passive:true});
+    scroller!.addEventListener('scrollend',finishReading,{passive:true});
+  }
+  function unbindViewport(){
+    scroller?.removeEventListener('scroll',rememberPosition);
+    scroller?.removeEventListener('scrollend',finishReading);
+  }
+  function rebindViewport(root:El,e:El|null,next:Turn[]){
+    if(!main||!scroller||pending||voice||nativeOpen||resuming||viewportRepair||!next.length||
+       e&&(populated(e)||hasAttachments(e)||nativeQuote(e)))return false;
+    const current=turns.find(turn=>turn.id===selected);
+    // A reused container or an unrelated branch is not the same reading.
+    // Require the visible pair itself, not an array index or the first row.
+    const same=current&&next.find(turn=>!turn.ambiguous&&!current.ambiguous&&
+      (turn.user===current.user||!!current.promptId&&turn.promptId===current.promptId)&&
+      turn.question===current.question&&turn.replyId===current.replyId&&
+      (!!current.replyId||turn.answers.every((answer,i)=>current.answers[i]===answer)));
+    const area=same&&layout(root);
+    if(!same||!area||lostTail&&!next.some(turn=>turn.promptId===lostTail&&!turn.ambiguous)&&!middleRange(next,true))return false;
+    const native=findScroll(next[0].user),box=native&&native!==root?native:root;
+    unbindViewport();
+    tag(main,useDoc?'document':'classic',false);tagged.delete(main);
+    tag(scroller,'scroll',false);tagged.delete(scroller);
+    clearVars(scroller,['--td-space','--td-clip','--td-bottom','--td-gutter']);
+    if(useDoc)clearVars(scroller,panelVars);
+    main=root;scroller=box;useDoc=box===root;
+    savedX=Math.max(0,Math.round(root.getBoundingClientRect().left));
+    if(archiveBox){archiveBox.removeAttribute('data-td-archive');archiveBox=box;box.setAttribute('data-td-archive','')}
+    // Preserve the reading intention, focus, draft nodes and rail. The
+    // normal reconciliation below binds the new native pair before paint.
+    if(same.id!==selected){const place=positions.get(selected);if(place)rememberFor(same,place);selected=same.id}
+    geometry(area);
+    const mode=useDoc?'document':'classic';
+    if(html.dataset.tdActive!==mode)html.dataset.tdActive=mode;
+    tag(main,mode);tag(scroller,'scroll');bindViewport();trackSidebar(area);
+    return true;
+  }
+
   // Opening the same untouched page should not quantize a text anchor
   // again. Only re-sample after the native reading position has moved.
   let followOriginal=false,originalOffset=0,originalWindow=0;
@@ -5561,8 +5551,7 @@
     trackSidebar(area);
     html.dataset.tdActive=useDoc?'document':'classic';
     paintReading();
-    tag(main,useDoc?'document':'classic');
-    tag(scroller,'scroll');
+    tag(main,useDoc?'document':'classic');tag(scroller,'scroll');
     composer=e?nativeContainer(e):null;
     if(composer)tag(composer,'form');
     entry.hidden=true;sendNotice.textContent='';
@@ -5587,8 +5576,7 @@
       if(narrow)pick.focus({preventScroll:true});
       else rows.get(selected)?.row.focus({preventScroll:true});
     }
-    scroller.addEventListener('scroll',rememberPosition,{passive:true});
-    scroller.addEventListener('scrollend',finishReading,{passive:true});
+    bindViewport();
     if(scroller.scrollTop>0&&!omitted&&!(automatic&&resumed)){
       appliedScroll=-1;rememberPosition();
       if(selectedBefore)keepLine(scroller.scrollHeight);
@@ -5636,7 +5624,6 @@
 
   function closeReader(explicitReturn:boolean) {
     if(archive.showing&&placeTimer)storePlace();
-    press?.text?.disconnect();keyPress?.text?.disconnect();
     archive.reset();press=keyPress=undefined;lastWheel=-Infinity;
     stopResize?.();
     lastUp=0;lastRetry=-Infinity;retryControl=false;
@@ -5654,8 +5641,7 @@
     // The receipt can be gone after a conflicting echo. Wake the original
     // sender anyway so its finally block can check actual generation now.
     wakeSubmission?.();
-    scroller?.removeEventListener('scroll',rememberPosition);
-    scroller?.removeEventListener('scrollend',finishReading);
+    unbindViewport();
     appliedScroll=-1;settling=undefined;
     followOriginal=explicitReturn;
     for(const card of deferredCards)resumeCard(card);
@@ -5843,6 +5829,16 @@
       next.every((t,i)=>t.user===turns[i].user&&t.promptId===turns[i].promptId&&
         t.replyId===turns[i].replyId&&!t.ambiguous);
   }
+  // A missing body is a reading state, not a mode switch. Keep the desired
+  // identity and offsets, but never display a neighbouring answer as it.
+  function parkReading(turn:Turn|undefined){
+    if(!turn?.promptId||!turn.replyId||turn.ambiguous||turn.shared)return false;
+    const place=positions.get(turn.id);
+    offscreen={prompt:turn.promptId,reply:turn.replyId,question:turn.question,
+      mark:markAt(turn,place?.anchor),place:place&&{y:place.y,left:place.left,inner:place.inner}};
+    selected='';settling=undefined;
+    return true;
+  }
   function refresh() {
     refreshFrame=0;
     if(viewportRepair)refreshDuringRepair=true;
@@ -5922,12 +5918,17 @@
         else closeReader(false);
         entry.hidden=true;return;
       }
-      if(active&&(m!==main||!scroller?.isConnected))suspendReader();
+      let snapshot:Turn[]|undefined,rebound=false;
+      if(active&&(m!==main||!scroller?.isConnected)){
+        snapshot=collect(m);
+        rebound=rebindViewport(m,e,snapshot);
+        if(!rebound)suspendReader();
+      }
       if(!active) {
         if(!viewReady||identifying){entry.hidden=true;return}
         entry.hidden=!layout(m)||!$(receivedFile+',[data-user-message-bubble],[data-message-author-role="user"],[data-message-role="user"],[data-turn="user"]',m);
         if(entry.hidden)return;
-        const snapshot=collect(m);
+        snapshot??=collect(m);
         observeReplies(snapshot);
         if(!snapshot.length){entry.hidden=true;return}
         if(lostTail&&!snapshot.some(t=>t.promptId===lostTail&&!t.ambiguous)){
@@ -5970,7 +5971,7 @@
       }
       trackSidebar();
       if(viewportRepair)return;
-      const next=collect(m);
+      const next=snapshot??collect(m);
       const middle=middleRange(next);
       const paging=!pending&&!resuming&&!continuous()&&
         (middle||!!(earlier||browsingHistory)&&overlappingRange(next));
@@ -6001,7 +6002,7 @@
         // the missing tail identity as the submission barrier. A changed
         // pair or branch must not inherit the old selection.
         const kept=next.find(t=>t.id===selected);
-        if(!kept?.replyId||!overlappingRange(next)){
+        if(!overlappingRange(next)||!kept?.replyId&&!offscreen&&!parkReading(turns.find(t=>t.id===selected))){
           suspendReader();entry.hidden=true;return;
         }
         browsingHistory=true;
@@ -6017,18 +6018,16 @@
         if(back&&!back.ambiguous&&back.replyId===target.reply&&back.question===target.question){
           selected=back.id;offscreen=undefined;returning=true;
           if(target.place)rememberFor(back,{...target.place,anchor:TurndeckArchive.anchorAt(back,target.mark)});
-        }else if(!paging||back||!lostTail)offscreen=undefined;
+        }else if(back)offscreen=undefined;
       }
-      if(paging&&lostTail&&priorSelection?.promptId&&priorSelection.replyId&&
-         !priorSelection.ambiguous&&!priorSelection.shared&&(middle||!priorSelection.user.isConnected)&&
-         !next.some(t=>t.promptId===priorSelection.promptId)){
-        // No clone, placeholder turn or automatic switch to a neighbour.
-        // Keep only the identity and offsets, never the detached answer tree.
-        const place=positions.get(selected);
-        offscreen={prompt:priorSelection.promptId,reply:priorSelection.replyId,question:priorSelection.question,
-          mark:markAt(priorSelection,place?.anchor),place:place&&{y:place.y,left:place.left,inner:place.inner}};
-        selected='';settling=undefined;
-      }
+      // An interior pair may also be temporarily removed by a normal
+      // rerender. The same native tail proves this is not a lost send target.
+      const oldTail=turns.at(-1),newTail=next.at(-1);
+      const sameTail=oldTail&&newTail&&oldTail.user===newTail.user&&oldTail.promptId===newTail.promptId&&
+        oldTail.replyId===newTail.replyId&&oldTail.question===newTail.question&&!newTail.ambiguous;
+      if(!offscreen&&priorSelection?.promptId&&!next.some(t=>t.promptId===priorSelection.promptId)&&
+         (paging&&lostTail&&(middle||!priorSelection.user.isConnected)||sameTail&&!priorSelection.user.isConnected))
+        parkReading(priorSelection);
       if(priorSelection?.promptId&&priorSelection.id===selected){
         const moved=next.find(t=>t.promptId===priorSelection.promptId&&!t.ambiguous);
         if(moved&&moved.id!==selected&&moved.replyId===priorSelection.replyId&&moved.question===priorSelection.question){
@@ -6091,7 +6090,7 @@
         renderTurns(false,prefix);updateControls();
       }
       restoreHistoryLine(historyLine);
-      if(returning){restorePosition();keepLine()}
+      if(returning||rebound){restorePosition();keepLine()}
       if(changes||stateChanged||archiveCheck){
         archiveCheck=false;archive.refresh(turns,busy);
       }
@@ -6259,8 +6258,6 @@
       // Resolve that layout now, before ResizeObserver and the next paint.
       if(resuming&&!pendingTarget&&(attr==='hidden'||attr==='aria-hidden')&&
          node.closest('[data-td-answer]'))schedule();
-      if(press)inspectPress(press,node,record,records);
-      if(keyPress)inspectPress(keyPress,node,record,records);
       if(active&&(record.type==='characterData'||attr==='hidden'||attr==='aria-hidden')&&
          scroller?.contains(node)&&!node.closest(selector)&&node.parentElement?.querySelector('button')&&
          !node.querySelector(selector)&&turns[0]?.user.compareDocumentPosition(node)&Node.DOCUMENT_POSITION_PRECEDING)
