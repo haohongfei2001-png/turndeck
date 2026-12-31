@@ -35,6 +35,22 @@
   overflow-anchor: none !important;
   overscroll-behavior-y: contain;
 }
+/* The continuous reader's selected line is part of its scroll range.
+   A positioned endpoint keeps that coordinate reachable without changing
+   the site's window height, turn measurements or content flow. */
+:scope[data-td-active][data-td-continuous] [data-td-scroll][data-td-room-origin] {
+  position: relative !important;
+}
+:scope[data-td-active][data-td-continuous] [data-td-scroll][data-td-room]:not([data-td-range])::after {
+  content: "" !important;
+  position: absolute !important;
+  top: calc(attr(data-td-room px, 0px) - 1px) !important;
+  left: 0 !important;
+  width: 1px !important;
+  height: 1px !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 /* Give a short native scroll host just enough range to reach its boundary.
    Applied and released synchronously. No nodes enter the site transcript. */
 :scope[data-td-active] [data-td-scroll][data-td-range]::after {
@@ -130,6 +146,9 @@
   }
 }
 
+:scope[data-td-active][data-td-continuous] [data-td-scroll] [data-td-prefix] {
+  margin-top: attr(data-td-prefix px, 0px) !important;
+}
 :scope[data-td-active][data-td-continuous] [data-td-scroll] [data-td-slot] {
   min-height: attr(data-td-slot px, 0px) !important;
 }

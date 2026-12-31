@@ -548,6 +548,138 @@ async function resumeLine(dir,errors){
     assert.equal(await root.locator('.turn[aria-current=true]').innerText(),'问题 504');
     assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
     assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    // A short saved reply starts at the top of its pane and may never
+    // supply a caret at the ordinary reading line. Preserve its first
+    // glyph on the same-version handoff, not an unrelated scroll origin.
+    await centerShort(root.locator('nav'),503);
+    await root.locator('[data-saved-prompt=p503]').click();
+    const short=root.locator('.saved-answer[data-prompt=p503]');
+    await short.locator('p').waitFor();
+    const glyph=(el)=>{
+      const box=el.closest('#scroll')||el,p=el.querySelector('p'),range=document.createRange();
+      range.setStart(p.firstChild,0);range.collapse(true);
+      return range.getBoundingClientRect().top-box.getBoundingClientRect().top;
+    };
+    const shortLine=await short.evaluate(glyph);
+    await p.evaluate(()=>{
+      const list=document.getElementById('thread-list');
+      for(const n of [503,502]){
+        const q=append('user','问题 '+n),a=append('assistant','');
+        a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
+        q.parentElement.dataset.messageId='p'+n;a.parentElement.dataset.messageId='a'+n;
+        q.closest('section').dataset.turnId='turn-'+(2*n-1);
+        a.closest('section').dataset.turnId='turn-'+(2*n);
+        const wrapper=document.createElement('div');wrapper.dataset.virtualizedTurn='';
+        wrapper.append(q.closest('section'),a.closest('section'));list.prepend(wrapper);
+      }
+    });
+    const nativeShort=p.locator('[data-td-answer] [data-message-id=a503] .markdown');
+    await nativeShort.waitFor();await short.waitFor({state:'hidden'});
+    await p.waitForTimeout(360);
+    const shortHanded=await nativeShort.evaluate(glyph);
+    console.log('I157 short answer source line', {shortLine,shortHanded});
+    assert.ok(Math.abs(shortHanded-shortLine)<=1,'The short cached reply moved on native handoff');
+    assert.equal(await root.locator('.turn[aria-current=true]').innerText(),'问题 503');
+    assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    // Choosing a verified saved answer transfers reading ownership.
+    // A subsequent native page may have no overlapping old live rows.
+    // The actual destination is present and belongs to the same branch.
+    await centerShort(root.locator('nav'),501);
+    await root.locator('[data-saved-prompt=p501]').click();
+    const saved501=root.locator('.saved-answer[data-prompt=p501]');
+    await saved501.locator('p').waitFor();
+    await p.evaluate(()=>{
+      fixture.modeChanges=0;
+      new MutationObserver(records=>fixture.modeChanges+=records.length)
+        .observe(document.documentElement,{attributeFilter:['data-td-active']});
+      const list=document.getElementById('thread-list');
+      list.replaceChildren();
+      for(const n of [500,501]){
+        const q=append('user','问题 '+n),a=append('assistant','');
+        a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
+        q.parentElement.dataset.messageId='p'+n;a.parentElement.dataset.messageId='a'+n;
+        q.closest('section').dataset.turnId='turn-'+(2*n-1);
+        a.closest('section').dataset.turnId='turn-'+(2*n);
+        const wrapper=document.createElement('div');wrapper.dataset.virtualizedTurn='';
+        wrapper.append(q.closest('section'),a.closest('section'));list.append(wrapper);
+      }
+    });
+    await p.waitForTimeout(450);
+    assert.equal(await p.evaluate(()=>fixture.modeChanges),0,'The previous native selection closed the active saved reader');
+    await p.locator('[data-td-answer] [data-message-id=a501] .markdown').waitFor();
+    assert.equal(await saved501.count(),0);
+    assert.equal(await root.locator('.turn[aria-current=true]').innerText(),'问题 501');
+    assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS · saved selection owns the reader across a disjoint native window');
+    // A successful handoff does not end the logical reading selection.
+    // The native virtualizer can evict that same reply in its next window.
+    await p.evaluate(()=>{
+      const list=document.getElementById('thread-list');
+      list.replaceChildren();
+      for(const n of [503,504]){
+        const q=append('user','问题 '+n),a=append('assistant','');
+        a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
+        q.parentElement.dataset.messageId='p'+n;a.parentElement.dataset.messageId='a'+n;
+        q.closest('section').dataset.turnId='turn-'+(2*n-1);
+        a.closest('section').dataset.turnId='turn-'+(2*n);
+        const wrapper=document.createElement('div');wrapper.dataset.virtualizedTurn='';
+        wrapper.append(q.closest('section'),a.closest('section'));list.append(wrapper);
+      }
+    });
+    await p.waitForTimeout(450);
+    assert.equal(await p.evaluate(()=>fixture.modeChanges),0,'The native reader closed after a successful same-version handoff');
+    await saved501.locator('p').waitFor({timeout:3000});
+    assert.equal(await root.locator('[data-saved-prompt=p501][aria-current=true]').count(),1);
+    assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS · the same logical selection survives a second disjoint native window');
+    await p.evaluate(()=>{
+      const list=document.getElementById('thread-list');
+      list.replaceChildren();
+      for(const n of [500,501,502]){
+        const q=append('user','问题 '+n),a=append('assistant','');
+        a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
+        q.parentElement.dataset.messageId='p'+n;a.parentElement.dataset.messageId='a'+n;
+        q.closest('section').dataset.turnId='turn-'+(2*n-1);
+        a.closest('section').dataset.turnId='turn-'+(2*n);
+        const wrapper=document.createElement('div');wrapper.dataset.virtualizedTurn='';
+        wrapper.append(q.closest('section'),a.closest('section'));list.append(wrapper);
+      }
+    });
+    await p.locator('[data-td-answer] [data-message-id=a501] .markdown').waitFor();
+    await saved501.waitFor({state:'hidden'});
+    // The same version can transfer again into an interior native row.
+    // The native tail remains connected while the interior reply is evicted.
+    const firstPaint=await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>{
+      const list=document.getElementById('thread-list');
+      for(const id of ['p500','p501']){
+        list.querySelector('[data-message-id="'+id+'"]').closest('[data-virtualized-turn]').remove();
+      }
+      for(const n of [503,504]){
+        const q=append('user','问题 '+n),a=append('assistant','');
+        a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
+        q.parentElement.dataset.messageId='p'+n;a.parentElement.dataset.messageId='a'+n;
+        q.closest('section').dataset.turnId='turn-'+(2*n-1);
+        a.closest('section').dataset.turnId='turn-'+(2*n);
+        const wrapper=document.createElement('div');wrapper.dataset.virtualizedTurn='';
+        wrapper.append(q.closest('section'),a.closest('section'));list.append(wrapper);
+      }
+      setTimeout(()=>{
+        const r=document.getElementById('turndeck-root').shadowRoot,saved=r.querySelector('.saved-answer[data-prompt=p501]:not([hidden])');
+        done({active:document.documentElement.hasAttribute('data-td-active'),body:!!saved?.querySelector('p')});
+      },0);
+    })));
+    assert.deepEqual(firstPaint,{active:true,body:true},'The native interior eviction exposed a blank reading frame');
+
+    assert.equal(await p.evaluate(()=>fixture.modeChanges),0);
+    assert.equal(await root.locator('[data-saved-prompt=p501][aria-current=true]').count(),1);
+    assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS · same-frame interior eviction restores verified content before paint');
+
+
   }finally{await ctx.close()}
 }
 async function main(){

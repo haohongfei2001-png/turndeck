@@ -599,7 +599,18 @@ namespace TurndeckArchive {
           if(el.scrollLeft||el.scrollTop)other.push([i,el.scrollLeft,el.scrollTop]);
         });
         const y=pane.scrollTop;
-        const mark=y?markAt(pane,TurndeckReading.textAnchor(pane.getBoundingClientRect(),n=>pane.contains(n),root)):undefined;
+        const box=pane.getBoundingClientRect();
+        let line=TurndeckReading.textAnchor(box,n=>pane.contains(n),root);
+        if(!line&&!y){
+          // A short response may not cross the usual sampling line.
+          // Its first glyph is still an exact same-version position.
+          for(const node of textNodes(pane)){
+            if(!node.data.trim())continue;
+            const first={node,index:0,dy:0},top=TurndeckReading.lineTop(first);
+            if(top!==undefined&&top>=box.top&&top<box.bottom){line={...first,dy:top-box.top};break}
+          }
+        }
+        const mark=markAt(pane,line);
         const pos={y,inner,other,mark};
         positions.set(chosen.version,pos);
         return pos;
@@ -618,6 +629,22 @@ namespace TurndeckArchive {
       if(chosen&&!pane.hidden&&allowed()){
         return {prompt:chosen.prompt,reply:chosen.reply,...keepPosition()!};
       }
+    }
+    // The visible or explicitly requested saved answer is the current
+    // reading destination, independent of the underlying native window.
+    // A verified version still belongs to the reader after its native
+    // body has taken over. A later virtual eviction may use that copy again.
+    function owns(turn:Turn|undefined){
+      if(!turn?.promptId||!turn.replyId||turn.ambiguous||!allowed())return false;
+      const m=index.get(turn.promptId);
+      return m?.reply===turn.replyId&&m.question===turn.question;
+    }
+    function destination(){
+      const target=requested?.target??chosen;
+      if(!target||!allowed()||index.get(target.prompt)?.version!==target.version)return;
+      const pos=chosen?.version===target.version?keepPosition():positions.get(target.version);
+      return {prompt:target.prompt,reply:target.reply,question:target.question,mark:pos?.mark,
+        place:pos&&{y:pos.y,left:0,inner:pos.inner}};
     }
     function renderBody(row:Row){
       const {parts,shared,media,source}=JSON.parse(row.body) as Missing & {parts:Part[];shared?:string[]};
@@ -977,7 +1004,7 @@ namespace TurndeckArchive {
     // A pointer can land before scroll dispatch anywhere on the rail. Only
     // break frame coalescing when the visible span has outrun real buttons.
     function ensureVisible(){if(head.uncovered()||tail.uncovered())paint()}
-    return {refresh,invalidate,dismiss,reset,pause,hits,find,highlight,layout,place,ensureVisible,
+    return {refresh,invalidate,dismiss,reset,pause,hits,find,highlight,layout,place,destination,owns,ensureVisible,
       get showing(){return !!chosen},get prompt(){return chosen?.prompt},get selecting(){return !!requested},get prefix(){return head.box.isConnected?1:0},
       get end(){return tail.box.isConnected?tail.box:null},
       dispose(){reset();sizes.disconnect();nav.removeEventListener('scroll',scrolled)}};

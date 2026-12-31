@@ -10,7 +10,7 @@
     document.documentElement.removeAttribute('data-td-active');
     document.documentElement.removeAttribute('data-td-continuous');
     document.documentElement.removeAttribute('data-td-wide');document.documentElement.style.removeProperty('--td-zoom');
-    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper','archive','slot']){
+    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper','archive','slot','room','room-origin','prefix']){
       const attr='data-td-'+name;
       document.querySelectorAll('['+attr+']').forEach(el=>el.removeAttribute(attr));
     }
@@ -867,7 +867,7 @@
   document.addEventListener('selectionchange',()=>{if(!getSelection()?.isCollapsed)pauseFollow()},listen);
   function followEnd(){
     if(following&&active&&busy&&scroller&&reading(turns.at(-1))){
-      scroller.scrollTop=scroller.scrollHeight;rememberPosition();return true;
+      nativeSlots.clearRoom();scroller.scrollTop=scroller.scrollHeight;rememberPosition();return true;
     }
     return false;
   }
@@ -943,7 +943,7 @@
     if(el.scrollLeft||el.scrollTop)place.inner.unshift([index,el.textContent?.length??0,el.scrollLeft,el.scrollTop]);
     rememberFor(turn,place);saveLater();
   },{...listen,capture:true,passive:true});
-  function restorePosition(atOrigin=false){
+  function restorePosition(atOrigin=false,explicit=false){
     if(!scroller||!selected)return;
     // While a saved virtual turn is mounting, the first layout can contain
     // just the shell, or a clamped 0px range. Rebuild from the original
@@ -981,9 +981,13 @@
     const first=view?.answers[0],last=view?.answers.at(-1);
     // A caret inside a short answer is not a reason to crop its beginning.
     // Keep the reading line when the whole reply cannot fit in the pane.
-    if(continuous()&&anchor&&first&&last&&guard?.lineOffset===undefined&&
-       last.getBoundingClientRect().bottom-first.getBoundingClientRect().top<=scroller.clientHeight-20)
+    if(explicit&&continuous()&&anchor&&first&&last&&guard?.lineOffset===undefined&&
+       last.getBoundingClientRect().bottom-first.getBoundingClientRect().top<=scroller.clientHeight-20){
+      // User reselects a short reply: read it whole. An automatic rebase
+      // or source handoff retains the actual saved line instead.
+      if(place)delete place.anchor;
       anchor=undefined;
+    }
     let y=place?.y??0;
     if(continuous()&&!anchor){
       // At the top there may be no text caret to save. A late native
@@ -1005,6 +1009,8 @@
         place.y=y;
       }
     }
+    if(nativeRange()&&first)nativeSlots.align(scroller,y);
+    else nativeSlots.clearRoom();
     scroller.scrollLeft=place?.left??0;
     scroller.scrollTop=y;
     appliedScroll=scroller.scrollTop;
@@ -1014,13 +1020,15 @@
   const nativeSlots=new TurndeckReading.NativeSlots();
   const nativeRange=()=>continuous()&&main?.hasAttribute('data-app-shell-main-surface')&&turns[0]?.virtualized;
   function syncSlots(){
-    if(active&&scroller&&nativeRange())nativeSlots.sync(turns,scroller.clientWidth);
+    if(active&&scroller&&nativeRange())nativeSlots.sync(turns,scroller.clientWidth,scroller);
   }
   const answerSize=new ResizeObserver(()=>{
     syncSlots();
     if(viewportRepair||followEnd())return;
     if(resuming){publishWhenReady();return}
-    if(!active||!scroller||archive.showing||(!positions.get(selected)?.anchor&&!settling?.bookmark))return;
+    if(!active||!scroller||archive.showing)return;
+    if(nativeRange()&&!readerScroll&&!earlier){restorePosition();return}
+    if(!positions.get(selected)?.anchor&&!settling?.bookmark)return;
     if(scroller.scrollTop===appliedScroll||clampedByLayout(scroller))restorePosition();
   });
   const unseen = new Set<string>();
@@ -4677,6 +4685,8 @@
     answerSize.disconnect();
     for(const answer of view?.answers??[])answerSize.observe(answer);
     if(nativeRange()){
+      const range=turns[0].user.closest('[data-virtualized-turn]')?.parentElement?.parentElement;
+      if(range&&range!==scroller&&range!==main)answerSize.observe(range);
       for(const turn of turns){
         const inner=turn.user.closest('[data-virtualized-turn]')?.firstElementChild;
         if(inner?.querySelector('[data-turn-transcript]')||inner?.matches('[data-turn-transcript]'))answerSize.observe(inner);
@@ -4963,7 +4973,7 @@
     for(const d of drafts)if(d.quote&&!d.quote.answer.hasAttribute('data-td-hidden'))
       $('.quote-limit',d.row)?.remove();
     if(!to?.shared||from?.answers!==to.answers||previous===id){
-      restorePosition(atOrigin);
+      restorePosition(atOrigin,record);
       // After a switch the shell may shift the text by a partial viewport
       // or follow the bottom. Yield immediately on the next real gesture.
       if(!continuous()&&previous!==id&&appliedScroll>0&&appliedScroll+scroller.clientHeight<scroller.scrollHeight-1){
@@ -5500,6 +5510,7 @@
     scroller!.addEventListener('scrollend',finishReading,{passive:true});
   }
   function unbindViewport(){
+    nativeSlots.clear();
     scroller?.removeEventListener('scroll',rememberPosition);
     scroller?.removeEventListener('scrollend',finishReading);
   }
@@ -5711,7 +5722,7 @@
     delete html.dataset.tdActive;delete html.dataset.tdContinuous;delete html.dataset.tdWide;html.style.removeProperty('--td-zoom');
     for(const el of tagged) for(const name of ['document','classic','scroll','form','native','hidden','answer','shared'])el.removeAttribute('data-td-'+name);
     tagged.clear();
-    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper','archive','slot']){
+    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper','archive','slot','room','room-origin','prefix']){
       const attr='data-td-'+name;
       for(const el of all('['+attr+']'))el.removeAttribute(attr);
     }
@@ -6033,6 +6044,19 @@
       trackSidebar();
       if(viewportRepair)return;
       const next=snapshot??collect(m);
+      // The current reading identity outlives the virtualizer. A saved
+      // destination remains authoritative during handoff; the same verified
+      // native answer can then return to its saved copy if evicted again.
+      const priorSelection=turns[rows.get(selected)?.index??-1];
+      const cachedTarget=(!selected||!next.some(t=>t.id===selected))?archive.destination():undefined;
+      if(cachedTarget){offscreen=cachedTarget;selected='';settling=undefined}
+      else if(priorSelection?.virtualized&&!next.some(t=>t.promptId===priorSelection.promptId)&&
+              next.some(t=>t.virtualized)&&archive.owns(priorSelection)){
+        parkReading(priorSelection);
+        if(!pending&&!next.some(t=>t.promptId===turns.at(-1)?.promptId)){
+          lostTail??=turns.at(-1)?.promptId;browsingHistory=true;
+        }
+      }
       const middle=middleRange(next);
       // Range identity comes from overlapping verified pairs. A native
       // virtualizer can slide independently of our own pagination requests.
@@ -6072,16 +6096,13 @@
       }
       const touched=earlier?.touched;
       const loadedPage=settleEarlier(next),historyLine=loadedPage?.page.line;
-      // A reused outer wrapper can move to an older prompt. Transfer state
-      // by the site's unique identity before the old ID can mean another row.
-      const priorSelection=turns[rows.get(selected)?.index??-1];
       let returning=false;
       if(offscreen){
         const target=offscreen,back=next.find(t=>t.promptId===target.prompt);
         if(back&&!back.ambiguous&&back.replyId===target.reply&&back.question===target.question){
           selected=back.id;offscreen=undefined;returning=true;
           if(target.place)rememberFor(back,{...target.place,anchor:TurndeckArchive.anchorAt(back,target.mark)});
-        }else if(back)offscreen=undefined;
+        }else if(back&&!cachedTarget)offscreen=undefined;
       }
       // An interior pair may also be temporarily removed by a normal
       // rerender. The same native tail proves this is not a lost send target.
@@ -6190,8 +6211,14 @@
   }
   function schedule(){
     if(active&&!viewportRepair&&!disposed){
-      const tail=turns.at(-1);
-      if(resuming||tail?.virtualized&&!tail.user.isConnected){settleViewport();return}
+      const tail=turns.at(-1),view=turns[rows.get(selected)?.index??-1];
+      // Resolve a detached reading body before the same paint, just as
+      // for the native tail. A surviving tail is not evidence the reader
+      // still has its selected virtual reply.
+      if(resuming||tail?.virtualized&&!tail.user.isConnected||
+         view?.virtualized&&(!view.user.isConnected||!!view.assistant&&!view.assistant.isConnected)){
+        settleViewport();return;
+      }
     }
     if(document.hidden&&!disposed)scheduleActivity();
     if(!refreshFrame&&!disposed)refreshFrame=requestAnimationFrame(refresh);

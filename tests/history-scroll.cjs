@@ -470,10 +470,14 @@ module.exports=check=>{
     const samples=await box.evaluate(async el=>{
       const out=[];
       for(let i=0;i<4;i++){
+        const shell=fixture.row.querySelector('[data-chatgpt-assistant-response]');
         fixture.body.remove();fixture.row.style.height='1px';
+        // A mounted response shell can retain a nonzero action-bar
+        // height although none of the actual response body is present.
+        shell.style.minHeight='16px';
         await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
         out.push([el.scrollTop,el.querySelectorAll('[data-td-answer]')[1].getBoundingClientRect().top]);
-        fixture.row.querySelector('[data-chatgpt-assistant-response]').append(fixture.body);fixture.row.style.height='360px';
+        shell.style.removeProperty('min-height');shell.append(fixture.body);fixture.row.style.height='360px';
         await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
         out.push([el.scrollTop,el.querySelectorAll('[data-td-answer]')[1].getBoundingClientRect().top]);
       }
@@ -487,6 +491,82 @@ module.exports=check=>{
     assert.equal(await d.inputValue(),'保留这一稿');assert.deepEqual(await sent(),[]);
     await require('./enter.cjs').leave(r);
     assert.equal(await p.locator('[data-td-slot]').count(),0,'Native geometry was left behind after return');
+  });
+  check('I157-continuous-native-range',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelector('main').dataset.appShellMainSurface='';
+      list.replaceChildren();
+      const outer=document.createElement('div'),native=document.createElement('div');
+      outer.dataset.virtualizedTurnsBelow='true';
+      outer.style.height='1020px';outer.append(native);list.append(outer);
+      for(let i=1;i<=4;i++){
+        const box=document.createElement('div');
+        box.dataset.virtualizedTurn='';box.style='height:240px;contain:size;overflow:clip;margin-top:12px';
+        box.innerHTML='<div data-turn-transcript><div data-transcript-key="user-'+i+'"><div data-accepted-prompt-id="accepted-'+i+'"><div data-user-message-bubble>问题 '+i+'</div></div></div>'+
+          '<div data-transcript-key="assistant-'+i+'"><div data-chatgpt-assistant-response><div data-dil-response style="height:240px">回答 '+i+'</div></div></div></div>';
+        native.append(box);
+      }
+      fixture.range=outer;
+    },{once:true}));
+    await openContinuous(p,open,4);
+    const cards=r.locator('nav .turn'),box=p.locator('#scroll');
+    await cards.last().click();await d.fill('保留草稿');await frame(p);
+    const line=()=>box.evaluate(el=>el.querySelectorAll('[data-td-answer]')[3].getBoundingClientRect().top-el.getBoundingClientRect().top);
+    assert.ok(Math.abs(await line()-10)<2,'The selected line cannot reach its reading inset in a short native range');
+    // The real host changes its estimated virtual height before the new
+    // window is available. The passage must not move on a painted frame.
+    const shifts=await box.evaluate(async el=>{
+      const out=[];
+      for(const height of [850,1350,900,1200,1020]){
+        fixture.range.style.height=height+'px';
+        await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
+        out.push(el.querySelectorAll('[data-td-answer]')[3].getBoundingClientRect().top-el.getBoundingClientRect().top);
+      }
+      return out;
+    });
+    assert.ok(shifts.every(y=>Math.abs(y-10)<2),'The native range displaced the selected line: '+shifts);
+    await cards.first().click();await frame(p);
+    assert.ok(Math.abs(await box.evaluate(el=>el.querySelector('[data-td-answer]').getBoundingClientRect().top-el.getBoundingClientRect().top)-10)<2);
+    assert.equal(await d.inputValue(),'保留草稿');assert.deepEqual(await sent(),[]);
+    await require('./enter.cjs').leave(r);
+    assert.equal(await p.locator('[data-td-room]').count(),0,'Reader range left behind after exit');
+  });
+  check('I157-continuous-native-prefix',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelector('main').dataset.appShellMainSurface='';
+      list.replaceChildren();
+      const outer=document.createElement('div'),native=document.createElement('div');
+      native.style.marginTop='0px';outer.style.height='1600px';outer.append(native);list.append(outer);
+      for(let i=1;i<=4;i++){
+        const box=document.createElement('div');
+        box.dataset.virtualizedTurn='';box.style='height:240px;contain:size;overflow:clip;margin-top:12px';
+        box.innerHTML='<div data-turn-transcript><div data-transcript-key="user-'+i+'"><div data-accepted-prompt-id="accepted-'+i+'"><div data-user-message-bubble>问题 '+i+'</div></div></div>'+
+          '<div data-transcript-key="assistant-'+i+'"><div data-chatgpt-assistant-response><div data-dil-response style="height:240px">回答 '+i+'</div></div></div></div>';
+        native.append(box);
+      }
+      fixture.first=native.firstElementChild;fixture.native=native;
+    },{once:true}));
+    await openContinuous(p,open,4);
+    const cards=r.locator('nav .turn'),box=p.locator('#scroll');
+    await cards.nth(2).click();await d.fill('保留草稿');await frame(p);
+    const expected=await box.evaluate(el=>el.scrollTop);
+    const sample=await box.evaluate(async el=>{
+      const out=[];
+      for(let i=0;i<4;i++){
+        fixture.first.remove();fixture.native.style.marginTop='76px';
+        await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
+        out.push(el.scrollTop);
+        fixture.native.prepend(fixture.first);fixture.native.style.marginTop='0px';
+        await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
+        out.push(el.scrollTop);
+      }
+      return out;
+    });
+    assert.ok(sample.every(y=>Math.abs(y-expected)<2),'The leading virtual estimate changed the selected coordinate: '+sample);
+    assert.equal(await d.inputValue(),'保留草稿');assert.deepEqual(await sent(),[]);
+    await require('./enter.cjs').leave(r);
+    assert.equal(await p.locator('[data-td-prefix]').count(),0);
+    assert.equal(await p.locator('[data-virtualized-turn]').first().evaluate(el=>el.parentElement.style.marginTop),'0px');
   });
   check('I157-continuous-short-return',async({p,r,open,sent})=>{
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{

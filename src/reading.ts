@@ -66,11 +66,60 @@ namespace TurndeckReading {
     private width=0;
     private heights=new Map<string,number>();
     private marked=new Set<HTMLElement>();
+    private room?:HTMLElement;
+    private range?:{list:HTMLElement;first:string;margin:string;tops:Map<string,number>};
+    private clearPrefix(){
+      this.range?.list.removeAttribute('data-td-prefix');
+      this.range=undefined;
+    }
+    // The site's leading spacer estimates the extent of evicted groups.
+    // Once a group has a measured reading extent, the overlapping group
+    // owns the shared coordinate across a native-window replacement.
+    private prefix(groups:Map<HTMLElement,TurndeckTranscript.Turn|undefined>,scroll:HTMLElement){
+      const entries=[...groups].flatMap(([el,t])=>t?.promptId&&t.replyId&&!t.ambiguous?
+        [[el,JSON.stringify([t.promptId,t.replyId])] as const]:[]);
+      const list=entries[0]?.[0].parentElement;
+      const margin=list?.style.marginTop;
+      if(!list||!margin||!/^\d+(?:\.\d+)?px$/.test(margin)||entries.some(([el])=>el.parentElement!==list)){
+        this.clearPrefix();return;
+      }
+      const first=entries[0][1],prior=this.range;
+      if(prior?.list!==list)this.clearPrefix();
+      const origin=()=>scroll.scrollTop-scroll.getBoundingClientRect().top;
+      if(prior?.list===list&&(prior.first!==first||prior.margin!==margin)){
+        const overlap=entries.find(([,id])=>prior.tops.has(id));
+        if(overlap){
+          const [el,id]=overlap;
+          const delta=prior.tops.get(id)!-el.getBoundingClientRect().top-origin();
+          const current=parseFloat(getComputedStyle(list).marginTop);
+          const next=Math.max(0,Math.round((current+delta)*2)/2);
+          if(Math.abs(next-parseFloat(margin))<.5)list.removeAttribute('data-td-prefix');
+          else if(list.getAttribute('data-td-prefix')!==String(next))list.setAttribute('data-td-prefix',String(next));
+        }else list.removeAttribute('data-td-prefix');
+      }
+      const start=origin();
+      this.range={list,first,margin,tops:new Map(entries.map(([el,id])=>[id,el.getBoundingClientRect().top+start]))};
+    }
+    clearRoom(){
+      this.room?.removeAttribute('data-td-room');
+      this.room?.removeAttribute('data-td-room-origin');
+      this.room=undefined;
+    }
+    align(scroll:HTMLElement,y:number){
+      if(!Number.isFinite(y)||y<=0){this.clearRoom();return}
+      if(this.room!==scroll){
+        this.clearRoom();this.room=scroll;
+        if(getComputedStyle(scroll).position==='static')scroll.setAttribute('data-td-room-origin','');
+      }
+      const endpoint=String(Math.ceil(y+scroll.clientHeight));
+      if(scroll.getAttribute('data-td-room')!==endpoint)scroll.setAttribute('data-td-room',endpoint);
+    }
     clear(){
+      this.clearRoom();this.clearPrefix();
       for(const el of this.marked)el.removeAttribute('data-td-slot');
       this.marked.clear();this.heights.clear();this.width=0;
     }
-    sync(turns:TurndeckTranscript.Turn[],width:number){
+    sync(turns:TurndeckTranscript.Turn[],width:number,scroll:HTMLElement){
       if(width!==this.width){this.clear();this.width=width}
       const groups=new Map<HTMLElement,TurndeckTranscript.Turn|undefined>();
       for(const turn of turns){
@@ -92,7 +141,7 @@ namespace TurndeckReading {
         const version=JSON.stringify([turn.promptId,turn.replyId]);
         // Measure the native inner box, not the outer minimum we set.
         // A real smaller answer must be able to shrink at the same width.
-        if(turn.assistant.offsetHeight>0){
+        if(turn.assistant.offsetHeight>0&&TurndeckTranscript.responseOf(turn)==='ready'){
           const extent=(el.firstElementChild as HTMLElement).offsetHeight;
           if(extent>0)this.heights.set(version,extent);
         }
@@ -102,6 +151,7 @@ namespace TurndeckReading {
           this.marked.add(el);
         }else if(this.marked.delete(el))el.removeAttribute('data-td-slot');
       }
+      this.prefix(groups,scroll);
     }
   }
   export type InnerOffset=[number,number,number,number];
