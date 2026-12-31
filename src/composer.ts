@@ -3,7 +3,7 @@
 namespace TurndeckComposer {
   type El=HTMLElement;
   const {$,all}=TurndeckPage;
-  const {editor,form,visible,shown,actionVisible,withoutSuggestion}=TurndeckPage;
+  const {editor,form,shown,actionVisible,withoutSuggestion}=TurndeckPage;
   const {selector,promptText}=TurndeckTranscript;
   export const configSelector='button[data-composer-navigation-target="reasoning"],button[data-octane-web-search-toggle],button[data-octane-web-search-pill]:not([data-octane-web-search-placeholder]),button[data-testid="model-switcher-dropdown-button"],button[data-model-selector],button[data-reasoning-selector],button[data-tool-mode],button[aria-label="选择 ChatGPT 模型"],button[aria-label="Choose ChatGPT model"]';
   export function configControls(){
@@ -12,8 +12,9 @@ namespace TurndeckComposer {
     const owner=form(e);
     // The native search switch lives inside a closed tools menu. Only use
     // its unique, explicitly stateful toggle, never a hidden action or clone.
-    const switches=all('button[type=button][data-octane-web-search-toggle]:is([aria-pressed=true],[aria-pressed=false])',owner);
-    const toggle=switches.length===1&&all('[data-octane-native-image-menu-trigger]',owner).some(visible)?switches[0]:null;
+    const switches=all('button[type=button][data-octane-web-search-toggle]:is([aria-pressed=true],[aria-pressed=false])',owner)
+      .filter(b=>!b.closest('[inert],[data-app-shell-active-page="false"]'));
+    const toggle=switches.length===1&&all('[data-octane-native-image-menu-trigger]',owner).some(actionVisible)?switches[0]:null;
     const candidates=all(configSelector,owner);
     for(const header of document.querySelectorAll('header')){
       if(header.closest(selector)||owner.contains(header)||header.parentElement?.closest('header'))continue;
@@ -22,7 +23,7 @@ namespace TurndeckComposer {
     if(candidates.length>1)candidates.sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
     return candidates.filter((b):b is HTMLButtonElement=>b instanceof HTMLButtonElement&&
       !b.closest('[data-app-shell-active-page="false"],#ds-sidebar')&&!b.closest(selector)&&
-      (b===toggle||shown(b)&&!(toggle&&b.hasAttribute('data-octane-web-search-pill')))&&
+      (b===toggle||actionVisible(b)&&!(toggle&&b.hasAttribute('data-octane-web-search-pill')))&&
       (owner.contains(b)||!!b.closest('header')));
   }
   export const configName=(b:HTMLButtonElement)=>b.innerText.trim()||b.dataset.modelSelector||

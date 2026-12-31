@@ -104,6 +104,43 @@ module.exports=check=>{
     assert.deepEqual(await sent(),['乙稿']);assert.equal(await a.inputValue(),'甲稿');
     assert.equal(await p.evaluate(()=>cached.value),'');
   });
+  // The app may retain inactive header/menu controls. They cannot
+  // describe the effective configuration, obstruct sending or receive a click.
+  for(const kind of ['header','toggle'])check('I158-maturity-config-'+kind,async({p,r,d,open,sent,wait})=>{
+    await open();await d.fill('甲稿');await r.locator('[data-td-add]').click();
+    const a=d.first(),b=d.nth(1);await b.fill('乙稿');
+    await p.evaluate(kind=>{
+      const form=editor.closest('form'),make=(text,id)=>{
+        const button=document.createElement('button');button.type='button';button.textContent=text;
+        if(kind==='header'){
+          button.dataset.modelSelector=id;button.setAttribute('aria-haspopup','menu');
+        }else{
+          button.dataset.octaneWebSearchToggle='';button.setAttribute('aria-pressed','false');
+        }
+        button.onclick=()=>{fixture.configClicks.push(id);button.setAttribute('aria-pressed','true')};
+        return button;
+      };
+      fixture.configClicks=[];
+      const current=make('当前配置','current'),cached=make('旧配置','cached');
+      const abandoned=document.createElement(kind==='header'?'header':'div');abandoned.inert=true;
+      cached.setAttribute('aria-expanded','true');abandoned.append(cached);
+      if(kind==='header'){
+        document.body.prepend(abandoned);form.append(current);
+      }else{
+        const trigger=document.createElement('button');trigger.type='button';trigger.dataset.octaneNativeImageMenuTrigger='';trigger.textContent='+';
+        const menu=document.createElement('div');menu.hidden=true;menu.append(current);
+        form.append(trigger,menu,abandoned);
+      }
+    },kind);
+    const config=r.locator('.configuration button');
+    await config.filter({hasText:'当前配置'}).waitFor({timeout:2000});
+    assert.equal(await config.count(),1,'An inert cache is not part of the active configuration');
+    await config.click();assert.deepEqual(await p.evaluate(()=>fixture.configClicks),['current']);
+    await r.locator('.turn').first().click();
+    assert.equal(await a.inputValue(),'甲稿');assert.equal(await b.inputValue(),'乙稿');
+    await b.press('Enter');await wait(()=>fixture.pending);
+    assert.deepEqual(await sent(),['乙稿']);assert.equal(await a.inputValue(),'甲稿');
+  });
   // Losing the composer's route marker must not tear down the independently
   // verified question/answer or draft. Actual delivery remains blocked.
   for(const kind of ['foreign','missing'])check('I158-composer-binding-'+kind,async({p,r,d,open,sent,wait})=>{
