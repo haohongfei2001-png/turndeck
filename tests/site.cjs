@@ -6,7 +6,7 @@ const path=require('node:path');
 const ext=path.resolve(__dirname,'../extension');
 async function inspect(){
   const ctx=await require('./test-window.cjs').launch(chromium,'',{
-    executablePath:process.env.CHROMIUM_PATH,channel:'chromium',headless:process.env.TD_HEADFUL!=='1',
+    executablePath:process.env.CHROMIUM_PATH,channel:'chromium',headless:!process.argv.includes('--visible'),
     locale:'zh-CN',viewport:{width:1350,height:840},
     args:['--disable-extensions-except='+ext,'--load-extension='+ext],
     ignoreDefaultArgs:['--disable-extensions']

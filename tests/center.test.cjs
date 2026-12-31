@@ -127,39 +127,67 @@ test('changing tests or runtime invalidates evidence, and an unexecuted P0 canno
   }
 });
 
-test('headless tests never query the desktop and visible tests require a fitting display',async()=>{
-  const {launch,placement}=require('./test-window.cjs');
-  const main={left:0,top:30,width:1920,height:1050};
-  const side={left:-800,top:0,width:800,height:1280};
-  const viewport={width:1440,height:900},screens=[main,side];
+const {launch,placement,preflight}=require('./test-window.cjs');
+const primary={left:0,top:30,width:1920,height:1050};
+const narrow={left:-800,top:0,width:800,height:1280};
+const side={left:-1920,top:0,width:1920,height:1080};
+const viewport={width:1440,height:900};
+test('background never reads the desktop and legacy environment cannot opt into visible or primary',async()=>{
   const options={headless:true,viewport};
   const stub={launchPersistentContext:async(_,opts)=>opts};
-  assert.equal(await launch(stub,'',options,'darwin',()=>assert.fail()),options);
-  assert.throws(()=>placement([main],viewport),/deferred/);
-  await assert.rejects(launch(stub,'',{...options,headless:false},'darwin',()=>screens,false),/deferred/);
-  assert.equal(placement(screens,viewport,true).area,main);
-  assert.equal(placement(screens,{width:680,height:840}).area,side);
-  const above={left:0,top:-1080,width:1920,height:1080};
-  assert.deepEqual(placement([...screens,above],viewport).args,['--window-position=0,-1080','--window-size=1456,996']);
+  assert.equal(await launch(stub,'',options,{preflight:assert.fail}),options);
+  const env={TD_HEADFUL:'1',TD_VISIBLE:'1',TD_SCREEN:'primary'};
+  assert.throws(()=>preflight(viewport,assert.fail,[],env),/deferred/);
+  assert.throws(()=>preflight(viewport,assert.fail,['--visible'],env),/deferred/);
+  for(const name of ['site','multiline','performance','workflow','installed']){
+    const script=fs.readFileSync(path.join(__dirname,name+'.cjs'),'utf8');
+    assert.doesNotMatch(script,/TD_HEADFUL|TD_VISIBLE|TD_SCREEN/);
+    assert.match(script,/test-window\.cjs/);
+  }
 });
-
-test('a misplaced Mac window closes before use, without moving other windows',async()=>{
-  const {launch}=require('./test-window.cjs');
-  const area={left:-1920,top:0,width:1920,height:1080};
-  const options={headless:false,viewport:{width:1440,height:900},args:['--load-extension=fixture']};
-  let bounds=area,closed=0;
-  const ctx={pages:()=>[{}],close:async()=>closed++,
-    newCDPSession:async()=>({send:async()=>({bounds}),detach:async()=>{}})};
+test('no primary fallback or viewport reduction, even for a former primary override',async()=>{
+  for(const screens of [[primary],[primary,narrow]]){
+    assert.throws(()=>placement(screens,viewport,true),/secondary/);
+    const mac={preflight:v=>preflight(v,()=>({screens,idle:20}),['--visible'],{})};
+    await assert.rejects(launch({launchPersistentContext:assert.fail},'',{headless:false,viewport},mac),/secondary/);
+  }
+  assert.equal(placement([primary,narrow],{width:680,height:840}).area,narrow);
+  const above={left:0,top:-1080,width:1920,height:1080};
+  assert.deepEqual(placement([primary,narrow,above],viewport).args,['--window-position=0,-1080','--window-size=1456,996']);
+  for(const idle of [0,2,NaN,undefined]){
+    assert.throws(()=>preflight(viewport,()=>({screens:[primary,side],idle}),['--visible'],{}),/in use/);
+  }
+});
+test('only the isolated context closes if misplaced or interrupted, without a second launch',async t=>{
+  const options={headless:false,viewport,args:['--load-extension=fixture']};
+  let bounds=primary,closed=0,stopped=0,opened=0,interrupt;
+  const mac={preflight:v=>preflight(v,()=>({screens:[primary,side],idle:20}),['--visible'],{}),
+    watchDesktop:(_,stop)=>{interrupt=stop;return ()=>stopped++}};
   const browser={launchPersistentContext:async(_,opts)=>{
+    opened++;
     assert.deepEqual(opts.args,[...options.args,'--window-position=-1920,0','--window-size=1456,996']);
-    return ctx;
+    const ctx=new (require('node:events').EventEmitter)();
+    return Object.assign(ctx,{pages:()=>[{}],close:async()=>{closed++;ctx.emit('close')},
+      newCDPSession:async()=>({send:async()=>({bounds}),detach:async()=>{}})});
   }};
-  const open=()=>launch(browser,'',options,'darwin',()=>[{},area],false);
-  assert.equal(await open(),ctx);
-  assert.equal(closed,0);
-  bounds={...area,left:-1000};
+  const open=()=>launch(browser,'',options,mac);
   await assert.rejects(open(),/outside selected display/);
-  assert.equal(closed,1);
+  assert.equal(closed,1);assert.equal(interrupt,undefined);
+  bounds=side;
+  const ctx=await open();
+  await ctx.close();
+  assert.equal(stopped,1);
+  await open();
+  const code=process.exitCode;
+  t.mock.method(console,'error',()=>{});
+  try{
+    interrupt();
+    assert.equal(process.exitCode,1);
+    await assert.rejects(open(),/Desktop input/);
+    const bg={headless:true,viewport};
+    assert.equal(await launch({launchPersistentContext:async(_,opts)=>opts},'',bg,mac),bg);
+  }finally{process.exitCode=code}
+  assert.deepEqual([opened,closed,stopped],[3,3,2]);
 });
 
 test('independent checks still run after a failed suite without granting a pass',t=>{

@@ -91,7 +91,7 @@ async function check(browser, viewport, reducedMotion) {
 }
 
 (async () => {
-  const browser = await chromium.launch({executablePath:browserPath()});
+  const browser = await chromium.launch({headless:true,executablePath:browserPath()});
   try {
     for (const viewport of [{width:1280,height:850},{width:320,height:692}]) {
       for (const mode of ['no-preference','reduce']) await check(browser, viewport, mode);

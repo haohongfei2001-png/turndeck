@@ -1,55 +1,83 @@
-// Only the isolated Playwright profiles use this launcher. No desktop automation.
+// Isolated Playwright profiles only. Never activate or reposition another app.
 'use strict';
-const {execFileSync}=require('node:child_process');
-
-function macScreens(){
-  // NSScreen orders the menu-bar display first. Convert Cocoa points to
-  // Chromium's top-left coordinates, including displays left of or above it.
-  return JSON.parse(execFileSync('/usr/bin/osascript',['-l','JavaScript','-e',`
+const {execFileSync,spawn}=require('node:child_process');
+const osascript='/usr/bin/osascript';
+const desktop=`
 ObjC.import('AppKit')
-const screens=$.NSScreen.screens
-const top=screens.objectAtIndex(0).frame.size.height
-const areas=[]
-for(let i=0;i<screens.count;i++){
-  const screen=screens.objectAtIndex(i), r=screen.visibleFrame
-  areas.push({left:r.origin.x,top:top-r.origin.y-r.size.height,width:r.size.width,height:r.size.height})
+ObjC.import('CoreGraphics')
+function inspect(){
+  const screens=$.NSScreen.screens, top=screens.objectAtIndex(0).frame.size.height
+  const areas=[]
+  for(let i=0;i<screens.count;i++){
+    const screen=screens.objectAtIndex(i), r=screen.visibleFrame
+    areas.push({left:r.origin.x,top:top-r.origin.y-r.size.height,width:r.size.width,height:r.size.height})
+  }
+  return areas
 }
-JSON.stringify(areas)
-`],{encoding:'utf8',timeout:3000}));
+// Read elapsed time only. Never capture keys, pointer coordinates or content.
+function idle(){return $.CGEventSourceSecondsSinceLastEventType(1,4294967295)}
+function uptime(){return $.NSProcessInfo.processInfo.systemUptime}
+`;
+function macDesktop(){
+  return JSON.parse(execFileSync(osascript,['-l','JavaScript','-e',desktop+
+    'JSON.stringify({screens:inspect(),idle:idle(),started:uptime()})'],{encoding:'utf8',timeout:3000}));
 }
-
 function deferred(reason){
   return Object.assign(Error(reason+' Visible test deferred.'),{code:'TD_DISPLAY'});
 }
-
 function inside(area,rect){
   return rect.width>0&&rect.height>0&&rect.left>=area.left&&rect.top>=area.top&&
     rect.left+rect.width<=area.left+area.width&&rect.top+rect.height<=area.top+area.height;
 }
-
-function placement(screens,viewport,primary=false){
-  // Leave room for browser chrome. Do not shrink a benchmark to make it fit.
+function placement(screens,viewport){
+  // The first NSScreen is the primary display, even when another app has focus.
   const width=viewport.width+16,height=viewport.height+96;
-  const area=(primary?screens.slice(0,1):screens.slice(1)).find(r=>r.width>=width&&r.height>=height);
-  if(!area)throw deferred('No suitable '+(primary?'primary':'secondary')+' display.');
+  const area=screens.slice(1).find(r=>r.width>=width&&r.height>=height);
+  if(!area)throw deferred('No suitable secondary display.');
   return {area,args:['--window-position='+area.left+','+area.top,'--window-size='+width+','+height]};
 }
-
-async function launch(chromium,profile,options,platform=process.platform,readScreens=macScreens,primary=process.env.TD_SCREEN==='primary'){
-  if(platform!=='darwin'||options.headless!==false)
-    return chromium.launchPersistentContext(profile,options);
-  const {area,args}=placement(readScreens(),options.viewport,primary);
+let interrupted;
+function preflight(viewport,read=macDesktop,argv=process.argv.slice(2),env=process.env){
+  if(interrupted)throw interrupted;
+  if(!argv.includes('--visible')||env.TD_SCREEN==='primary')
+    throw deferred('Use --visible on a secondary display only.');
+  const {screens,idle,started}=read(),plan=placement(screens,viewport);
+  if(!Number.isFinite(idle)||idle<5)throw deferred('Desktop in use.');
+  return {...plan,screens,started};
+}
+// One background observer per visible run. Stop on takeover, never reactivate.
+function watchDesktop(screens,stop,started){
+  const child=spawn(osascript,['-l','JavaScript','-e',desktop+`
+ObjC.bindFunction('getppid',['int',[]])
+const original=JSON.stringify(${JSON.stringify(screens)})
+while($.getppid()===${process.pid} && idle()>=uptime()-${started} && JSON.stringify(inspect())===original) delay(0.4)
+`],{stdio:'ignore'});
+  let active=true;
+  child.once('error',()=>{if(active)stop()});
+  child.once('exit',()=>{if(active)stop()});
+  return ()=>{active=false;child.kill()};
+}
+async function launch(chromium,profile,options,mac=process.platform==='darwin'?{preflight,watchDesktop}:null){
+  if(!mac||options.headless!==false)return chromium.launchPersistentContext(profile,options);
+  const {area,args,screens,started}=mac.preflight(options.viewport);
   const ctx=await chromium.launchPersistentContext(profile,{...options,args:[...(options.args||[]),...args]});
   try{
-    // Browser and OS may ignore positioning flags. Check before any navigation.
     const cdp=await ctx.newCDPSession(ctx.pages()[0]);
     const {bounds}=await cdp.send('Browser.getWindowForTarget');
     await cdp.detach();
     if(!inside(area,bounds))throw deferred('Test window outside selected display.');
+    const stop=mac.watchDesktop(screens,()=>{
+      const error=deferred('Desktop input, display change or observer unavailable.');
+      interrupted=error;
+      console.error(error.message);
+      process.exitCode=1;
+      void ctx.close({reason:error.message}).catch(()=>{});
+    },started);
+    ctx.once('close',stop);
     return ctx;
   }catch(error){
     await ctx.close();
     throw error;
   }
 }
-module.exports={launch,placement,macScreens};
+module.exports={launch,placement,macDesktop,preflight,watchDesktop};

@@ -125,7 +125,7 @@ async function check(browser,locale,colorScheme,reducedMotion,width){
   }finally{await page.close()}
 }
 async function run(){
-  const browser=await chromium.launch({executablePath:browserPath()});
+  const browser=await chromium.launch({headless:true,executablePath:browserPath()});
   try{
     await check(browser,'zh-CN','light','no-preference',368);
     await check(browser,'en-US','dark','reduce',320);

@@ -346,7 +346,7 @@ async function run(mode,count) {
   const enabled=mode!=='native';
   const context=await require('./test-window.cjs').launch(chromium,'',{
     channel:'chromium', executablePath:process.env.CHROMIUM_PATH || undefined,
-    headless:process.env.TD_HEADFUL!=='1', locale:'zh-CN', viewport,
+    headless:!process.argv.includes('--visible'), locale:'zh-CN', viewport,
     args: enabled?['--disable-extensions-except='+extension,'--load-extension='+extension]:[]
   });
   try {

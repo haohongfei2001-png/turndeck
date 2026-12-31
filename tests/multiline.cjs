@@ -8,7 +8,7 @@ const html=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8');
 const url='https://chatgpt.com/c/td-multiline';
 (async()=>{
   const ctx=await require('./test-window.cjs').launch(chromium,'',{executablePath:process.env.CHROMIUM_PATH,channel:'chromium',
-    headless:process.env.TD_HEADFUL!=='1',locale:'zh-CN',viewport:{width:1440,height:900},
+    headless:!process.argv.includes('--visible'),locale:'zh-CN',viewport:{width:1440,height:900},
     args:['--disable-extensions-except='+extension,'--load-extension='+extension,'--host-resolver-rules=MAP * ~NOTFOUND']});
   try{
     await ctx.route('**/*',r=>r.request().url()===url?r.fulfill({contentType:'text/html; charset=utf-8',body:html}):r.abort());

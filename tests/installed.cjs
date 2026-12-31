@@ -27,7 +27,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     for(const file of [manifest.action.default_popup,manifest.options_ui.page,...[16,32,48,128].map(n=>manifest.icons[n])])
       assert.ok(fs.statSync(path.join(live,file)).size>0,file);
     ctx=await require('./test-window.cjs').launch(chromium,path.join(tmp,'profile'),{
-      channel:'chromium',headless:process.env.TD_VISIBLE!=='1',locale:'zh-CN',executablePath:process.env.CHROMIUM_PATH,
+      channel:'chromium',headless:!process.argv.includes('--visible'),locale:'zh-CN',executablePath:process.env.CHROMIUM_PATH,
       viewport:{width:1440,height:900},ignoreDefaultArgs:['--disable-extensions'],
       args:['--load-extension='+live,'--host-resolver-rules=MAP * ~NOTFOUND']
     });
@@ -59,7 +59,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       assert.doesNotMatch(data[1],/正文样本|尚未发送|另存未发内容|复制重要内容|请先回到对话/);
     };
     async function popup(expected){
-      await p.bringToFront();
+      if(await p.evaluate(()=>document.hidden))await p.bringToFront();
       await settings.waitForFunction(()=>!chrome.extension.getViews({type:'popup'}).length);
       await settings.evaluate(()=>chrome.action.openPopup());
       await state(expected);
@@ -265,4 +265,4 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     fs.rmSync(tmp,{recursive:true,force:true});
   }
 }
-check(path.resolve(process.argv[2]||'extension')).catch(err=>{console.error(err);process.exitCode=1});
+check(path.resolve(process.argv.slice(2).find(arg=>arg!=='--visible')||'extension')).catch(err=>{console.error(err);process.exitCode=1});

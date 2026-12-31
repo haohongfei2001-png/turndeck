@@ -4,14 +4,20 @@
 set -eu
 [[ "$OSTYPE" = darwin* ]] || { echo "Use npm run perf on other platforms." >&2; exit 1; }
 cd "${0:A:h:h}"
-# Offline verification runs the ordinary runner without a visible window.
-# Only the on-screen benchmark needs a display of the specified size.
+# Only a direct --visible request may open a window. Never inherit a display.
+visible=''
 if [[ "${1:-}" = --verify ]]; then
   shift
   (( $# == 1 || $# == 2 )) || { echo 'Expected previous extension and optional visual baseline.' >&2; exit 1; }
+elif [[ $# == 1 && "${1:-}" = --visible ]]; then
+  shift
+  node -e 'require("./tests/test-window.cjs").preflight({width:1440,height:900},undefined,["--visible"])'
+  visible=' --visible'
+elif (( $# )); then
+  echo 'Expected --visible or no arguments.' >&2
+  exit 1
 else
-  set --
-  node -e 'const {macScreens,placement}=require("./tests/test-window.cjs"); placement(macScreens(),{width:1440,height:900},process.env.TD_SCREEN==="primary")'
+  echo 'Headless benchmark only. No physical display evidence.'
 fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/turndeck-perf.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
@@ -40,15 +46,12 @@ set -e
 export PATH="${node:h}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 RUN
   if (( $# )); then
-    print -r -- 'export TD_HEADFUL=0 TD_VISIBLE=0'
     printf '"$node" scripts/verify.cjs'
     printf ' %q' "$@"
     printf '\n'
   else
-    print -r -- 'export TD_HEADFUL=1'
-    [[ "${TD_SCREEN:-}" != primary ]] || print -r -- "export TD_SCREEN=primary"
-    print -r -- '"$node" tests/performance.cjs'
-    print -r -- '"$node" tests/multiline.cjs'
+    print -r -- '"$node" tests/performance.cjs'"$visible"
+    print -r -- '"$node" tests/multiline.cjs'"$visible"
   fi
 } > "$runner"
 chmod 700 "$runner"

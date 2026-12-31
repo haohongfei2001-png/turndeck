@@ -8,7 +8,7 @@ async function task(context,mode,count,reverse){
   const p=await context.newPage();
   try{
     const split=mode==='split',root=p.locator('#turndeck-root');
-    await p.goto(base+mode+count);await p.bringToFront();
+    await p.goto(base+mode+count);
     await p.evaluate(count=>{
       document.querySelector('#thread-list').replaceChildren();
       for(let i=0;i<count;i++){
@@ -88,7 +88,7 @@ async function run(){
   const order=['native','installed','split'];
   for(const reverse of [false,true])for(const mode of reverse?[...order].reverse():order){
     const ctx=await require('./test-window.cjs').launch(chromium,'',{channel:'chromium',executablePath:process.env.CHROMIUM_PATH,
-      headless:process.env.TD_HEADFUL!=='1',locale:'zh-CN',viewport:{width:1440,height:900},
+      headless:!process.argv.includes('--visible'),locale:'zh-CN',viewport:{width:1440,height:900},
       args:['--host-resolver-rules=MAP * ~NOTFOUND',...(mode==='native'?['--disable-extensions']:['--disable-extensions-except='+extension,'--load-extension='+extension])]});
     try{
       await ctx.route('**/*',r=>r.request().url().startsWith(base)?r.fulfill({contentType:'text/html;charset=utf-8',body:fixture}):r.abort());

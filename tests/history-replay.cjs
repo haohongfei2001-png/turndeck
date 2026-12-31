@@ -241,7 +241,10 @@ async function run(factor){
     result.nextKey=await second.draft.inputValue()==='旧稿续写x';
     result.sent+=await second.p.evaluate(()=>fixture.sent.length);
     result.ok=result.ok&&result.ticks>0&&result.draftKept&&result.restored&&result.nextKey&&!result.sent&&!errors.length;
-  }catch(e){errors.push(e.stack);result.ok=false}
+  }catch(e){
+    if(e.code==='TD_DISPLAY')throw e;
+    errors.push(e.stack);result.ok=false;
+  }
   finally{await ctx?.close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:4})}
   return result;
 }
