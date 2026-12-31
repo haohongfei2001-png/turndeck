@@ -2,16 +2,15 @@
 // Only an explicit submission calls upload. There is no second import route.
 namespace TurndeckMaterials {
   type El=HTMLElement;
-  const {$,all}=TurndeckPage;
-  const {form,visible,nativeSubmit}=TurndeckPage;
+  const {$,all,form,nativeSubmit,hasState,uploadingFile}=TurndeckPage;
   export const quoteButton='button[data-selection-shortcut="1"],button[data-testid="ask-chatgpt-button"],button[data-testid="quote-button"],'+
     'button[data-testid="quote-selection"],button[aria-label="Ask ChatGPT"],button[aria-label="询问 ChatGPT"],button[aria-label="詢問 ChatGPT"]';
   export const quoteControl=(el:El)=>!el.hasAttribute('data-selection-shortcut')||
     /^(询问|詢問|Ask)\s*ChatGPT$/i.test(el.innerText.trim());
   export const quoteMarker='[data-annotation-attachment],[data-testid="composer-quote"],[data-testid="quoted-message"],'+
     '[data-composer-quote],[data-testid="quote-preview"]';
-  export const removeMarker='[data-testid="remove-quote-button"],button[aria-label="Remove quote"],button[aria-label="移除引用"]';
-  export const materialRoot=(e:El)=>e.closest('#thread-bottom-container,footer[data-ds-composer]')||form(e);
+  const removeMarker='[data-testid="remove-quote-button"],button[aria-label="Remove quote"],button[aria-label="移除引用"]';
+  const materialRoot=(e:El)=>e.closest('#thread-bottom-container,footer[data-ds-composer]')||form(e);
   export function nativeQuotes(e:El){
     const root=materialRoot(e);
     // The dismiss button of an existing chip is not a second attachment.
@@ -53,7 +52,6 @@ namespace TurndeckMaterials {
     return all(fileSelector,materialRoot(e)).filter(p=>!p.closest(quoteMarker)&&!p.parentElement?.closest(fileSelector));
   }
   export const hasAttachments=(e:El)=>!!fileChips(e).length||fileFields(form(e)).some(f=>f.files?.length);
-  const {hasState,failedFile,uploadingFile}=TurndeckPage;
   const fileNameMatches=(pill:El,file:File)=>{
     if(pill.matches(desktopFile))return $(desktopPreview,pill)?.ariaLabel===file.name;
     const name=pill.dataset.fileName||$('[data-file-name]',pill)?.dataset.fileName||pill.title;

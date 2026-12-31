@@ -9,7 +9,7 @@ if(!zh){
   document.title='Turndeck · Settings';
   for(const el of document.querySelectorAll('[data-en]'))el.textContent=el.dataset.en;
   const copy={
-    layoutHelp:'Open an existing chat and choose “Read by question” or use the extension icon. Select a question to read its answer. Drag the divider to resize. Choose “Restore conversation” under More to leave. Startup settings leave open pages alone. Start new chats in ChatGPT as usual.',
+    layoutHelp:'Start a new chat in ChatGPT. In an existing chat, choose “Open split view” on the page or in the extension popup. Select a question to read its answer. Drag the divider to resize. Adjust layout in the popup or choose “Return to chat” to leave. Startup preferences apply next time.',
     inputHelp:'Start with one draft. Empty drafts count toward the limit. Send one draft at a time. When Enter adds a new line, use the send arrow to ask.',
     notificationHelp:'Alerts appear when you are away from an answer. Use the bell for individual answers. Pausing keeps statuses visible. Missed alerts are not replayed. Turndeck asks for browser permission only when you enable desktop notifications.',
     local:'Turndeck runs only on chatgpt.com and uses browser storage. Guest, temporary and private chats do not use regular long-term recovery. ChatGPT handles sending. After deleting the open chat, use “Clear this chat’s copy” if offered to remove only its local data.',
@@ -155,14 +155,12 @@ for(const el of [...radios,...toggles])el.onchange=()=>{
   if(el.name==='draftLimit')by('limitHelp').hidden=value>=prefs.draftLimit;
   change({[el.name]:value});
 };
-for(const id of ['guide']){
-  const trigger=by(id),panel=by(trigger.getAttribute('aria-controls'));
-  trigger.onclick=()=>{
-    panel.hidden=!panel.hidden;
-    trigger.setAttribute('aria-expanded',String(!panel.hidden));
-    if(!panel.hidden&&panel.getBoundingClientRect().bottom>innerHeight)trigger.scrollIntoView({block:'start'});
-  };
-}
+const guide=by('guide'),guidePanel=by(guide.getAttribute('aria-controls'));
+guide.onclick=()=>{
+  guidePanel.hidden=!guidePanel.hidden;
+  guide.setAttribute('aria-expanded',String(!guidePanel.hidden));
+  if(!guidePanel.hidden&&guidePanel.getBoundingClientRect().bottom>innerHeight)guide.scrollIntoView({block:'start'});
+};
 by('resume').onclick=()=>change({pauseUntil:0});
 
 const permission={permissions:['notifications']};

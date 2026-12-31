@@ -18,17 +18,20 @@ function plan({range,row,y,first},factor){
 function observe(nav){
   const root=nav.getRootNode(),pane=root.querySelector('.saved-answer'),events=[],frames=[];
   const number=b=>Number(b?.dataset.savedPrompt?.slice(1))||0;
-  let down,up,pressed,released;
+  let down,up,pressed,released,press;
   for(const kind of ['pointerdown','pointerup','pointercancel','wheel','click'])window.addEventListener(kind,e=>{
     if(!e.isTrusted)return;
     const b=e.composedPath().find(el=>el.matches?.('button.saved-question:enabled')&&nav.contains(el));
-    if(kind==='pointerdown'){down=b;pressed=number(b);up=undefined;released=0;return}
-    if(kind==='pointerup'){up=b;released=number(b);return}
-    if(kind==='pointercancel'){down=up=undefined;return}
+    if(kind==='pointerdown'){
+      press={pressSource:e.timeStamp,pressIndex:events.length};
+      down=b;pressed=number(b);up=undefined;released=0;return;
+    }
+    if(kind==='pointerup'){if(press)press.releaseIndex=events.length;up=b;released=number(b);return}
+    if(kind==='pointercancel'){press=down=up=undefined;return}
     const event={kind,source:e.timeStamp,at:performance.now(),y:e.clientY,dy:e.deltaY,id:number(b),top:nav.scrollTop};
     if(kind==='click'){
-      Object.assign(event,{pressed,released,sameButton:!!b&&b===down&&b===up});
-      down=up=undefined;pressed=released=0;
+      Object.assign(event,press,{pressed,released,sameButton:!!b&&b===down&&b===up});
+      press=down=up=undefined;pressed=released=0;
     }
     events.push(event);
   },{capture:true,passive:true});
@@ -75,13 +78,20 @@ function report(steps,{events,frames}){
     // Explain a failure without giving credit for a single frame,
     // a synchronous DOM change or a late replacement.
     const samples=input?frames.filter(f=>f.at>=input.at&&f.at<until):[];
-    const lateWheels=input?events.filter(e=>e.kind==='wheel'&&e.source<input.source&&e.at>input.at).length:0;
+    // Capture order survives clock ties. Old traces recorded only the click.
+    let lateWheels=0,duringPress=0;
+    if(input)events.forEach((e,j)=>{
+      if(e.kind!=='wheel'||e.source>=(input.pressSource??input.source))return;
+      if(input.pressIndex==null?e.at<=input.at:j<input.pressIndex)return;
+      lateWheels++;
+      if(j<input.releaseIndex)duringPress++;
+    });
     // Separate the clock budget from late input and actual presentation.
     // Never count samples before dispatch toward the two correct frames.
     const count=(from,to)=>frames.filter(f=>f.at>=from&&f.at<to).length;
     const plannedFrames=next?count(start+s.at,start+next.at):null;
     const sourceFrames=input&&replacement?count(input.source,limit):null;
-    return {lateWheels,plannedFrames,sourceFrames,opportunities:samples.length,correctFrames:samples.filter(readable).length,
+    return {lateWheels,duringPress,plannedFrames,sourceFrames,opportunities:samples.length,correctFrames:samples.filter(readable).length,
       handlerMs:ms(input?.handled-input?.at),dispatchMs:ms(input?.at-input?.source),atReturn:input?.atReturn,
       target:s.target,actual:input?.id??0,top:input?.top,miss:!valid,superseded,
       plannedMs:ms(s.at),receivedMs:ms(input?.source-start),slow:!!shown&&shown.at-input.source>50,

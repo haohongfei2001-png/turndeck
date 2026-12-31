@@ -61,9 +61,19 @@ module.exports=check=>{
     await p.evaluate(()=>{editor.textContent='原生内容';editor.dispatchEvent(new Event('input',{bubbles:true}))});
     await note.waitFor();assert.ok(await send.isDisabled());
   });
-  for(const mode of ['different','reversed','duplicate','duplicate-shared','shared-wrong','collapsed','ordinary','time-taken']){
+  for(const mode of ['different','reversed','duplicate','duplicate-shared','shared-wrong','collapsed','ordinary','time-taken','restore-pair','duplicate-restore']){
     check('I155-clipboard-'+mode,async({p,d,r,open,sent,wait})=>{
       await open();
+      if(mode.endsWith('restore')||mode==='restore-pair'){
+        await d.fill('图序');
+        const picker=p.waitForEvent('filechooser');await r.locator('.attach').click();
+        await (await picker).setFiles(['A','B'].map(s=>({name:'image.png',mimeType:'image/png',buffer:Buffer.from(s)})));
+        await p.reload();await require('./enter.cjs')(r.locator('.entry'));
+        await r.locator('.draft-file.missing').waitFor();
+        assert.equal(await d.inputValue(),'图序');
+        assert.ok(await r.locator('.send').isDisabled());
+        await d.selectText();
+      }
       await p.evaluate(mode=>{
         const f=document.createElement('input'),owner=document.querySelector('form');
         f.type='file';f.multiple=true;f.dataset.octaneNativeImagePickerSource='photos';

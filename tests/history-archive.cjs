@@ -33,6 +33,7 @@ function install({first,total,resuming=false,long}){
     list.replaceChildren();
     // On the second visit these are the *only* nodes created. The site has
     // neither the other 504 answers nor a pagination callback that could supply them.
+    if(long==='reading'&&sessionStorage.full)first=503;
     for(let n=first;n<=total;n++){
       const question=append('user',n===long?'长问题展开和收起后仍可连续阅读。'.repeat(180):n<3?'相同的问题':'问题 '+n);
       const answer=append('assistant','');
@@ -43,6 +44,20 @@ function install({first,total,resuming=false,long}){
       const paragraph=document.createElement('p');
       paragraph.textContent='回答 '+n;
       answer.append(paragraph);
+      if(long==='reading'&&n===504){
+        for(let i=1;i<=60;i++){
+          const line=document.createElement('p');
+          line.textContent='段落 '+i;answer.append(line);
+          if(i===30){
+            const pre=document.createElement('pre');
+            pre.style.overflow='auto';pre.textContent='0123456789'.repeat(60);answer.append(pre);
+          }
+        }
+      }
+      if(n===504&&long==='reading'&&sessionStorage.full){
+        const tool=document.createElement('button');tool.textContent='复制';answer.prepend(tool);
+        answer.style.paddingTop='45px';
+      }
       if(n===1){
         const pre=document.createElement('pre'),code=document.createElement('code');
         code.textContent='line 1\n  line 2';pre.append(code);
@@ -224,6 +239,11 @@ async function reopen(dir,errors,clearCopies=false){
         return r&&[r.toString(),r.startOffset,r.endContainer.parentElement.localName];
       }),['松影',3*(i-1),i===3?'b':'p']);
     }
+    await nav.locator('[data-saved-prompt=p1]').click();
+    assert.equal(await ordinal.innerText(),'1 / 3','Click a matching saved card to navigate to its first occurrence');
+    assert.equal(await p.evaluate(()=>CSS.highlights.get('turndeck-passage')?.values().next().value?.startOffset),0);
+    await nav.locator('[data-saved-prompt=p2]').click();
+    assert.equal(await ordinal.innerText(),'– / 3');
     await query.press('Escape');assert.equal(await draft.inputValue(),'保留原稿');
     assert.equal(await p.evaluate(()=>CSS.highlights.has('turndeck-passage')),false);
     assert.equal(await p.locator('#thread-list section').count(),2*tail);
@@ -461,9 +481,79 @@ async function refreshNative(dir,errors,overlap=false){
     console.log('PASS · native revision replaced the correct cached answer without moving draft focus');
   }finally{await ctx.close()}
 }
+async function resumeLine(dir,errors){
+  await populate(dir,errors,false,undefined,'reading');
+  const ctx=await launch(dir);
+  try{
+    const settings=await options(ctx);
+    await settings.evaluate(()=>chrome.storage.local.set({readerOptions:{draftLimit:3,rememberReading:true,mode:'continuous'}}));
+    const p=await ctx.newPage(),root=p.locator('#turndeck-root');
+    p.on('pageerror',e=>errors.push(e.message));
+    await p.addInitScript(install,{first:total-tail+1,total,resuming:true,long:'reading'});
+    await p.goto(url);
+    await require('./enter.cjs')(root.locator('.entry'));
+    await root.locator('.draft textarea').fill('留在这里');
+    await root.locator('nav [data-saved-start]').waitFor({state:'attached'});
+    await centerShort(root.locator('nav'),504);
+    await root.locator('[data-saved-prompt=p504]').click();
+    const pane=root.locator('.saved-answer[data-prompt=p504]');
+    await pane.locator('pre').waitFor();
+    const measure=(el,set)=>{
+      const box=el.closest('#scroll')||el,pre=el.querySelector('pre');
+      const y=()=>el.querySelectorAll('p')[30].getBoundingClientRect().top-box.getBoundingClientRect().top;
+      if(set){box.scrollTop+=y()-60;pre.scrollLeft=172}
+      return [Math.round(y()),pre.scrollLeft];
+    };
+    const expected=await pane.evaluate(measure,true);
+    assert.ok(Math.abs(expected[0]-60)<=1&&expected[1]===172);
+    await p.waitForTimeout(420);
+    await p.reload();
+    await require('./enter.cjs')(root.locator('.entry'));
+    await pane.locator('pre').waitFor();
+    const reopened=await pane.evaluate(measure,false);
+    const native=p.locator('[data-td-answer] [data-message-id=a504] .markdown');
+    async function reloadAt(web){
+      await p.evaluate(flag=>{sessionStorage.full=flag?'yes':''},web);
+      await p.reload();
+      await require('./enter.cjs')(root.locator('.entry'));
+      const target=web?native:pane;
+      await target.locator('pre').waitFor();
+      await p.waitForTimeout(360);
+      return target.evaluate(measure,false);
+    }
+    const direct=await reloadAt(true);
+    await native.evaluate(measure,true);
+    await p.waitForTimeout(420);
+    const back=await reloadAt(false);
+    await pane.evaluate(measure,true);
+    await pane.evaluate(el=>{
+      const q=append('user','问题 504'),a=append('assistant','');
+      a.replaceChildren(...[...el.querySelector('.saved-body').firstElementChild.childNodes].map(n=>n.cloneNode(true)));
+      const tool=document.createElement('button');tool.textContent='复制';a.prepend(tool);
+      a.style.paddingTop='45px';a.querySelector('pre').style.overflow='auto';
+      q.parentElement.dataset.messageId='p504';a.parentElement.dataset.messageId='a504';
+      q.closest('section').dataset.turnId='turn-1007';a.closest('section').dataset.turnId='turn-1008';
+      const wrapper=document.createElement('div');wrapper.dataset.virtualizedTurn='';
+      wrapper.append(q.closest('section'),a.closest('section'));
+      document.getElementById('thread-list').prepend(wrapper);
+    });
+    await native.waitFor();
+    await pane.waitFor({state:'hidden'});
+    await p.waitForTimeout(360);
+    const handed=await native.evaluate(measure,false);
+    console.log('I157 same answer', {expected,reopened,direct,back,handed});
+    assert.deepEqual(reopened,expected);
+    for(const [name,pos] of Object.entries({direct,back,handed}))
+      assert.ok(Math.abs(pos[0]-expected[0])<=1&&pos[1]===expected[1],name+' '+pos);
+    assert.equal(await root.locator('.turn[aria-current=true]').innerText(),'问题 504');
+    assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+  }finally{await ctx.close()}
+}
 async function main(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-history-')),errors=[];
   try{
+    await resumeLine(path.join(dir,'reading'),errors);
     await populate(dir,errors);
     await reopen(dir,errors);
     await refreshNative(dir,errors);

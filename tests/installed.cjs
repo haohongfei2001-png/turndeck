@@ -167,6 +167,22 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert.equal(await native.innerText(),'正文样本');
     await popup('ready');await click('#next');await draft.waitFor();
     assert.deepEqual(await root.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),['尚未发送','第二稿']);
+    // A site overlay may appear or close after the toolbar was opened.
+    // The same page and same Return action remain valid in both directions.
+    for(const opening of [true,false]){
+      const modal=()=>p.evaluate(()=>{document.body.appendChild(document.createElement('dialog')).showModal()});
+      if(!opening)await modal();
+      await popup(opening?'split':'leave');
+      if(opening)await modal();else await p.locator('dialog').evaluate(el=>el.remove());
+      await click('#next');await entry.waitFor();
+      assert.equal(await p.locator('dialog:modal').count(),Number(opening));
+      if(opening)await p.locator('dialog').evaluate(el=>el.remove());
+      assert.equal(await native.innerText(),'正文样本');
+      assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+      await popup('ready');await click('#next');await draft.waitFor();
+      assert.deepEqual(await root.locator('textarea').evaluateAll(ns=>ns.map(n=>n.value)),['尚未发送','第二稿']);
+    }
+    console.log('PASS · return across opening and closing site dialogs without extra clicks');
     await popup('split');await click('#settings');
     await settings.waitForFunction(()=>!document.hidden);
     assert.equal(ctx.pages().filter(p=>p.url()===url).length,1);

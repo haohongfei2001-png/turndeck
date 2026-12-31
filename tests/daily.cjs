@@ -1,5 +1,5 @@
 // Repeated use in one persistent local conversation. No account or network.
-// TD_ROUNDS=240 TD_DAILY_MINUTES=120 for the extended run. Only the
+// TD_ROUNDS=240 TD_DAILY_MINUTES=480 for the extended run. Only the
 // extended run collects post-GC samples, outside the timed work interval.
 const assert=require('node:assert/strict');
 const path=require('node:path');
@@ -123,7 +123,8 @@ async function daily(p,rounds=24,minutes=0){
       await cdp.send('HeapProfiler.collectGarbage');
       console.log('SAMPLE',JSON.stringify({i:i+1,...await cdp.send('Memory.getDOMCounters'),heap:(await cdp.send('Runtime.getHeapUsage')).usedSize,turns:await cards.count()}));
     }
-    const remaining=start+Math.round(minutes*60000*(i+1)/rounds)-Date.now();
+    // Resume the cadence after sleep. Never compress missed intervals into a burst.
+    const remaining=roundStart+Math.round(minutes*60000/rounds)-Date.now();
     if(remaining>0)await p.waitForTimeout(remaining);
   }
   await verify();

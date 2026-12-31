@@ -36,7 +36,7 @@ module.exports = async (p,url,otherUrl,assert,eventually)=>{
     await eventually(async()=>await draft.getAttribute('placeholder')===(en?'Ask a follow-up…':'继续提问…'),'Draft prompt language');
     assert.equal(await draft.getAttribute('aria-description'),en?'Drafts stay in this tab only':'草稿仅在当前标签页内保留');
     assert.equal(await root.locator('.search-action').textContent(),en?'Find questions and answers':'查找问题和回答');
-    assert.equal(await root.locator('.return-action').getAttribute('aria-label'),en?'Restore conversation':'返回原对话');
+    assert.equal(await root.locator('.return-action').getAttribute('aria-label'),en?'Return to chat':'返回原对话');
     assert.equal(await root.locator('.turn').first().innerText(),original);
     assert.equal(await root.locator('.expand').first().textContent(),en?'More':'展开');
     assert.deepEqual(await draft.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd,el.selectionDirection,el.getRootNode().activeElement===el]),[text,3,10,'backward',true]);

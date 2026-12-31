@@ -2,6 +2,9 @@
 // or pass a saved turn to a writer, a quote, the activity feed or a receipt.
 namespace TurndeckArchive {
   type Turn=TurndeckTranscript.Turn;
+  type Place=TurndeckReading.Place;
+  export type Mark={offset:number;dy:number};
+  type Position={y:number;inner?:Place['inner'];mark?:Mark;other?:[number,number,number][]};
   export type Meta={prompt:string;reply:string;version:string;question:string;prev:string|null;next:string|null};
   type Row=Meta & {body:string;at:number};
   type Result={ok:boolean;error?:string;mode?:string;historyEpoch?:string;items?:Meta[];item?:Row;rows?:Row[]};
@@ -15,9 +18,9 @@ namespace TurndeckArchive {
     paintMatch:(item:QuestionCard)=>void;
     measure:(items:QuestionCard[])=>void;expand:(item:QuestionCard,full:boolean)=>void;
     access:()=>Access|undefined;send:(request:object)=>Promise<unknown>|undefined;
-    live:(item:Meta,y:number)=>void;start:(side:'prev'|'next',origin:'card'|'find')=>void;changed:()=>void;
+    live:(turn:Turn,place:Place)=>void;start:(side:'prev'|'next',origin:'card'|'find')=>void;changed:()=>void;
     label:(cn:string,en:string)=>string;cover:(on:boolean)=>void;remember:()=>void;
-    resume:()=>{prompt:string;reply:string;y:number;question?:string}|undefined;
+    resume:()=>Position&{prompt:string;reply:string;question?:string}|undefined;
     layout:()=>{box:DOMRect;scale:number;wide:boolean}|undefined;
   };
   // No source HTML, bindings, classes, arbitrary attributes or remote image
@@ -86,18 +89,60 @@ namespace TurndeckArchive {
       !turn.user.closest(unsafe)&&!turn.answers.some(el=>el.closest(unsafe)||el.querySelector(unsafe))&&
       TurndeckTranscript.responseOf(turn)==='ready');
   }
+  function contentBlocks(turn:Turn){
+    const roots:HTMLElement[]=[];
+    for(const segment of turn.segments??[turn.assistant!]){
+      if(segment.closest(TurndeckTranscript.inactive))return [];
+      const candidates=[...segment.querySelectorAll<HTMLElement>('.markdown,[data-dil-response]')];
+      const blocks=candidates
+        .filter(el=>!el.parentElement?.closest('.markdown,[data-dil-response]')&&!el.closest(TurndeckTranscript.inactive));
+      roots.push(...(candidates.length?blocks:[segment]));
+    }
+    return roots;
+  }
+  // A native toolbar can disappear from a saved copy. Both sides count only
+  // text that survives capture. Keep legacy offsets into the full assistant
+  // readable. -1 is unset, -2 and below are offsets into the shared body.
+  function* textNodes(source:Turn|HTMLElement,legacy=false){
+    const saved=source instanceof HTMLElement;
+    const blocks=saved?source.querySelectorAll('.saved-body > :not(.saved-shared,.saved-omission)'):
+      !source.assistant?[]:legacy?[source.assistant]:contentBlocks(source);
+    for(const block of blocks){
+      const walker=document.createTreeWalker(block,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT,{
+        acceptNode:n=>n instanceof Text?NodeFilter.FILTER_ACCEPT:
+          !legacy&&!saved&&(n as Element).matches(skip)?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP
+      });
+      let n;
+      while((n=walker.nextNode()) instanceof Text)yield n;
+    }
+  }
+  export function markAt(source:Turn|HTMLElement,anchor?:Place['anchor']):Mark|undefined{
+    if(!anchor)return;
+    let offset=anchor.index;
+    for(const node of textNodes(source)){
+      if(node===anchor.node)return {offset:-2-offset,dy:anchor.dy};
+      offset+=node.length;
+    }
+  }
+  export function anchorAt(source:Turn|HTMLElement,mark?:Mark):Place['anchor']{
+    if(!mark||mark.offset===-1)return;
+    const legacy=mark.offset>=0;
+    if(legacy&&source instanceof HTMLElement)return;
+    let offset=legacy?mark.offset:-2-mark.offset;
+    for(const node of textNodes(source,legacy)){
+      if(offset<node.length)return {node,index:offset,dy:mark.dy};
+      offset-=node.length;
+    }
+  }
+  export function bookmarkPlace(turn:Turn,b:TurndeckReading.Bookmark):Place{
+    return {y:b[2],left:b[3],inner:b[6],anchor:anchorAt(turn,{offset:b[4],dy:b[5]})};
+  }
   function capture(turn:Turn){
     if(!valid(turn))return;
     const parts:Part[]=[],missing:Missing={};
-    for(const segment of turn.segments??[turn.assistant!]){
-      if(segment.closest(TurndeckTranscript.inactive))return;
-      const candidates=[...segment.querySelectorAll('.markdown,[data-dil-response]')];
-      const blocks=candidates
-        .filter(el=>!el.parentElement?.closest('.markdown,[data-dil-response]')&&!el.closest(TurndeckTranscript.inactive));
-      for(const el of candidates.length?blocks:[segment]){
-        const part=encode(el,missing);
-        if(part)parts.push(part);
-      }
+    for(const el of contentBlocks(turn)){
+      const part=encode(el,missing);
+      if(part)parts.push(part);
     }
     if(!parts.length||!parts.some(hasText))return;
     return JSON.stringify({parts,shared:turn.shared?.map(t=>t.promptId),...missing});
@@ -294,7 +339,6 @@ namespace TurndeckArchive {
           });
           view.question=view.heading.textContent=item.question;
           if(expanded.has(item.version))h.expand(view,true);
-          view.row.title=item.question;
           view.row.onfocus=view.row.onpointerenter=()=>focus(item);
           cell={item,view};measure.push(cell);
         }else if(cell.view.index!==i){
@@ -373,11 +417,11 @@ namespace TurndeckArchive {
     notice.className='saved-issue';notice.setAttribute('role','status');root.append(pane,notice);
     let access:Access|undefined,token=0,historyEpoch='',persistent=false,indexed=false;
     let live:Turn[]=[],busy=false,chosen:Meta|undefined,choice=0,search:RegExp|undefined;
-    let requested:{target:Meta;y:number;automatic:boolean}|undefined;
+    let requested:{target:Meta;automatic:boolean}|undefined;
     const index=new Map<string,Meta>(),hot=new Map<string,Row>(),loads=new Map<string,Promise<Row|undefined>>();
     const points=new Map<string,Promise<Row|undefined>>();
     let cursor:Occurrence|undefined;
-    const positions=new Map<string,{y:number;inner:[number,number,number][]}>();
+    const positions=new Map<string,Position>();
     let pumping=false,collecting=false;
     const paused=new WeakSet<Element>(),prefetch=new Map<string,Meta>();
     // A cleared page may save *new* replies. Remounting an already
@@ -537,11 +581,18 @@ namespace TurndeckArchive {
     }
     function keepPosition(){
       if(chosen&&!pane.hidden){
-        const inner:[number,number,number][]=[];
-        pane.querySelectorAll<HTMLElement>('pre,table,math').forEach((el,i)=>{
-          if(el.scrollLeft||el.scrollTop)inner.push([i,el.scrollLeft,el.scrollTop]);
+        const inner:TurndeckReading.InnerOffset[]=[],other:[number,number,number][]=[];
+        pane.querySelectorAll('pre').forEach((el,i)=>{
+          if(el.scrollLeft||el.scrollTop)inner.push([i,el.textContent.length,el.scrollLeft,el.scrollTop]);
         });
-        positions.set(chosen.version,{y:pane.scrollTop,inner});
+        pane.querySelectorAll('table,math').forEach((el,i)=>{
+          if(el.scrollLeft||el.scrollTop)other.push([i,el.scrollLeft,el.scrollTop]);
+        });
+        const y=pane.scrollTop;
+        const mark=y?markAt(pane,TurndeckReading.textAnchor(pane.getBoundingClientRect(),n=>pane.contains(n),root)):undefined;
+        const pos={y,inner,other,mark};
+        positions.set(chosen.version,pos);
+        return pos;
       }
     }
     function releaseDisplay(){
@@ -552,10 +603,11 @@ namespace TurndeckArchive {
       pane.removeAttribute('aria-label');delete pane.dataset.prompt;
       host.removeAttribute('data-saved-answer');redraw();
     }
-    pane.addEventListener('scroll',()=>{if(chosen&&!pane.hidden)h.remember()},{passive:true});
+    pane.addEventListener('scroll',()=>{if(chosen&&!pane.hidden)h.remember()},{passive:true,capture:true});
     function place(){
-      if(chosen&&!pane.hidden&&allowed())
-        return {prompt:chosen.prompt,reply:chosen.reply,y:pane.scrollTop};
+      if(chosen&&!pane.hidden&&allowed()){
+        return {prompt:chosen.prompt,reply:chosen.reply,...keepPosition()!};
+      }
     }
     function renderBody(row:Row){
       const {parts,shared,media,source}=JSON.parse(row.body) as Missing & {parts:Part[];shared?:string[]};
@@ -582,11 +634,15 @@ namespace TurndeckArchive {
       layout();pane.replaceChildren(body);
       pane.setAttribute('aria-label',row.question);pane.dataset.prompt=row.prompt;
       pane.hidden=false;pane.scrollTop=y;
-      const inner=positions.get(row.version)?.inner;
-      if(inner?.length){
-        const boxes=pane.querySelectorAll<HTMLElement>('pre,table,math');
-        for(const [i,x,y] of inner)boxes[i]?.scrollTo(x,y);
+      const {inner,other,mark}=positions.get(row.version)??{};
+      if(inner?.length)TurndeckReading.restoreInner(inner,wrapped=>pane.querySelectorAll(wrapped?'div:has(> code)':'pre'));
+      if(other?.length){
+        const boxes=pane.querySelectorAll('table,math');
+        for(const [i,x,y] of other)boxes[i]?.scrollTo(x,y);
       }
+      const anchor=anchorAt(pane,mark);
+      const line=anchor&&TurndeckReading.lineTop(anchor);
+      if(anchor&&line!==undefined)pane.scrollTop+=line-pane.getBoundingClientRect().top-anchor.dy;
       if(search)h.changed();
     }
     function stillWanted(m:Meta,automatic:boolean){
@@ -606,7 +662,7 @@ namespace TurndeckArchive {
         if(!automatic){h.remember();h.start(side,origin)}
         return;
       }
-      requested={target:m,y,automatic};
+      requested={target:m,automatic};
       const read=(row?:Row,immediate?:Access)=>{
         if(stamp!==choice)return;
         // Only a synchronous hot hit shares the click's access check.
@@ -649,6 +705,11 @@ namespace TurndeckArchive {
       }
       if(!automatic)h.start(side,origin);
     }
+    function handoff(dest:Meta,native:Turn){
+      if(native.ambiguous||native.question!==dest.question)return;
+      const pos=native.replyId===dest.reply?positions.get(dest.version):undefined;
+      h.live(native,{y:pos?.y??0,left:0,inner:pos?.inner,anchor:anchorAt(native,pos?.mark)});
+    }
     function rebuild(){
       if(!access)return;
       const old=head.height;
@@ -657,12 +718,12 @@ namespace TurndeckArchive {
       const delta=head.height-old;
       if(delta)nav.scrollTop+=delta;
       if(requested){
-        const {target:dest,y,automatic}=requested,native=live.find(t=>t.promptId===dest.prompt);
+        const {target:dest,automatic}=requested,native=live.find(t=>t.promptId===dest.prompt);
         if(!stillWanted(dest,automatic)){
           choice++;requested=undefined;pane.removeAttribute('aria-busy');
         }else if(native){
           dismiss();
-          if(!native.ambiguous&&native.question===dest.question)h.live(dest,native.replyId===dest.reply?y:0);
+          handoff(dest,native);
         }else if(!before.includes(dest)&&!after.includes(dest)){
           choice++;requested=undefined;pane.removeAttribute('aria-busy');
         }
@@ -670,14 +731,12 @@ namespace TurndeckArchive {
       if(chosen){
         const native=live.find(t=>t.promptId===chosen!.prompt);
         if(native){
-          const dest=chosen,y=native.replyId===dest.reply&&native.question===dest.question?pane.scrollTop:0;
+          const dest=chosen;
           // A native refresh of A can arrive while B is being read. The
           // automatic handoff of A is not a third selection cancelling B.
           const pending=requested,stamp=choice;
           releaseDisplay();requested=undefined;
-          try{
-            if(!native.ambiguous&&native.question===dest.question)h.live(dest,y);
-          }finally{if(choice===stamp)requested=pending}
+          try{handoff(dest,native)}finally{if(choice===stamp)requested=pending}
         }else if(!before.some(t=>t.prompt===chosen!.prompt)&&!after.some(t=>t.prompt===chosen!.prompt))releaseDisplay();
       }
       if(!chosen&&!requested){
@@ -686,7 +745,10 @@ namespace TurndeckArchive {
           const m=index.get(target.prompt);
           if(m&&m.reply===target.reply&&(!target.question||target.question===m.question)){
             const rail=before.includes(m)?head:after.includes(m)?tail:undefined;
-            if(rail){rail.reveal(m.prompt);select(m,rail===head?'prev':'next',target.y,'resume')}
+            if(rail){
+              if(target.mark||!positions.has(m.version))positions.set(m.version,{y:target.y,inner:target.inner,mark:target.mark});
+              rail.reveal(m.prompt);select(m,rail===head?'prev':'next',target.y,'resume');
+            }
           }
         }
       }
@@ -888,11 +950,13 @@ namespace TurndeckArchive {
       const current=cursor?.saved?.version===chosen.version&&cursor.part==='answer'?ranges[cursor.at]:undefined;
       return {ranges,current,pane};
     }
-    function find(m:Meta){
+    function find(hit:Occurrence){
+      const m=hit.saved!;
+      cursor=hit;
       const side=head.items.some(t=>t.prompt===m.prompt)?'prev':'next';
       (side==='prev'?head:tail).reveal(m.prompt);
       if(requested||chosen?.version!==m.version)select(m,side,undefined,'find');
-      else paint();
+      if(hit.part==='question'||chosen?.version===m.version)paint();
     }
     // A pointer can land before scroll dispatch anywhere on the rail. Only
     // break frame coalescing when the visible span has outrun real buttons.

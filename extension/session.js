@@ -446,8 +446,8 @@ async function readerOptions(){
   }
   return next;
 }
-async function globalPreferences(area=local){
-  const [prefs,options,layout]=await Promise.all([policy(),readerOptions(),area.get(preferences)]);
+async function globalPreferences(){
+  const [prefs,options,layout]=await Promise.all([policy(),readerOptions(),local.get(preferences)]);
   return {...prefs,...options,split:layout[preferences]===true,...(historyStore?{canSaveHistory:true}:{})};
 }
 // No titles, route strings, prompt IDs or editor contents are part of either
@@ -603,7 +603,7 @@ async function manage(message){
   }
   const subscribers=await keysOf(storage);
   if(next.epoch!==prior)await notifyTabs(subscribers,{op:'retention',prior,...settings});
-  await notifyTabs(subscribers,{op:'reader-options',...next});
+  await notifyTabs(subscribers.filter(k=>k.endsWith('.options')),{op:'reader-options',...next});
   return next;
 }
 async function notifyTabs(keys,message){
@@ -869,12 +869,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   if(message?.op==='reader-options'&&local){
     run(serial,async()=>{
+      if(privateTab)return {...readerDefaults,rememberReading:false};
       // Subscribe without observing or broadcasting draft writes.
       const subscription=tabKey(sender.tab.id)+'options';
       // Independent of draft reads. A full session store must not prevent
       // this page from learning its limit or its reading preference.
       try{await storage.set({[subscription]:true})}catch{}
-      return globalPreferences(privateTab?storage:local);
+      return globalPreferences();
     }).then(respond,()=>respond(null));
     return true;
   }
@@ -886,7 +887,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         await area.set({[preferences]:message.split});
         return message.split;
       }
-      const {startMode}=await readerOptions();
+      const {startMode}=privateTab?readerDefaults:await readerOptions();
       return startMode==='split'||startMode==='last'&&(await area.get(preferences))[preferences]===true;
     }).then(respond,()=>respond(null));
     return true;

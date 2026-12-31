@@ -120,7 +120,6 @@ function renderControls(){
   $('#larger').disabled=size>=150;
   $('#percent').textContent=size+'%';
   label($('#percent'),t('恢复字号至 100%','Reset text size to 100%'),size+'%, '+t('恢复至 100%','Reset to 100%'));
-  $('#noStore').checked=!!snapshot.noStore;
 }
 function layout(){
   const detail=group!==null;
@@ -139,6 +138,7 @@ function layout(){
   $('#menu strong').textContent=quiet?t('更多选项','More options'):t('暂停提醒','Pause alerts');
   $('#quiet').hidden=quiet;
   $('#privacy').hidden=!save;
+  $('#noStore').checked=!!snapshot.noStore;
   $('#return').hidden=detail||pane!=='main'||!back;
   $('#return bdi').textContent=back;
   $('#screen').hidden=!screens[snapshot.state][0];

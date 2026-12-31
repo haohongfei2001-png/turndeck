@@ -220,6 +220,21 @@ test('the saved replay cannot use the next selection to confirm a one-frame answ
 });
 
 
+test('saved replay counts a pre-press wheel delivered between down and up even at tied capture times',()=>{
+  const saved=require('./history-replay.cjs');
+  const steps=[wheel(0,-162),wheel(18,-162),pick(36,20)],state=replay(steps);
+  const [,w,click]=state.events;
+  w.at=click.at;
+  Object.assign(click,{pressSource:134,pressIndex:1,releaseIndex:2,pressed:20,released:23,id:0,sameButton:false,top:0});
+  const row=saved.report(steps,state),pick0=row.picks[0];
+  assert.deepEqual([pick0.lateWheels,pick0.duringPress,pick0.miss,row.ok],[1,1,true,false]);
+  click.pressIndex=2;
+  assert.equal(saved.report(steps,state).picks[0].lateWheels,0);
+  click.pressIndex=1;
+  w.source=click.pressSource;
+  assert.equal(saved.report(steps,state).picks[0].lateWheels,0);
+});
+
 test('visible replay only calibrates a uniform measured wheel unit, never its result',()=>{
   const {wheelScale}=require('./history-replay.cjs');
   const samples=ratio=>[84,420,-91.5,-420].map(input=>({input,actual:input*ratio,mode:0,moved:input,count:1}));

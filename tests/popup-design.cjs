@@ -11,7 +11,8 @@ function fixture(){
   const incognito=location.search==='?private';
   const prefs={mode:'single',width:'standard',scale:100,pauseUntil:0,autoNotify:false};
   const slow=location.search==='?slow';
-  const tab={...prefs,state:slow?'start':'split',canSave:!incognito,canWide:!incognito};
+  const pausedChat=location.search==='?pausedChat';
+  const tab={...prefs,noStore:pausedChat,state:pausedChat?'ready':slow?'start':'split',canSave:!incognito,canWide:!incognito};
   const tasks=['running','done','done','done','failed','ask','lost'].map((state,i)=>({
     uid:'id'+i,channel:i<5?'a':'b'+i,ordinal:7-i,state,stamp:50-i,deferred:i===3,
     title:i<5?'Moon phases':'<img src="unsafe">',question:'Question '+i,started:Date.now()-180000
@@ -23,7 +24,7 @@ function fixture(){
     connect:()=>({onMessage:{addListener:f=>window.signal=f}}),
     sendMessage:async msg=>{
       window.calls.push(msg);
-      if(msg.op==='status')return prefs;
+      if(msg.op==='status')return pausedChat?null:prefs;
       if(slow&&msg.op==='activity')await new Promise(done=>window.finishList=done);
       if(msg.op==='preferences')return Object.assign(prefs,msg.patch);
       if(msg.action==='return'||msg.action==='open')return {ok:true};
@@ -38,7 +39,7 @@ function fixture(){
     if(!msg.from)return {...tab,token:tab.token=String(Number(tab.token||0)+1)};
     if(msg.token!==tab.token||msg.from!==tab.state)return {changed:false};
     window.calls.push(msg);
-    Object.assign(tab,msg.patch.reset?prefs:msg.patch,{custom:!msg.patch.reset});
+    Object.assign(tab,msg.patch.reset?prefs:msg.patch);
     return {changed:true};
   }};
 }
@@ -107,6 +108,13 @@ async function check(browser,locale,colorScheme,reducedMotion,width){
     await click('#larger');assert.equal(await ui('#percent').innerText(),'110%');
     await page.evaluate(()=>window.finishList());await ui('[data-group]').waitFor();
     assert.equal(await ui('#percent').innerText(),'110%');await bounds();
+    await page.goto(url+'?pausedChat');
+    await page.waitForFunction(()=>document.body.dataset.state==='ready');
+    await click('#more');
+    assert.equal(await ui('#noStore').isChecked(),true,'Chat saving is independent of layout availability');
+    await click('#noStore');
+    await page.waitForFunction(()=>calls.some(x=>x.patch?.noStore===false));
+    assert.equal(await ui('#noStore').isChecked(),false);
     await page.goto(url+'?private');
     await ui('#larger').waitFor();
     assert.deepEqual(await page.evaluate(()=>calls),[],'Private windows must not read regular activity or preferences');

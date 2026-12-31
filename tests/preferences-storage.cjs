@@ -65,7 +65,18 @@ async function verifyStorage(){
   await update({startMode:'split'});
   await request('view',{split:false});
   assert.equal(await request('view'),true);
+  const privatePage={...page,tab:{id:42,incognito:true}};
+  const privateCall=(op,extra={})=>call(privatePage,{op,...extra});
+  const privatePrefs=await privateCall('reader-options');
+  assert.equal(privatePrefs.scale,100);
+  assert.equal(privatePrefs.mode,'single');
+  assert.equal(privatePrefs.draftLimit,3);
+  assert.equal(privatePrefs.autoNotify,false);
+  assert.equal(await privateCall('view'),false);
+  await privateCall('view',{split:true});
+  assert.equal(await privateCall('view'),true);
   await update({startMode:'last'});
+  assert.equal(notices.some(([id,msg])=>id===42&&msg.op==='reader-options'),false);
   assert.equal(await request('view'),false);
   await admin('draft-limit',{draftLimit:4});
   assert.equal((await admin('status')).mode,'continuous','legacy changes preserve new keys');

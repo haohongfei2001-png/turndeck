@@ -62,10 +62,21 @@ namespace TurndeckReading {
   export type InnerOffset=[number,number,number,number];
   export type Place = {inner?:InnerOffset[];y:number; left:number; anchor?:{node:Text; index:number; dy:number;path?:number[]}};
   export type Bookmark=[string,string,number,number,number,number,InnerOffset[]?];
+  export function restoreInner(offsets:InnerOffset[],blocks:(wrapped:boolean)=>ArrayLike<Element>){
+    let pre:ArrayLike<Element>|undefined,wrapped:ArrayLike<Element>|undefined;
+    for(const [index,length,x,y] of offsets){
+      const block=index<0?(wrapped??=blocks(true))[-1-index]:(pre??=blocks(false))[index];
+      if(!block||block.textContent.length!==length)continue;
+      block.scrollLeft=x;block.scrollTop=y;
+    }
+  }
   // Use the same visible text before entering the reader and after a reflow.
   // The initial native view does not yet have any extension attributes.
-  export function textAnchor(box:DOMRect,owns:(node:Text)=>boolean):Place['anchor']{
-    const range=document.caretRangeFromPoint?.(box.left+box.width*.46,box.top+Math.min(box.height/6,72));
+  export function textAnchor(box:DOMRect,owns:(node:Text)=>boolean,root?:ShadowRoot):Place['anchor']{
+    const x=box.left+box.width*.46,y=box.top+Math.min(box.height/6,72);
+    const caret=root&&document.caretPositionFromPoint?.(x,y,{shadowRoots:[root]});
+    const range=caret?document.createRange():document.caretRangeFromPoint?.(x,y);
+    if(caret){range!.setStart(caret.offsetNode,caret.offset);range!.collapse(true)}
     if(!range||!(range.startContainer instanceof Text)||!owns(range.startContainer))return;
     // A caret at the very end of a paragraph and one at the start of
     // the next have the same flat text offset. Keep it on the last glyph.
@@ -85,20 +96,6 @@ namespace TurndeckReading {
     const rect=marker.getBoundingClientRect();
     if(rect.height>0)return rect.top;
   }
-  export function bookmarkPlace(turn:Answer,b:Bookmark):Place{
-    const place:Place={y:b[2],left:b[3],inner:b[6]};
-    if(b[4]>=0&&turn.assistant){
-      const walker=document.createTreeWalker(turn.assistant,NodeFilter.SHOW_TEXT);
-      let offset=b[4],node;
-      while((node=walker.nextNode()) instanceof Text){
-        if(offset<node.length){place.anchor={node,index:offset,dy:b[5]};break}
-        offset-=node.length;
-      }
-    }
-    track(place,turn);
-    return place;
-  }
-
   // Bound work on the scroll path even in a very large generated table.
   // A missing path falls back to the last measured scroll position.
   export function track(place:Place,turn:Answer){

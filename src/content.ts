@@ -401,7 +401,7 @@
     closeReader(false);
     target.scrollIntoView({block:'center',behavior:'instant'});
   }
-  const close=action('return-action',['返回原对话','Restore conversation'],
+  const close=action('return-action',['返回原对话','Return to chat'],
     'M10 5l-7 7 7 7M3 12h13a5 5 0 0 1 5 5v2',()=>closeReader(true));
   close.dataset.tdToggle='';
   utility.append(more,choices);
@@ -539,7 +539,7 @@
   shadow.append(style,entry,aside,utility,restore,bar,shade);
   document.body.append(host);
 
-  const {hasState,shellEditor, pageMarker, currentElement, conversation, editor, withoutSuggestion, onlySuggestion, content, form, visible, otherAction, nativeSubmit, isStop, stopButton}=TurndeckPage;
+  const {hasState,shellEditor, pageMarker, currentElement, conversation, editor, onlySuggestion, content, form, visible, otherAction, nativeSubmit, isStop, stopButton}=TurndeckPage;
   const {streamMarker,selector,receivedFile,inactive,failure,responseOf,collect,textOf}=TurndeckTranscript;
   // Only native branch visibility matters. The reader itself hides the active
   // reply when someone is reading an earlier answer.
@@ -680,9 +680,9 @@
   let resizeTimer=0, answerTimer=0, refreshFrame=0, noticeTimer=0;
   // Keep a text position as well as a pixel offset. Line wrapping can change
   // while another answer is selected or while the panel is being resized.
-  type InnerOffset=TurndeckReading.InnerOffset;
   type Place=TurndeckReading.Place;
-  const {textAnchor,lineTop,bookmarkPlace}=TurndeckReading;
+  const {textAnchor,lineTop}=TurndeckReading;
+  const {bookmarkPlace,markAt}=TurndeckArchive;
   const positions = new Map<string,Place>();
   let appliedScroll=-1;
   // The shell adjusts its offset on open and may repeatedly move the
@@ -795,30 +795,24 @@
   const version=(t:Turn)=>t.replyId||'';
   function storePlace(){
     clearTimeout(placeTimer);placeTimer=0;
+    if(!rememberReading||localPrefs.noStore||!active||!scope||!draftSlot||!runtime?.sendMessage||
+       key===route()&&identity(key)!==account)return;
     const saved=archive.place();
-    if(saved){
-      if(!rememberReading||localPrefs.noStore||!active||!scope||!draftSlot||!runtime?.sendMessage)return;
-      const record:Bookmark=[saved.prompt,saved.reply,saved.y,0,-1,0];
-      bookmarks=[record,...bookmarks.filter(b=>b[0]!==saved.prompt&&(b[2]||b[3]||b[6])).slice(0,24)];
-      try{runtime.sendMessage({op:'place',...recoveryId(),at:lastReadAt,place:record}).catch(()=>{})}catch{}
-      return;
-    }
-    if(archive.showing)return;
-    const turn=turns.find(t=>t.id===selected);
-    if(!rememberReading||localPrefs.noStore||!active||!turn||!scope||!draftSlot||!runtime?.sendMessage||!turn.replyId||!turn.promptId||key===route()&&identity(key)!==account)return;
-    const place=positions.get(selected),a=place?.anchor;
+    if(!saved&&archive.showing)return;
+    const turn=saved?undefined:turns.find(t=>t.id===selected);
+    const prompt=saved?.prompt??turn?.promptId,reply=saved?.reply??turn?.replyId;
+    if(!prompt||!reply)return;
+    const place=turn?positions.get(selected):undefined;
     // A provisional selection must not replace a saved line with zero.
-    if(!place&&bookmarks.some(b=>matches(turn,b)))return;
-    let offset=-1;
-    if(a&&turn.assistant?.contains(a.node)){
-      const walker=document.createTreeWalker(turn.assistant,NodeFilter.SHOW_TEXT);
-      offset=a.index;let node;
-      while((node=walker.nextNode())&&node!==a.node)offset+=(node as Text).length;
-    }
-    const record:Bookmark=[turn.promptId,version(turn),place?.y||0,place?.left||0,offset,a?.dy??0];
-    if(place?.inner?.length)record.push(place.inner);
-    bookmarks=[record,...bookmarks.filter(b=>(b[2]||b[3]||b[6])&&!matches(turn,b)).slice(0,24)];
-    try{runtime.sendMessage({op:'place',...recoveryId(),at:lastReadAt,place:record,peers:turn.shared?.map(x=>x.promptId)}).catch(()=>{})}catch{}
+    if(!place&&turn&&bookmarks.some(b=>matches(turn,b)))return;
+    const mark=saved?.mark??(turn&&markAt(turn,place?.anchor));
+    const record:Bookmark=[prompt,reply,saved?.y??place?.y??0,place?.left??0,mark?.offset??-1,mark?.dy??0];
+    const inner=saved?.inner??place?.inner;
+    if(inner?.length)record.push(inner.slice(0,16));
+    const peers=turn?.shared?.map(x=>x.promptId);
+    bookmarks=[record,...bookmarks.filter(b=>(b[2]||b[3]||b[6])&&
+      (b[1]!==reply||b[0]!==prompt&&!peers?.includes(b[0]))).slice(0,24)];
+    try{runtime.sendMessage({op:'place',...recoveryId(),at:lastReadAt,place:record,peers}).catch(()=>{})}catch{}
   }
   let lastReadAt=0;
   function saveLater(){
@@ -927,7 +921,7 @@
     const place:Place=positions.get(selected)??{y:scroller.scrollTop,left:scroller.scrollLeft};
     const old=place.inner?.find(v=>v[0]===index);
     if((old?.[2]??0)===el.scrollLeft&&(old?.[3]??0)===el.scrollTop)return;
-    place.inner=(place.inner??[]).filter(v=>v[0]!==index).slice(0,15);
+    place.inner=(place.inner??[]).filter(v=>v[0]!==index);
     if(el.scrollLeft||el.scrollTop)place.inner.unshift([index,el.textContent?.length??0,el.scrollLeft,el.scrollTop]);
     rememberFor(turn,place);saveLater();
   },{...listen,capture:true,passive:true});
@@ -957,15 +951,7 @@
     }
     if(place?.inner?.length){
       const turn=turns[rows.get(selected)?.index??-1];
-      if(turn?.id===selected){
-        let legacy:El[]|undefined,wrapped:El[]|undefined;
-        for(const [index,length,x,y] of place.inner){
-          const block=index<0?(wrapped??=codeBlocks(turn,true))[-1-index]:
-            (legacy??=codeBlocks(turn,false))[index];
-          if(!block||block.textContent?.length!==length)continue;
-          block.scrollLeft=x;block.scrollTop=y;
-        }
-      }
+      if(turn?.id===selected)TurndeckReading.restoreInner(place.inner,wrapped=>codeBlocks(turn,wrapped));
     }
     if(place?.anchor&&!place.anchor.node.isConnected){
       const turn=turns[rows.get(selected)?.index??-1];
@@ -1259,6 +1245,7 @@
       return;
     }
     if(msg?.op==='reader-options'){
+      if(privateTab)return;
       if('pauseUntil' in msg&&(msg.pauseUntil===-1||Number(msg.pauseUntil)>Date.now()))noticeBox.hidden=true;
       preferenceRequest++;applyOptions(msg);return;
     }
@@ -1332,16 +1319,17 @@
       ticket={state,revision:scopeEpoch,token:crypto.randomUUID()};
       const canSave=!!scope&&!privateTab&&!!(draftSlot||previewToken)&&!identifying;
       respond({state,token:ticket.token,...appearance,canSave,canSaveHistory:canSave&&key.startsWith('/c/'),canWide:(scroller?.clientWidth??0)>800,
-        custom:appearance.mode!=='single'||appearance.width!=='standard'||appearance.scale!==100,
         draftCount:editorRows().filter(d=>d.input.value||d.quote!==undefined||hasFiles(d)||needsReview(d)).length,
         noStore:!!localPrefs.noStore});return;
     }
     const intent=ticket;
     ticket=undefined;
     const state=toolbarState();
-    if(!intent||intent.token!==msg.token||intent.revision!==scopeEpoch||
-       intent.state!==state||state!==msg.from||key!==route()||identity(key)!==account||
-       !(state==='split'||state==='ready'||state==='leave'&&!msg.patch)){
+    const leaving=active&&!msg.patch&&(state==='split'||state==='leave')&&
+      (msg.from==='split'||msg.from==='leave');
+    if(!intent||intent.token!==msg.token||intent.revision!==scopeEpoch||intent.state!==msg.from||
+       key!==route()||identity(key)!==account||
+       !leaving&&(state!==msg.from||state!=='split'&&state!=='ready')){
       respond({changed:false});return;
     }
     if(msg.patch){
@@ -2161,7 +2149,7 @@
   type HistoryMotion={region:El;last:number;wheelAt?:number;speed:number;remaining:number;covered:number;supplied?:number;heads:Set<string>;gate?:{button:HTMLButtonElement;head:Turn;started:number}};
   let earlier:{head:string;control?:HTMLButtonElement;retry?:boolean;line?:HistoryLine;timer:number;touched?:boolean;started:number;motion?:HistoryMotion}|undefined;
   let historyMotion:HistoryMotion|undefined,historyLatency=110;
-  let offscreen:{prompt:string;reply:string;question:string;place?:Place}|undefined;
+  let offscreen:{prompt:string;reply:string;question:string;place?:Place;mark?:TurndeckArchive.Mark}|undefined;
   let tailProbe:{tail:string;until:number}|undefined;
   let browsingHistory=false;
   let railIntent=0,readerIntent=0,touchY=0,readerLead=0;
@@ -2754,7 +2742,7 @@
     d.source=source??undefined;
     showQuote(d,null);
   }
-  const {quoteButton,quoteControl,quoteMarker,removeMarker,materialRoot,nativeQuotes,nativeQuote}=TurndeckMaterials;
+  const {quoteButton,quoteControl,quoteMarker,nativeQuotes,nativeQuote}=TurndeckMaterials;
   const missingQuote=()=>t('请重新选择引文','Select the quote again');
   // Repair keeps its original recipient even after another editor was selected.
   let repairing:Draft|undefined;
@@ -2851,9 +2839,14 @@
     const selection=window.getSelection();
     if(selection?.rangeCount!==1||selection.isCollapsed)return;
     const range=selection.getRangeAt(0).cloneRange(), text=selection.toString();
-    const turn=turns.find(t=>t.id===selected);
-    const answer=turn?.answers.find(el=>el.contains(range.commonAncestorContainer));
-    if(answer&&text.trim()&&turn){
+    const node=range.commonAncestorContainer;
+    const answer=(node instanceof Element?node:node.parentElement)?.closest<El>('[data-td-answer]');
+    if(!answer||answer.hasAttribute('data-td-hidden')||!text.trim())return;
+    // Continuous mode can show several answers. A shared answer still needs
+    // an unambiguous prompt, not whichever question happens to be nearest.
+    const owners=turns.filter(t=>t.answers.includes(answer));
+    const turn=owners.length===1?owners[0]:owners.find(t=>t.id===selected);
+    if(turn&&!turn.ambiguous){
       const prefix=new Range();prefix.selectNodeContents(answer);
       prefix.setEnd(range.startContainer,range.startOffset);
       const raw=range.toString(),start=prefix.toString().length;
@@ -3100,20 +3093,8 @@
       editing=d;
       const files=list?[...list]:[];
       const next=[...(d.files??[]),...files];
-      // Restored slots are counts, not original file identities. If two
-      // selections cannot be distinguished, keep the unfilled reminder
-      // until the user chooses a replacement or explicitly dismisses it.
-      let credited=files.length;
-      if(d.filesMissing){
-        const seen=new Set<string>();
-        credited=0;
-        for(const [i,file] of next.entries()){
-          const meta=JSON.stringify([file.name,file.type,file.size,file.lastModified]);
-          if(i>=(d.files?.length??0)&&!seen.has(meta))credited++;
-          seen.add(meta);
-        }
-      }
-      const incomplete=Math.max(0,(d.filesMissing??0)-credited,
+      // Slots describe missing quantities only. Upload verifies the actual files.
+      const incomplete=Math.max(0,(d.filesMissing??0)-files.length,
         (expected??files.length)-files.length,files.length?0:1);
       const e=editor();
       if(e&&guestPhotosOnly(e)&&!photoSet(next)){
@@ -4420,30 +4401,33 @@
     row.type='button';row.dir='auto';
     if(saved)row.dataset.savedPrompt=id;else row.dataset.tdTurn=id;
     row.append(heading);
-    const activate=()=>{
-      if(archive.showing||archive.selecting){
-        if(placeTimer)storePlace();
-        archive.dismiss();
-        if(id===selected)saveLater();
+    row.onclick=event=>{
+      if(saved&&!event.isTrusted)return;
+      if(!saved){
+        if(archive.showing||archive.selecting){
+          if(placeTimer)storePlace();
+          archive.dismiss();
+          if(id===selected)saveLater();
+        }
+        const confirmed=id===selected&&pendingTarget&&'bookmark' in pendingTarget;
+        pendingTarget=undefined;publishReading();
+        if(confirmed)saveLater();
       }
-      const confirmed=id===selected&&pendingTarget&&'bookmark' in pendingTarget;
-      pendingTarget=undefined;publishReading();
-      if(confirmed)saveLater();
-      const at=foundHits.findIndex(m=>!m.saved&&m.id===id);
-      if(at!==-1)goToMatch(at);
+      const at=foundHits.findIndex(m=>!!m.saved===!!saved&&m.id===id);
+      if(at!==-1){goToMatch(at);return}
+      atMatch=-1;
+      if(saved)saved.select();
       else{
-        atMatch=-1;
         if(id!==selected){rememberPosition();choose(id)}
         if(narrow)setPanel(false);
-        if(foundHits.length)markAnswers();
       }
+      if(foundHits.length)markAnswers();
     };
     const expand=create('button','expand');
     expand.append(t('展开','More'),glyph('M6 9l6 6 6-6'));
     expand.dataset.tdExpand='';expand.hidden=true;
     expand.setAttribute('aria-controls',heading.id);
     expand.setAttribute('aria-expanded','false');
-    row.onclick=saved?e=>{if(e.isTrusted)saved.select()}:activate;
     const item:Card={index,row,heading,card,expand,question:'',hits:[],measured:0};
     expand.onmousedown=event=>{
       if(event.button===0&&item.hits.length&&shadow.activeElement===query)event.preventDefault();
@@ -4745,9 +4729,10 @@
     if(panelOpen!==showQuestions)setPanel(showQuestions);
     if(!active)return;
     if(hit.saved){
-      atMatch=index;archive.find(hit.saved);
+      atMatch=index;archive.find(hit);
       const copy=markAnswers();
-      if(copy?.current)revealPassage(copy.current,copy.pane);
+      if(!answer)revealHit(nav);
+      else if(copy?.current)revealPassage(copy.current,copy.pane);
       return;
     }
     if(!item)return;
@@ -6031,7 +6016,7 @@
         const target=offscreen,back=next.find(t=>t.promptId===target.prompt);
         if(back&&!back.ambiguous&&back.replyId===target.reply&&back.question===target.question){
           selected=back.id;offscreen=undefined;returning=true;
-          if(target.place)rememberFor(back,target.place);
+          if(target.place)rememberFor(back,{...target.place,anchor:TurndeckArchive.anchorAt(back,target.mark)});
         }else if(!paging||back||!lostTail)offscreen=undefined;
       }
       if(paging&&lostTail&&priorSelection?.promptId&&priorSelection.replyId&&
@@ -6041,7 +6026,7 @@
         // Keep only the identity and offsets, never the detached answer tree.
         const place=positions.get(selected);
         offscreen={prompt:priorSelection.promptId,reply:priorSelection.replyId,question:priorSelection.question,
-          place:place&&{y:place.y,left:place.left,inner:place.inner}};
+          mark:markAt(priorSelection,place?.anchor),place:place&&{y:place.y,left:place.left,inner:place.inner}};
         selected='';settling=undefined;
       }
       if(priorSelection?.promptId&&priorSelection.id===selected){
@@ -6430,10 +6415,10 @@
     layout:()=>active&&scroller?{box:scroller.getBoundingClientRect(),scale:appearance.scale,wide:appearance.width==='wide'}:undefined,
     resume(){
       if(pendingTarget&&'bookmark' in pendingTarget&&rememberReading&&!linkedId()){
-        const [prompt,reply,y]=pendingTarget.bookmark;
-        return {prompt,reply,y};
+        const [prompt,reply,y,,offset,dy,inner]=pendingTarget.bookmark;
+        return {prompt,reply,y,inner,mark:{offset,dy}};
       }
-      if(offscreen)return {...offscreen,y:offscreen.place?.y??0};
+      if(offscreen)return {...offscreen,y:offscreen.place?.y??0,inner:offscreen.place?.inner};
     },
     remember:saveLater,
     start(side,origin){
@@ -6442,10 +6427,9 @@
       else if(below(turns)&&!pending&&!document.hidden)requestBoundary(turns,'end',true);
       if(narrow&&origin==='card')setPanel(false);
     },
-    live(m,y){
-      const turn=turns.find(x=>x.promptId===m.prompt);
-      if(!turn||turn.ambiguous||!active)return;
-      rememberFor(turn,{y,left:0});choose(turn.id,false);restorePosition();keepLine();
+    live(turn,place){
+      if(!active)return;
+      rememberFor(turn,place);choose(turn.id,false);restorePosition();keepLine();
     }
   });
   function observePage(){

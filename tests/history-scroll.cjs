@@ -402,6 +402,48 @@ module.exports=check=>{
         chrome.storage.local.set(before):chrome.storage.local.remove('readerOptions'),saved);
     }
   }
+  check('I157-continuous-quote-visible-neighbour',async({p,r,d,open,sent,wait})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelectorAll('.markdown p').forEach(el=>el.remove());
+      const form=document.querySelector('form'),button=document.createElement('button');
+      button.dataset.testid='ask-chatgpt-button';button.textContent='引用';
+      button.style='position:fixed;right:120px;top:8px;z-index:100';
+      document.body.append(button);button.onmousedown=e=>e.preventDefault();
+      button.onclick=()=>{
+        const box=document.createElement('div');
+        box.dataset.testid='composer-quote';box.textContent=getSelection().toString();
+        const source=getSelection().anchorNode.parentElement.closest('[data-message-id]');
+        box.dataset.sourceMessageId=source.dataset.messageId;
+        form.prepend(box);getSelection().removeAllRanges();
+      };
+      form.addEventListener('submit',()=>{
+        const box=form.querySelector('[data-testid=composer-quote]');
+        fixture.quote=[box?.textContent,box?.dataset.sourceMessageId];box?.remove();
+      },true);
+    }));
+    await openContinuous(p,open,3);
+    await r.locator('.turn').first().click();
+    const current=r.locator('.turn[aria-current=true]'),first=await current.innerText();
+    await d.fill('保留');await r.locator('[data-td-add]').click();await d.last().fill('追问');
+    const heads=p.locator('[data-td-answer] h2');
+    assert.ok(await heads.nth(1).evaluate(el=>el.getBoundingClientRect().bottom<innerHeight));
+    const quote=async cross=>{
+      await heads.evaluateAll((nodes,cross)=>{
+        const range=new Range();range.selectNodeContents(nodes[1]);
+        if(cross)range.setStart(nodes[0],0);
+        getSelection().removeAllRanges();getSelection().addRange(range);
+      },cross);
+      await p.locator('[data-testid=ask-chatgpt-button]').click();
+    };
+    await quote(true);assert.equal(await r.locator('.quote').count(),0);
+    await quote(false);
+    assert.deepEqual(await r.locator('.quote span').allTextContents(),['光穿过大气的距离']);
+    assert.equal(await current.innerText(),first);
+    await d.last().press('Enter');await wait(()=>fixture.sent.length===1);
+    assert.deepEqual(await sent(),['追问']);
+    assert.deepEqual(await p.evaluate(()=>fixture.quote),['光穿过大气的距离','message-4']);
+    assert.equal(await d.first().inputValue(),'保留');
+  });
   for(const mode of ['burst','held','held-wheel','held-dual','held-late','held-idle','held-edit','held-rate','held-replace','short','reverse','leave','edit','horizontal','first','carry','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
     const initial=mode==='short'?2:45,reader=mode.startsWith('reader');
     const several=['burst','held','held-wheel','held-dual','held-late','short','reader'].includes(mode),exact=mode==='reader-exact';
