@@ -351,7 +351,7 @@ namespace TurndeckArchive {
           view.question=view.heading.textContent=item.question;
           if(expanded.has(item.version))h.expand(view,true);
           view.row.onfocus=view.row.onpointerenter=()=>focus(item);
-          cell={item,view};measure.push(cell);
+          cell={item,view,ordinal:-1};measure.push(cell);
         }else if(cell.view.index!==i){
           cell.view.index=i;cell.view.measured=0;measure.push(cell);
         }else if(!cell.view.measured)measure.push(cell);
@@ -773,6 +773,12 @@ namespace TurndeckArchive {
       const old=head.height;
       const before=chain(live,index,'prev',head.items),after=chain(live,index,'next');
       head.set(before);tail.set(after);
+      // Re-linking a neighbour can replace the metadata object without
+      // changing the verified prompt and reply.
+      function linked(target:Meta){
+        const item=index.get(target.prompt);
+        return item?.version===target.version&&(before.includes(item)||after.includes(item));
+      }
       const delta=head.height-old;
       if(delta)nav.scrollTop+=delta;
       if(requested){
@@ -783,7 +789,7 @@ namespace TurndeckArchive {
           const waiting=shell(dest,native);
           if(waiting)watchMount(waiting);
           else{dismiss();handoff(dest,native)}
-        }else if(!before.includes(dest)&&!after.includes(dest)){
+        }else if(!linked(dest)){
           choice++;requested=undefined;pane.removeAttribute('aria-busy');
         }
       }
@@ -799,7 +805,7 @@ namespace TurndeckArchive {
           const pending=requested,stamp=choice;
           releaseDisplay();requested=undefined;
           try{handoff(dest,native)}finally{if(choice===stamp)requested=pending}
-        }else if(!before.some(t=>t.prompt===chosen!.prompt)&&!after.some(t=>t.prompt===chosen!.prompt))releaseDisplay();
+        }else if(!linked(chosen))releaseDisplay();
       }
       if(!chosen&&!requested){
         const target=h.resume();
@@ -1036,7 +1042,16 @@ namespace TurndeckArchive {
     // A pointer can land before scroll dispatch anywhere on the rail. Only
     // break frame coalescing when the visible span has outrun real buttons.
     function ensureVisible(){if(head.uncovered()||tail.uncovered())paint()}
-    return {refresh,invalidate,dismiss,reset,pause,hits,find,highlight,layout,place,destination,owns,ensureVisible,
+    function revealChosen(){
+      if(!chosen)return;
+      const row=nav.querySelector<HTMLElement>('.saved-question[aria-current=true]');
+      if(row)row.scrollIntoView({block:'nearest'});
+      else{
+        head.reveal(chosen.prompt);tail.reveal(chosen.prompt);
+      }
+      ensureVisible();
+    }
+    return {refresh,invalidate,dismiss,reset,pause,hits,find,highlight,layout,place,destination,owns,ensureVisible,revealChosen,
       get mounting(){return mounting},get showing(){return !!chosen},get prompt(){return chosen?.prompt},get selecting(){return !!requested},get prefix(){return head.box.isConnected?1:0},
       get end(){return tail.box.isConnected?tail.box:null},
       dispose(){reset();sizes.disconnect();nav.removeEventListener('scroll',scrolled)}};

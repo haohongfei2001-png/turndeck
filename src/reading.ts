@@ -4,7 +4,7 @@ namespace TurndeckReading {
   type Answer={answers:HTMLElement[];assistant?:HTMLElement};
   // Ask the shell to mount one boundary while keeping the selected
   // native group at its screen coordinates. Never clone or reparent it.
-  export function recoverViewport(turn:Answer|undefined,scroll:HTMLElement,done:()=>void,edge:'start'|'end'='end',continuous=false,gesture=false,delivered?:()=>void){
+  export function recoverViewport(turn:Answer|undefined,scroll:HTMLElement,done:()=>void,edge:'start'|'end'='end',continuous=false,gesture=false,delivered?:()=>void,prefix?:HTMLElement|null){
     const wrapper=turn?.assistant?.closest<HTMLElement>('[data-virtualized-turn]');
     const group=continuous&&wrapper?.parentElement!==scroll?wrapper?.parentElement:wrapper;
     // The selected answer can be outside a verified sliding range. There
@@ -13,6 +13,43 @@ namespace TurndeckReading {
     if(turn&&(!group||!scroll.contains(group)||!group.offsetHeight||group.style.translate||
        getComputedStyle(group).translate!=='none'||!turn.answers.every(a=>group.contains(a))))return;
     const y=scroll.scrollTop;
+    // A windowed host recycles unfilled replies as soon as the viewport
+    // returns. Borrow room above the visible edge until the batch fills.
+    const list=prefix?.parentElement;
+    if(prefix&&list&&list!==scroll&&y>0&&(!group||group===list)){
+      const anchor=turn?.answers[0],top=anchor?.getBoundingClientRect().top;
+      const lift=Math.min(y,scroll.clientHeight*3);
+      let offset=0,closed=false;
+      scroll.setAttribute('data-td-window',String(scroll.clientHeight+lift));
+      scroll.setAttribute('data-td-lift',String(lift));
+      scroll.scrollTop=y-lift;
+      const timer=window.setTimeout(restore,250);
+      function restore(){
+        if(closed)return;
+        closed=true;clearTimeout(timer);
+        if(offset)list!.style.removeProperty('translate');
+        scroll.removeAttribute('data-td-window');scroll.removeAttribute('data-td-lift');
+        scroll.scrollTop+=anchor?.isConnected&&top!==undefined?anchor.getBoundingClientRect().top-top:lift;
+        done();
+      }
+      function sync(){
+        if(closed)return;
+        if(!prefix!.isConnected)return restore();
+        if(anchor?.isConnected&&top!==undefined){
+          const shift=top-anchor.getBoundingClientRect().top;
+          if(Math.abs(shift)>.5){
+            offset+=shift;
+            list!.style.translate=offset?'0 '+offset+'px':'';
+          }
+        }
+        let row=prefix!.previousElementSibling;
+        if(!row)return;
+        while(row?.hasAttribute('data-virtualized-turn')&&
+              row.querySelector('.markdown,[data-dil-response]')?.textContent?.trim())row=row.previousElementSibling;
+        if(!row)restore();
+      }
+      return Object.assign(restore,{sync});
+    }
     const atEnd=edge==='end'&&scroll.scrollHeight-scroll.clientHeight-y<2;
     if(atEnd&&!gesture)return;
     const range=atEnd&&scroll.scrollHeight<=scroll.clientHeight;

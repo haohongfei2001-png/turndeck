@@ -226,6 +226,21 @@ async function reopen(dir,errors,clearCopies=false){
       assert.equal(await nav.locator('.saved-question[aria-pressed=true]').count(),1);
     }
     assert.equal(await p.evaluate(()=>probe.stopWatching()),false,'Reselection temporarily removed the answer');
+    // The current answer stays put while browsing hundreds of rows away.
+    // Reopening the rail must restore the real button in the first frame.
+    await draft.focus();
+    await nav.evaluate(n=>n.scrollTop=n.scrollHeight);
+    await nav.locator('[data-saved-prompt=p1]').waitFor({state:'detached'});
+    await root.locator('.more').click();await root.locator('.collapse-action').click();
+    await root.locator('.restore').click();
+    assert.ok(await nav.evaluate(n=>{
+      const row=n.querySelector('[data-saved-prompt=p1][aria-current=true]');
+      if(!row||row!==n.getRootNode().activeElement)return false;
+      const box=row.getBoundingClientRect(),rail=n.getBoundingClientRect();
+      return box.top>=rail.top-1&&box.bottom<=rail.bottom+1;
+    }),'Reopened rail lost the off-screen selection');
+    assert.equal(await first.locator('p').first().innerText(),'回答 1');
+    assert.equal(await draft.inputValue(),'保留原稿');
     const query=root.locator('.search input'),ordinal=root.locator('.passages output');
     await root.locator('.more').click();await root.locator('.search-action').click();
     for(const term of ['隔断','网格','硬换']){
@@ -749,6 +764,10 @@ async function streamingHistory(dir,errors){
       for(const n of [503,502,501,500]){
         const q=append('user','问题 '+n),a=append('assistant','');
         a.style.height='48px';
+        if(n===502){
+          a.setAttribute('aria-busy','true');
+          a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
+        }
         q.parentElement.dataset.messageId='p'+n;a.parentElement.dataset.messageId='a'+n;
         q.closest('section').dataset.turnId='turn-'+(2*n-1);
         a.closest('section').dataset.turnId='turn-'+(2*n);
@@ -756,7 +775,10 @@ async function streamingHistory(dir,errors){
         wrapper.append(q.closest('section'),a.closest('section'));list.prepend(wrapper);rows.push({wrapper,a,n});
       }
       await new Promise(done=>setTimeout(done,140));
-      for(const {a,n} of rows)a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
+      for(const {a,n} of rows){
+        if(n===502)a.removeAttribute('aria-busy');
+        else a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
+      }
       await new Promise(done=>setTimeout(done,0));
       for(const {wrapper} of rows)wrapper.remove();
     });

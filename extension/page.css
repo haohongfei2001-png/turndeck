@@ -35,6 +35,13 @@
   overflow-anchor: none !important;
   overscroll-behavior-y: contain;
 }
+/* Borrow room above the visible edge for one native history batch. */
+:scope[data-td-active][data-td-continuous] [data-td-scroll][data-td-window] {
+  min-height: attr(data-td-window px) !important;
+  height: attr(data-td-window px) !important;
+  max-height: none !important;
+  margin-top: calc(-1 * attr(data-td-lift px, 0px)) !important;
+}
 /* The continuous reader's selected line is part of its scroll range.
    A positioned endpoint keeps that coordinate reachable without changing
    the site's window height, turn measurements or content flow. */

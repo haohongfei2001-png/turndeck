@@ -146,6 +146,13 @@ module.exports=check=>{
           ['正在修改的草稿',1,4,'backward']);
         assert.deepEqual(await sent(),[]);
       }
+      if(mode==='stalled'){
+        await up(p,nav);
+        await p.waitForTimeout(720);
+        assert.equal(await p.evaluate(()=>fixture.requests),1,'No automatic retry while waiting');
+        await up(p,nav);await p.waitForTimeout(220);
+        assert.equal(await p.evaluate(()=>fixture.requests),2,'A fresh gesture must not keep a stalled request alive');
+      }
       if(mode==='mixed'){
         assert.equal(await cards.nth(batch).textContent(),'同批修正的问题');
         await cards.nth(batch).click();
@@ -531,7 +538,7 @@ module.exports=check=>{
     await require('./enter.cjs').leave(r);
     assert.equal(await p.locator('[data-td-room]').count(),0,'Reader range left behind after exit');
   });
-  check('I157-continuous-native-prefix',async({p,r,d,open,sent})=>{
+  for(const mode of ['prefix','supply'])check('I157-continuous-native-'+mode,async({p,r,d,open,sent})=>{
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
       document.querySelector('main').dataset.appShellMainSurface='';
       list.replaceChildren();
@@ -550,6 +557,50 @@ module.exports=check=>{
     const cards=r.locator('nav .turn'),box=p.locator('#scroll');
     await cards.nth(2).click();await d.fill('保留草稿');await frame(p);
     const expected=await box.evaluate(el=>el.scrollTop);
+    if(mode==='supply'){
+      // A windowed host mounts two shells. Leave the second empty until
+      // the next frame. Returning immediately would evict both replies.
+      await box.evaluate(el=>{
+        const anchor=el.querySelectorAll('[data-td-answer]')[2],start=anchor.getBoundingClientRect().top;
+        fixture.shifts=[];fixture.height=el.clientHeight;
+        const record=()=>fixture.shifts.push(anchor.getBoundingClientRect().top-start);
+        el.addEventListener('scroll',()=>{
+          if(el.scrollTop||fixture.started)return;
+          fixture.started=true;
+          const older=['a','b'].map(id=>{
+            const g=fixture.first.cloneNode(true);
+            for(const n of [g,...g.querySelectorAll('*')])
+              for(const k of n.getAttributeNames())if(k.startsWith('data-td-'))n.removeAttribute(k);
+            const question=g.querySelector('[data-accepted-prompt-id]');
+            question.dataset.acceptedPromptId='earlier-'+id;
+            question.firstElementChild.textContent='更早的问题 '+id;
+            g.querySelectorAll('[data-transcript-key]').forEach(x=>x.dataset.transcriptKey+=id);
+            g.querySelector('[data-dil-response]').textContent='';
+            return g;
+          });
+          fixture.native.prepend(...older);
+          const fill=i=>requestAnimationFrame(()=>{
+            record();
+            if(el.scrollTop===0){
+              older[i].querySelector('[data-dil-response]').textContent='更早的回答 '+i;
+              if(!i)return fill(1);
+              fixture.filled=true;
+            }else older.forEach(n=>n.remove());
+            fixture.finished=true;
+          });
+          fill(0);
+        });
+      });
+      await up(p,r.locator('nav'));await p.waitForFunction(()=>fixture.finished);await frame(p);
+      const result=await box.evaluate(el=>({filled:!!fixture.filled,shifts:fixture.shifts,height:el.clientHeight-fixture.height}));
+      assert.ok(result.filled,'The virtualizer evicted a partially filled batch');
+      assert.equal(result.height,0);assert.ok(result.shifts.every(x=>Math.abs(x)<2),JSON.stringify(result));
+      assert.equal(await cards.count(),6);
+      assert.equal(await r.locator('nav .turn[aria-current=true]').innerText(),'问题 3');
+      assert.equal(await d.inputValue(),'保留草稿');assert.deepEqual(await sent(),[]);
+      assert.equal(await p.locator('[data-td-lift],[data-td-window]').count(),0);
+      return;
+    }
     const sample=await box.evaluate(async el=>{
       const out=[];
       for(let i=0;i<4;i++){
@@ -675,9 +726,10 @@ module.exports=check=>{
     assert.deepEqual(await p.evaluate(()=>fixture.quote),['光穿过大气的距离','message-4']);
     assert.equal(await d.first().inputValue(),'保留');
   });
-  for(const mode of ['burst','held','held-wheel','held-dual','held-late','held-idle','held-edit','held-rate','held-replace','short','reverse','leave','edit','horizontal','first','carry','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
-    const initial=mode==='short'?2:45,reader=mode.startsWith('reader');
-    const several=['burst','held','held-wheel','held-dual','held-late','short','reader'].includes(mode),exact=mode==='reader-exact';
+  for(const mode of ['burst','held','held-wheel','held-dual','held-late','held-idle','held-edit','held-rate','held-replace','short','flick','flick-reverse','reverse','leave','edit','horizontal','first','carry','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
+    const flick=mode.startsWith('flick');
+    const initial=mode==='short'||flick?2:45,reader=mode.startsWith('reader');
+    const several=['burst','held','held-wheel','held-dual','held-late','short','flick','reader'].includes(mode),exact=mode==='reader-exact';
     await p.addInitScript(({initial,mode})=>document.addEventListener('DOMContentLoaded',()=>{
       const host=document.querySelector('#scroll'),older=[];
       list.replaceChildren();
@@ -722,7 +774,7 @@ module.exports=check=>{
     await (reader?cards.first():cards.last()).click();await d.fill('翻阅不影响编辑');
     if(reader)await frame(p);
     const region=reader?p.locator('#scroll'):nav;
-    if(mode==='carry')await p.evaluate(()=>document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true');
+    if(flick||mode==='carry')await p.evaluate(()=>document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true');
     if(mode==='first')await region.evaluate(n=>{
       document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true';
       n.scrollTop=Math.round(Math.min(n.clientHeight*1.05,600)+n.clientHeight*.65);
@@ -735,7 +787,16 @@ module.exports=check=>{
       const groups=el.querySelectorAll('[data-virtualized-turn]');
       return hold?groups[3].getBoundingClientRect().top-groups[0].getBoundingClientRect().top:0;
     },exact);
-    if(mode==='first'){
+    if(flick){
+      assert.ok(await nav.evaluate(n=>n.scrollHeight<=n.clientHeight));
+      const stride=await cards.evaluateAll(rows=>rows[1].getBoundingClientRect().top-rows[0].getBoundingClientRect().top);
+      await p.mouse.wheel(0,-Math.round(7*stride));
+      await wait(()=>!!fixture.release);
+      if(mode==='flick-reverse'){
+        await nav.evaluate(n=>n.addEventListener('wheel',e=>{if(e.deltaY>0)fixture.down=true},{once:true}));
+        await p.mouse.wheel(0,80);await wait(()=>fixture.down);
+      }
+    }else if(mode==='first'){
       // A second packet this size would already reach the normal lead.
       // The first should prepare one page, without waiting for a second.
       await p.mouse.wheel(0,-Math.round(box.height*.4));
@@ -822,9 +883,10 @@ module.exports=check=>{
       await p.waitForFunction(target=>fixture.distance>=target-1,130+supplied+25);
       await frame(p);await p.evaluate(()=>fixture.release());
     }
-    if(several)await wait(()=>fixture.requests>=3);
+    if(several&&!flick)await wait(()=>fixture.requests>=3);
     await p.waitForTimeout(470);
     const count=await p.evaluate(()=>fixture.requests);
+    if(mode==='flick')assert.equal(count,3,'A seven-row flick on a short rail requires three three-row batches');
     if(several){
       assert.ok(count<10,'A finite burst cannot authorize crawling through every remaining page');
     }else assert.equal(count,exact||mode==='carry'?2:1);

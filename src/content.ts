@@ -1026,6 +1026,7 @@
   const nativeSlots=new TurndeckReading.NativeSlots();
   const nativeRange=()=>continuous()&&main?.hasAttribute('data-app-shell-main-surface')&&turns[0]?.virtualized;
   function syncSlots(){
+    if(viewportRepair?.sync)return viewportRepair.sync();
     if(active&&scroller&&nativeRange())nativeSlots.sync(turns,scroller.clientWidth,scroller);
   }
   const answerSize=new ResizeObserver(()=>{
@@ -2342,7 +2343,13 @@
       }
     }
     const head=turns[0];
-    if(rail)historyOffset.set(region,region.scrollTop);
+    if(rail){
+      historyOffset.set(region,region.scrollTop);
+      // One flick on an initially empty scroll range can move through
+      // the new rows. Only chain it if the host confirms more above.
+      if(!motion.speed&&motion.last<=page.started&&!head.user.closest('[data-virtualized-turns-above=true]'))
+        motion.remaining=0;
+    }
     // A page can arrive a frame before its own load button is unlocked.
     // Carry only unused input and only across that same disabled button.
     // Never substitute a scroll probe, a replacement control or a retry.
@@ -2467,7 +2474,7 @@
       // An outstanding page is still owned while the same gesture
       // continues. A quiet timeout must not turn its next packet into
       // another request for the same head. Never extend a button gate.
-      if(!earlier.control&&earlier.motion===motion&&turns[0]?.promptId===earlier.head){
+      if(!fresh&&!earlier.control&&earlier.motion===motion&&turns[0]?.promptId===earlier.head){
         clearTimeout(earlier.timer);
         earlier.timer=window.setTimeout(idleEarlier,historyTimeout);
       }
@@ -2492,10 +2499,12 @@
     const lead=Math.max(base,Math.min(height*3,Math.max(packet,approach)));
     if(rail){
       railIntent=now+350;
-      // A later wheel packet can both trigger the next page and cross
-      // zero. Charge only its unscrollable part, once the request is
-      // accepted. A single isolated probe still preserves the old line.
-      if(distance+delta<=lead)requestEarlier('rail',false,pixel&&motion.speed?Math.max(0,-delta-y):0);
+      // A short rail cannot consume even the first wheel packet.
+      // On a scrollable rail a single probe keeps the old line.
+      if(distance+delta<=lead){
+        const carry=pixel&&(motion.speed||!historyControl&&(region.scrollHeight<=height||nativeRange()));
+        requestEarlier('rail',false,carry?Math.max(0,-delta-y):0);
+      }
     }else{
       readerIntent=now+350;readerLead=lead;
       // Let a native movement land before probing. At zero there is no
@@ -4423,7 +4432,7 @@
       if(foundHits.length)markAnswers();
     };
     const expand=create('button','expand');
-    expand.append(t('展开','More'),glyph('M6 9l6 6 6-6'));
+    expand.textContent=t('展开','More');
     expand.dataset.tdExpand='';expand.hidden=true;
     expand.setAttribute('aria-controls',heading.id);
     expand.setAttribute('aria-expanded','false');
@@ -4495,6 +4504,7 @@
       item.measured=metric;
       if(!clipped[i]&&shadow.activeElement===item.expand)item.row.focus({preventScroll:true});
       if(!clippedBefore[i]){
+        if(clipped[i]&&!item.expand.firstElementChild)item.expand.append(glyph('M6 9l6 6 6-6'));
         if(item.expand.hidden===clipped[i])item.expand.hidden=!clipped[i];
         item.card.classList.toggle('clipped',clipped[i]);
       }
@@ -5211,7 +5221,7 @@
     if(!geometry()){closeReader(false);return}
     if(show) {
       measureCards();
-      if(archive.showing)archive.ensureVisible();
+      if(archive.showing)archive.revealChosen();
       else revealSelected();
       updateUnread();
       const current=archive.showing?$<HTMLButtonElement>('button[aria-current=true]',nav):rows.get(selected)?.row;
@@ -5836,7 +5846,7 @@
     if(active&&narrow&&compactWriting)label(pencil,t('收起草稿','Hide drafts'));
     if(active){updateReadingState();renderTurns();updateControls();updateUnread(true);measureCards()}
   }
-  let viewportRepair:(()=>void)|undefined,refreshDuringRepair=false;
+  let viewportRepair:((()=>void)&{sync?:()=>void})|undefined,refreshDuringRepair=false;
   let attemptedTail:string|undefined,lostTail:string|undefined;
   let probedViewport:{width:number;height:number}|undefined;
   function requestBoundary(next:Turn[],edge:'start'|'end'='end',gesture=false,delivered?:()=>void){
@@ -5845,15 +5855,16 @@
     const page=gesture&&edge==='start'&&earlier?.motion?.region===nav?earlier:undefined;
     let reached=false;
     refreshDuringRepair=false;
+    const prefix=page&&nativeRange()&&scroller.scrollTop>0?next[0]?.user.closest<El>('[data-virtualized-turn]'):undefined;
     if(current||offscreen&&gesture)viewportRepair=TurndeckReading.recoverViewport(current,scroller,()=>{
       viewportRepair=undefined;
       // A rail probe only borrowed the offset. Its own restoration is
       // not a transcript update. Replay a refresh that had to stop for
       // the repair, including a page mounted inside the scroll handler.
-      if(!gesture&&edge==='end')settleViewport();
+      if(prefix||!gesture&&edge==='end')settleViewport();
       else if(!page||!reached||refreshDuringRepair||earlier!==page||page.motion!==historyMotion||
          page.touched||busy||pending||resuming||document.hidden)schedule();
-    },edge,continuous(),gesture,()=>{reached=true;delivered?.()});
+    },edge,continuous(),gesture,()=>{reached=true;delivered?.()},prefix);
   }
   // Require a continuous overlap of stable native identities. Neither the
   // number of elements nor a repeated question identifies a moving window.
@@ -6376,7 +6387,8 @@
         schedule();
       if(active&&!archiveCheck&&boundaryChanged(record,node)){
         archive.reset();archiveCheck=true;schedule();
-      }else if(active&&(!attr||attr==='data-message-complete'||attr==='data-message-status')){
+      }else if(active&&(!attr||attr==='data-message-complete'||attr==='data-message-status'||
+          attr==='aria-busy'&&record.oldValue==='true'&&node.getAttribute(attr)!=='true')){
         const section=node.closest(selector);
         if(section)archive.invalidate(section);
       }
@@ -6475,7 +6487,8 @@
       schedule();
     }
     if(earlier)flushHistoryPrefix(records);
-    if(active&&nativeRange()&&records.some(r=>scroller?.contains(r.target)&&
+    if(viewportRepair?.sync)viewportRepair.sync();
+    else if(active&&nativeRange()&&records.some(r=>scroller?.contains(r.target)&&
        (r.target instanceof Element?r.target:r.target.parentElement)?.closest('[data-virtualized-turn]')))
       syncSlots();
     // The app shell can mount an empty response, then fill it without
