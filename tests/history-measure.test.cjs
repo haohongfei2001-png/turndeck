@@ -219,6 +219,26 @@ test('the saved replay cannot use the next selection to confirm a one-frame answ
   assert.equal(b.inputsOK,false);assert.equal(b.picks[0].lateWheels,1);assert.equal(b.ok,false);
 });
 
+test('saved replay measures the source span even if either wheel arrives after the final click',()=>{
+  const saved=require('./history-replay.cjs');
+  const steps=[wheel(0,-162),wheel(18,-162),pick(36,20)];
+  for(const i of [0,1]){
+    const state=replay(steps),[late]=state.events.splice(i,1);
+    late.at=142;state.events.push(late);
+    const row=saved.report(steps,state);
+    assert.deepEqual([row.inputsMs,row.picks[0].receivedMs,row.picks[0].lateWheels],[36,36,1]);
+    assert.deepEqual([row.inputsOK,row.ok],[false,false]);
+  }
+});
+
+test('reopen diagnostics disclose only a question number and draft match',()=>{
+  const {restoredState}=require('./history-replay.cjs');
+  const read=(prompt,value)=>restoredState({shadowRoot:{querySelector:selector=>
+    selector==='.draft textarea'?{value}:{dataset:{prompt}}}});
+  assert.deepEqual(read('p22','旧稿续写'),{restoredPrompt:22,restoredDraft:true});
+  assert.deepEqual(read('p25','other draft'),{restoredPrompt:25,restoredDraft:false});
+  assert.deepEqual(read('other id',''),{restoredPrompt:null,restoredDraft:false});
+});
 
 test('saved replay counts a pre-press wheel delivered between down and up even at tied capture times',()=>{
   const saved=require('./history-replay.cjs');

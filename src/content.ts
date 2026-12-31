@@ -992,8 +992,14 @@
     if(continuous()&&!anchor){
       // At the top there may be no text caret to save. A late native
       // rebase must preserve the measured line, not the entry inset.
-      if(first)y=Math.max(0,scroller.scrollTop+first.getBoundingClientRect().top-
-        scroller.getBoundingClientRect().top-(guard?.lineOffset??10));
+      if(first){
+        const rect=scroller.getBoundingClientRect();
+        y=Math.max(0,scroller.scrollTop+first.getBoundingClientRect().top-rect.top-(guard?.lineOffset??10));
+        if(explicit&&view.virtualized){
+          const start=TurndeckArchive.firstLine(view,rect.top+y-scroller.scrollTop,rect.height);
+          if(start)rememberFor(view,{...place,y,left:place?.left??0,anchor:start});
+        }
+      }
     }
     if(anchor&&place){
       const line=lineTop(anchor);
@@ -5204,9 +5210,13 @@
     panelOpen=show;
     if(!geometry()){closeReader(false);return}
     if(show) {
-      measureCards();revealSelected();updateUnread();
+      measureCards();
+      if(archive.showing)archive.ensureVisible();
+      else revealSelected();
+      updateUnread();
+      const current=archive.showing?$<HTMLButtonElement>('button[aria-current=true]',nav):rows.get(selected)?.row;
       if(!search.hidden)query.focus({preventScroll:true});
-      else rows.get(selected)?.row.focus({preventScroll:true});
+      else current?.focus({preventScroll:true});
       for(const d of drafts)size(d.input);
     } else if(narrow)pick.focus({preventScroll:true});
     else restore.focus({preventScroll:true});
@@ -5983,6 +5993,14 @@
         }
       }
       const verified=!!key&&!!user&&!!m&&bindReading(m,e,key);
+      // A virtual list can briefly unmount every row between two windows.
+      // Keep only the verified saved view. No native send target exists yet.
+      if(!verified&&active&&m&&m===main&&binding?.path===key&&readingSurface(m,key)&&
+         turns[0]?.virtualized&&archive.showing&&!$(selector,m)&&archive.destination()){
+        lostTail??=turns.at(-1)?.promptId;
+        updateControls();
+        return;
+      }
       // A composer can lose its route marker or be replaced independently.
       // A coherent, already bound native reading surface still belongs to
       // this chat. Keep it; the composer retains its own strict action gate.
@@ -6120,7 +6138,7 @@
           selected=moved.id;
         }
       }
-      if(!offscreen&&(!next.length||!next.some(x=>x.id===selected))){
+      if(!next.length||!offscreen&&!next.some(x=>x.id===selected)){
         const current=turns.find(t=>t.id===selected);
         if(!pendingTarget&&current?.promptId&&current.replyId&&!current.user.isConnected)
           pendingTarget={prompt:current.promptId,reply:current.replyId,question:current.question};
@@ -6358,9 +6376,14 @@
         schedule();
       if(active&&!archiveCheck&&boundaryChanged(record,node)){
         archive.reset();archiveCheck=true;schedule();
-      }else if(active&&!busy&&(!attr||attr==='data-message-complete'||attr==='data-message-status')){
+      }else if(active&&(!attr||attr==='data-message-complete'||attr==='data-message-status')){
         const section=node.closest(selector);
         if(section)archive.invalidate(section);
+      }
+      // A fixed-size shell may receive text while a different reply is
+      // streaming. Its display is independent of collecting cache writes.
+      if(active&&!archiveCheck&&archive.mounting?.contains(node)){
+        archiveCheck=true;schedule();
       }
       // A focused native editor already vetoes auto-open. A text edit
       // cannot change the transcript. Keep element and owner changes,

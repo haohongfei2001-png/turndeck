@@ -561,11 +561,15 @@ async function resumeLine(dir,errors){
       return range.getBoundingClientRect().top-box.getBoundingClientRect().top;
     };
     const shortLine=await short.evaluate(glyph);
+    // A different reply is generating throughout the fixed-height mount.
+    const tailMessage=p.locator('[data-message-id=a528]');
+    await tailMessage.evaluate(el=>el.setAttribute('data-is-streaming','true'));
     await p.evaluate(()=>{
       const list=document.getElementById('thread-list');
       for(const n of [503,502]){
         const q=append('user','问题 '+n),a=append('assistant','');
-        a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
+        if(n===503)a.style.height='48px';
+        else a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
         q.parentElement.dataset.messageId='p'+n;a.parentElement.dataset.messageId='a'+n;
         q.closest('section').dataset.turnId='turn-'+(2*n-1);
         a.closest('section').dataset.turnId='turn-'+(2*n);
@@ -573,10 +577,17 @@ async function resumeLine(dir,errors){
         wrapper.append(q.closest('section'),a.closest('section'));list.prepend(wrapper);
       }
     });
+    const shell=p.locator('[data-message-id=a503] .markdown');
+    await p.waitForTimeout(140);
+    assert.ok(await shell.evaluate(el=>el.offsetHeight>0&&!el.textContent));
+    assert.ok(await short.locator('p').isVisible(),'A nonempty box with no reply replaced a readable answer');
+    assert.equal(await short.evaluate(glyph),shortLine);
+    await shell.evaluate(el=>el.insertAdjacentHTML('beforeend','<p>回答 503</p>'));
     const nativeShort=p.locator('[data-td-answer] [data-message-id=a503] .markdown');
     await nativeShort.waitFor();await short.waitFor({state:'hidden'});
     await p.waitForTimeout(360);
     const shortHanded=await nativeShort.evaluate(glyph);
+    await tailMessage.evaluate(el=>el.removeAttribute('data-is-streaming'));
     console.log('I157 short answer source line', {shortLine,shortHanded});
     assert.ok(Math.abs(shortHanded-shortLine)<=1,'The short cached reply moved on native handoff');
     assert.equal(await root.locator('.turn[aria-current=true]').innerText(),'问题 503');
@@ -595,6 +606,14 @@ async function resumeLine(dir,errors){
         .observe(document.documentElement,{attributeFilter:['data-td-active']});
       const list=document.getElementById('thread-list');
       list.replaceChildren();
+    });
+    await p.waitForTimeout(120);
+    assert.ok(await saved501.locator('p').isVisible(),'The saved reader closed between native windows');
+    assert.ok(await root.locator('.draft .send').isDisabled(),'No delivery target exists in the empty window');
+    assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
+    assert.equal(await p.evaluate(()=>fixture.modeChanges),0);
+    await p.evaluate(()=>{
+      const list=document.getElementById('thread-list');
       for(const n of [500,501]){
         const q=append('user','问题 '+n),a=append('assistant','');
         a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
@@ -613,6 +632,8 @@ async function resumeLine(dir,errors){
     assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
     assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
     console.log('PASS · saved selection owns the reader across a disjoint native window');
+    await p.setViewportSize({width:835,height:820});
+    await root.locator('.pick').waitFor();
     // A successful handoff does not end the logical reading selection.
     // The native virtualizer can evict that same reply in its next window.
     await p.evaluate(()=>{
@@ -631,6 +652,18 @@ async function resumeLine(dir,errors){
     await p.waitForTimeout(450);
     assert.equal(await p.evaluate(()=>fixture.modeChanges),0,'The native reader closed after a successful same-version handoff');
     await saved501.locator('p').waitFor({timeout:3000});
+    // The list was hidden when this turn changed source. The first
+    // frame after opening must contain the right keyboard target.
+    const drawer=await root.evaluate(async el=>{
+      const r=el.shadowRoot;
+      r.querySelector('.pick').click();
+      await new Promise(requestAnimationFrame);
+      const row=r.querySelector('[data-saved-prompt=p501][aria-current=true]');
+      return {visible:!!row?.offsetHeight,focused:!!row&&row===r.activeElement};
+    });
+    assert.deepEqual(drawer,{visible:true,focused:true});
+    await p.setViewportSize({width:1360,height:840});
+    await root.locator('.pick').waitFor({state:'hidden'});
     assert.equal(await root.locator('[data-saved-prompt=p501][aria-current=true]').count(),1);
     assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
     assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
@@ -645,11 +678,25 @@ async function resumeLine(dir,errors){
         q.closest('section').dataset.turnId='turn-'+(2*n-1);
         a.closest('section').dataset.turnId='turn-'+(2*n);
         const wrapper=document.createElement('div');wrapper.dataset.virtualizedTurn='';
+        if(n===502)wrapper.style.minHeight='1300px';
         wrapper.append(q.closest('section'),a.closest('section'));list.append(wrapper);
       }
     });
     await p.locator('[data-td-answer] [data-message-id=a501] .markdown').waitFor();
     await saved501.waitFor({state:'hidden'});
+    // Explicitly return to the start on the web. This inset differs from
+    // the saved pane's default, and a short reply has no scroll range.
+    const nextCard=root.locator('button.turn').filter({hasText:'问题 501'});
+    const priorCard=root.locator('button.turn').filter({hasText:'问题 500'});
+    await priorCard.scrollIntoViewIfNeeded();
+    const cardTop=()=>nextCard.evaluate(el=>el.getBoundingClientRect().top+el.closest('nav').scrollTop);
+    const top=await cardTop();
+    await priorCard.click();
+    assert.equal(await cardTop(),top,'Focusing the previous row moved the next click target');
+    await nextCard.click();
+    assert.equal(await nextCard.getAttribute('aria-current'),'true');
+    const liveLine=await p.locator('[data-message-id=a501] .markdown').evaluate(glyph);
+    assert.ok(liveLine>=0&&liveLine<shortLine-1,'Expected a distinct native starting line');
     // The same version can transfer again into an interior native row.
     // The native tail remains connected while the interior reply is evicted.
     const firstPaint=await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>{
@@ -673,6 +720,9 @@ async function resumeLine(dir,errors){
     })));
     assert.deepEqual(firstPaint,{active:true,body:true},'The native interior eviction exposed a blank reading frame');
 
+    const savedLine=await saved501.evaluate(glyph);
+    console.log('I157 native to saved line',{liveLine,savedLine});
+    assert.ok(Math.abs(savedLine-liveLine)<=1,'The first line shifted when the web evicted the selected answer');
     assert.equal(await p.evaluate(()=>fixture.modeChanges),0);
     assert.equal(await root.locator('[data-saved-prompt=p501][aria-current=true]').count(),1);
     assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
@@ -682,9 +732,51 @@ async function resumeLine(dir,errors){
 
   }finally{await ctx.close()}
 }
+// A fixed-height history batch fills in place while the newest reply
+// is streaming. It leaves the virtual window before that stream ends.
+async function streamingHistory(dir,errors){
+  const ctx=await launch(dir);
+  try{
+    const p=await ctx.newPage(),root=p.locator('#turndeck-root');
+    p.on('pageerror',e=>errors.push(e.message));
+    await p.addInitScript(install,{first:504,total,resuming:true,long:'reading'});
+    await p.goto(url);
+    await require('./enter.cjs')(root.locator('.entry'));
+    await root.locator('.draft textarea').fill('留在这里');
+    await p.evaluate(async()=>{
+      const list=document.getElementById('thread-list'),rows=[];
+      document.querySelector('[data-message-id=a528]').setAttribute('data-is-streaming','true');
+      for(const n of [503,502,501,500]){
+        const q=append('user','问题 '+n),a=append('assistant','');
+        a.style.height='48px';
+        q.parentElement.dataset.messageId='p'+n;a.parentElement.dataset.messageId='a'+n;
+        q.closest('section').dataset.turnId='turn-'+(2*n-1);
+        a.closest('section').dataset.turnId='turn-'+(2*n);
+        const wrapper=document.createElement('div');wrapper.dataset.virtualizedTurn='';
+        wrapper.append(q.closest('section'),a.closest('section'));list.prepend(wrapper);rows.push({wrapper,a,n});
+      }
+      await new Promise(done=>setTimeout(done,140));
+      for(const {a,n} of rows)a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
+      await new Promise(done=>setTimeout(done,0));
+      for(const {wrapper} of rows)wrapper.remove();
+    });
+    await p.waitForTimeout(360);
+    await root.locator('nav').evaluate(n=>n.scrollTop=0);
+    await p.waitForTimeout(80);
+    for(const n of [500,501,502,503]){
+      await root.locator('[data-saved-prompt=p'+n+']').click();
+      assert.equal(await root.locator('.saved-answer[data-prompt=p'+n+'] p').innerText(),'回答 '+n);
+    }
+    assert.equal(await root.locator('.draft textarea').inputValue(),'留在这里');
+    assert.deepEqual(await p.evaluate(()=>fixture.sent),[]);
+    console.log('PASS · mounted history survives an unrelated streaming tail');
+  }finally{await ctx.close()}
+}
+
 async function main(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-history-')),errors=[];
   try{
+    await streamingHistory(path.join(dir,'shells'),errors);
     await resumeLine(path.join(dir,'reading'),errors);
     await populate(dir,errors);
     await reopen(dir,errors);

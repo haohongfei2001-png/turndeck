@@ -116,6 +116,17 @@ namespace TurndeckArchive {
       while((n=walker.nextNode()) instanceof Text)yield n;
     }
   }
+  // A short reply may never cross the normal reading line. Measure its
+  // first visible glyph in the destination viewport, in either direction.
+  export function firstLine(source:Turn|HTMLElement,top:number,height:number):Place['anchor']{
+    for(const node of textNodes(source)){
+      if(!node.data.trim())continue;
+      const first={node,index:0,dy:0},y=TurndeckReading.lineTop(first);
+      if(y===undefined)continue;
+      if(y>=top&&y<top+height)return {...first,dy:y-top};
+      return;
+    }
+  }
   export function markAt(source:Turn|HTMLElement,anchor?:Place['anchor']):Mark|undefined{
     if(!anchor)return;
     let offset=anchor.index;
@@ -600,16 +611,8 @@ namespace TurndeckArchive {
         });
         const y=pane.scrollTop;
         const box=pane.getBoundingClientRect();
-        let line=TurndeckReading.textAnchor(box,n=>pane.contains(n),root);
-        if(!line&&!y){
-          // A short response may not cross the usual sampling line.
-          // Its first glyph is still an exact same-version position.
-          for(const node of textNodes(pane)){
-            if(!node.data.trim())continue;
-            const first={node,index:0,dy:0},top=TurndeckReading.lineTop(first);
-            if(top!==undefined&&top>=box.top&&top<box.bottom){line={...first,dy:top-box.top};break}
-          }
-        }
+        const line=TurndeckReading.textAnchor(box,n=>pane.contains(n),root)??
+          (!y?firstLine(pane,box.top,box.height):undefined);
         const mark=markAt(pane,line);
         const pos={y,inner,other,mark};
         positions.set(chosen.version,pos);
@@ -679,7 +682,16 @@ namespace TurndeckArchive {
       }
       const anchor=anchorAt(pane,mark);
       const line=anchor&&TurndeckReading.lineTop(anchor);
-      if(anchor&&line!==undefined)pane.scrollTop+=line-pane.getBoundingClientRect().top-anchor.dy;
+      if(anchor&&line!==undefined){
+        const target=pane.scrollTop+line-pane.getBoundingClientRect().top-anchor.dy;
+        pane.scrollTop=target;
+        // A short copy cannot scroll through its own top inset. Move only
+        // its flow origin by the unmet distance. The next body starts fresh.
+        if(mark?.offset===-2&&pane.scrollHeight<=pane.clientHeight&&Math.abs(target)>.5){
+          body.style.position='relative';
+          body.style.top=-target+'px';
+        }
+      }
       if(search)h.changed();
     }
     function stillWanted(m:Meta,automatic:boolean){
@@ -714,7 +726,8 @@ namespace TurndeckArchive {
             // Publish selection and body together. Until verification completes
             // the old selection keeps its own label, contents and position.
             const body=renderBody(row),previous=chosen;
-            watchMount();keepPosition();requested=undefined;chosen=m;
+            const native=immediate?undefined:live.find(t=>t.promptId===m.prompt);
+            watchMount(native&&shell(m,native));keepPosition();requested=undefined;chosen=m;
             pane.removeAttribute('aria-busy');h.cover(true);
             if(!previous)host.setAttribute('data-saved-answer','');
             display(body,row,y);
@@ -742,6 +755,14 @@ namespace TurndeckArchive {
       }
       if(!automatic)h.start(side,origin);
     }
+    // Layout and text can arrive in either order. Keep a verified copy
+    // only for the same question and reply, never across a revision.
+    function shell(dest:Meta,native:Turn){
+      const body=native.assistant;
+      return native.virtualized&&!native.ambiguous&&native.question===dest.question&&
+        native.replyId===dest.reply&&body?.closest('[data-td-answer]')&&
+        (!body.offsetHeight||TurndeckTranscript.responseOf(native)==='waiting')?body:undefined;
+    }
     function handoff(dest:Meta,native:Turn){
       if(native.ambiguous||native.question!==dest.question)return;
       const pos=native.replyId===dest.reply?positions.get(dest.version):undefined;
@@ -759,20 +780,18 @@ namespace TurndeckArchive {
         if(!stillWanted(dest,automatic)){
           choice++;requested=undefined;pane.removeAttribute('aria-busy');
         }else if(native){
-          dismiss();
-          handoff(dest,native);
+          const waiting=shell(dest,native);
+          if(waiting)watchMount(waiting);
+          else{dismiss();handoff(dest,native)}
         }else if(!before.includes(dest)&&!after.includes(dest)){
           choice++;requested=undefined;pane.removeAttribute('aria-busy');
         }
       }
       if(chosen){
         const native=live.find(t=>t.promptId===chosen!.prompt);
-        // An empty mounted shell cannot replace a readable copy. Wait
-        // only while the same version is still being laid out in the list.
-        const body=native?.assistant;
-        if(native?.virtualized&&!native.ambiguous&&native.question===chosen.question&&
-           native.replyId===chosen.reply&&body?.closest('[data-td-answer]')&&!body.offsetHeight){
-          watchMount(body);
+        const waiting=native&&shell(chosen,native);
+        if(waiting){
+          watchMount(waiting);
         }else if(native){
           const dest=chosen;
           // A native refresh of A can arrive while B is being read. The
@@ -808,7 +827,7 @@ namespace TurndeckArchive {
         for(const t of live)if(t.promptId&&t.replyId)omitted.add(JSON.stringify([t.promptId,t.replyId]));
         cleared.set(access.scope,omitted);
       }
-      dismiss();token++;cancelAnimationFrame(draw);draw=0;clearTimeout(work);clearTimeout(timer);
+      dismiss();token++;cancelAnimationFrame(draw);draw=0;clearTimeout(work);work=0;clearTimeout(timer);
       access=undefined;memory=0;historyEpoch='';persistent=indexed=false;notice.hidden=true;
       head.set([]);tail.set([]);seen.clear();dirty.clear();hot.clear();index.clear();loads.clear();positions.clear();outbox.clear();
       live=[];search=undefined;cursor=undefined;notice.textContent='';
@@ -847,7 +866,7 @@ namespace TurndeckArchive {
       work=0;
       if(!allowed())return;
       collecting=true;
-      const epoch=token,start=performance.now(),jobs:Promise<Row>[]=[];
+      const epoch=token,start=performance.now(),jobs:Promise<{row:Row;turn:Turn}>[]=[];
       for(const [id,turn] of dirty){
         dirty.delete(id);
         const link=seen.get(id);
@@ -856,7 +875,7 @@ namespace TurndeckArchive {
           const body=capture(turn);
           if(!body)continue;
           const base={prompt:id,reply:turn.replyId!,question:turn.question,body,at:Date.now(),prev:link.prev,next:link.next};
-          jobs.push(fingerprint(base).then(version=>({...base,version})));
+          jobs.push(fingerprint(base).then(version=>({row:{...base,version},turn})));
         }catch{}
         if(jobs.length>=24||performance.now()-start>=3)break;
       }
@@ -865,9 +884,15 @@ namespace TurndeckArchive {
       collecting=false;
       if(!allowed(epoch))return;
       let update=false;
-      for(const row of rows){
+      for(const {row,turn} of rows){
+        // Capture required a complete, attached answer. Its virtual window
+        // may have moved during the digest. A newer mount still wins.
+        if(dirty.has(row.prompt))continue;
         const current=seen.get(row.prompt);
-        if(!current||current.prev!==row.prev||current.next!==row.next||!current.turn.user.isConnected||current.turn.replyId!==row.reply||current.turn.question!==row.question||dirty.has(row.prompt))continue;
+        if(current){
+          if(current.turn!==turn||current.prev!==row.prev||current.next!==row.next||
+             !turn.virtualized&&!turn.user.isConnected)continue;
+        }else if(!turn.virtualized||turn.user.isConnected||live.some(t=>t.promptId===row.prompt))continue;
         const prior=index.get(row.prompt),{body,at,...meta}=row;
         // Regenerating the answer at the first mounted question does
         // not remove its verified ancestors. Never carry descendants of
@@ -879,7 +904,7 @@ namespace TurndeckArchive {
           update=true;index.set(row.prompt,meta);
         }
         if((changed||persistent&&!checked.has(row.version)&&!outbox.has(row.prompt))&&
-           (!indexed||persistent)&&!paused.has(current.turn.assistant!)&&
+           (!indexed||persistent)&&!paused.has(turn.assistant!)&&
            !cleared.get(access!.scope)?.has(JSON.stringify([row.prompt,row.reply])))
           outbox.set(row.prompt,{...row,...meta,verifyOnly:!changed});
         putHot({...row,...meta});
@@ -888,8 +913,14 @@ namespace TurndeckArchive {
       if(dirty.size)queue();
       flush();
     }
-    function queue(){
-      if(!collecting&&!work&&dirty.size)work=window.setTimeout(()=>void collectChunk(),0);
+    function queue(mounted=false){
+      if(collecting||!dirty.size||work===-1)return;
+      // A virtualized reply can disappear on the very next task. Read
+      // one bounded batch after the DOM mutations, before the host recycles it.
+      if(mounted){
+        clearTimeout(work);work=-1;
+        queueMicrotask(()=>{if(work===-1)void collectChunk()});
+      }else if(!work)work=window.setTimeout(()=>void collectChunk(),0);
     }
     function refresh(turns:Turn[],generating:boolean){
       const now=h.access();
@@ -945,10 +976,11 @@ namespace TurndeckArchive {
       }
       for(const id of seen.keys())if(!next.has(id)){seen.delete(id);dirty.delete(id)}
       if(prior.length&&(head.items.length||tail.items.length||index.size))rebuild();
-      queue();
+      queue(!!turns[0]?.virtualized&&!!prior.length&&turns[0].promptId!==prior[0].promptId);
     }
     function invalidate(el:Element){
-      if(!access||busy)return;
+      // A streaming tail does not own earlier replies filling in place.
+      if(!access||busy&&live.at(-1)?.answers.includes(el as HTMLElement))return;
       const t=live.find(t=>t.answers.includes(el as HTMLElement));
       if(t?.promptId){
         for(const peer of t.shared??[t]){
@@ -956,7 +988,7 @@ namespace TurndeckArchive {
           const saved=seen.get(peer.promptId);
           if(saved){saved.turn=peer;dirty.set(peer.promptId,peer)}
         }
-        queue();
+        queue(t.virtualized&&t!==live.at(-1)&&index.get(t.promptId)?.reply!==t.replyId);
       }
     }
     const counts=new WeakMap<Row,{term:string;count:number;shared:boolean}>();
@@ -1005,7 +1037,7 @@ namespace TurndeckArchive {
     // break frame coalescing when the visible span has outrun real buttons.
     function ensureVisible(){if(head.uncovered()||tail.uncovered())paint()}
     return {refresh,invalidate,dismiss,reset,pause,hits,find,highlight,layout,place,destination,owns,ensureVisible,
-      get showing(){return !!chosen},get prompt(){return chosen?.prompt},get selecting(){return !!requested},get prefix(){return head.box.isConnected?1:0},
+      get mounting(){return mounting},get showing(){return !!chosen},get prompt(){return chosen?.prompt},get selecting(){return !!requested},get prefix(){return head.box.isConnected?1:0},
       get end(){return tail.box.isConnected?tail.box:null},
       dispose(){reset();sizes.disconnect();nav.removeEventListener('scroll',scrolled)}};
   }

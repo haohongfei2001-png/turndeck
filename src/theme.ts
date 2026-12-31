@@ -278,12 +278,13 @@ namespace TurndeckTheme {
     .composer-note:disabled { opacity:1 }
     /* Let the short bubble's leading edge enclose its secondary action.
        Keep the text, right edge and wrapping width fixed, even at full width. */
-    .card.selected:not(.clipped,.deferred):is(:hover,:focus-within) { --action-inset:12px }
-    @media (hover:none) { .card.selected:not(.clipped,.deferred) { --action-inset:12px } }
-    .card.selected:not(.clipped,.deferred) {
+    nav > .card.selected:not(.clipped,.deferred):is(:hover,:focus-within) { --action-inset:12px }
+    @media (hover:none) { nav > .card.selected:not(.clipped,.deferred) { --action-inset:12px } }
+    nav > .card.selected:not(.clipped,.deferred) {
       --room:var(--action-inset,0px); right:var(--room); margin-right:calc(-1 * var(--room));
-      max-width:calc(100% + var(--room)); padding-left:var(--room) }
-    .card.selected:not(.clipped,.deferred):has(.material) { width:calc(100% + var(--room)) }
+      max-width:calc(100% + var(--room)) }
+    nav > .card.selected:not(.clipped,.deferred) > .turn { padding-left:calc(var(--inset) + var(--room)) }
+    nav > .card.selected:not(.clipped,.deferred):has(.material) { width:calc(100% + var(--room)) }
     .source-action { position:absolute; left:2px; top:50%; transform:translateY(-50%);
       width:24px; height:24px; border-radius:50%; color:var(--bubble-text);
       opacity:0; pointer-events:none }

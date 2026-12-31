@@ -61,7 +61,10 @@ function observe(nav){
 
 function report(steps,{events,frames}){
   const {byStep,diagnostics}=matchInputs(steps,events);
-  const start=events[0]?.source,clicks=steps.filter(s=>s.kind==='click');
+  // A wheel can arrive after a newer click. Keep capture order for hit
+  // checks, but measure the input span on the source clock.
+  const sources=events.map(e=>e.source),start=Math.min(...sources);
+  const clicks=steps.filter(s=>s.kind==='click');
   const ms=t=>Number.isFinite(t)?+t.toFixed(1):null;
   let last;
   const picks=clicks.map((s,i)=>{
@@ -100,7 +103,7 @@ function report(steps,{events,frames}){
   const stable=!!last&&frames.every(f=>f.at<last.at||f.readable===clicks.at(-1).target);
   const ok=diagnostics.inputsOK&&picks[0].top===0&&stable&&picks.every(p=>!p.miss&&!p.slow&&p.readableMs!==null);
   const drift=steps.map(s=>Math.abs(byStep.get(s)?.source-start-s.at));
-  return {...diagnostics,plannedMs:ms(steps.at(-1).at),inputsMs:ms(events.at(-1)?.source-start),
+  return {...diagnostics,plannedMs:ms(steps.at(-1).at),inputsMs:ms(Math.max(...sources)-start),
     maxDriftMs:ms(Math.max(...drift)),totalMs:ms(last?.at-start),picks,stable,ok};
 }
 
@@ -146,6 +149,14 @@ async function calibrateWheel(ctx){
     }
     return {...info,samples,ratio:wheelScale(samples)};
   }finally{await client.detach();await p.close()}
+}
+
+// Report only a synthetic question number and a match flag, even on timeout.
+function restoredState(host){
+  const root=host.shadowRoot;
+  const id=root.querySelector('.saved-answer:not([hidden])')?.dataset.prompt;
+  return {restoredPrompt:/^p[1-9]\d*$/.test(id)?Number(id.slice(1)):null,
+    restoredDraft:root.querySelector('.draft textarea')?.value==='旧稿续写'};
 }
 
 async function run(factor){
@@ -219,8 +230,13 @@ async function run(factor){
     await ctx.close();ctx=null;
     const second=await open();
     const answer=second.root.locator('.saved-answer[data-prompt=p25] p').first();
-    result.restored=await answer.innerText()==='回答 25'&&await answer.isVisible()&&
-      await second.draft.inputValue()==='旧稿续写';
+    let answerOK=false;
+    try{
+      answerOK=await answer.innerText()==='回答 25'&&await answer.isVisible();
+    }finally{
+      Object.assign(result,await second.root.evaluate(restoredState));
+      result.restored=answerOK&&result.restoredPrompt===25&&result.restoredDraft;
+    }
     await second.draft.press('End');await second.p.keyboard.press('x');
     result.nextKey=await second.draft.inputValue()==='旧稿续写x';
     result.sent+=await second.p.evaluate(()=>fixture.sent.length);
@@ -236,5 +252,5 @@ async function main(){
     if(!result.ok)process.exitCode=1;
   }
 }
-module.exports={report,wheelScale};
+module.exports={report,wheelScale,restoredState};
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
