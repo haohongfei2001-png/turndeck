@@ -2197,7 +2197,7 @@
   // movement can authorize the next request after a prepend.
   type HistoryLine={turn:Turn;top:number};
   const historyTimeout=2200;
-  type HistoryMotion={region:El;last:number;wheelAt?:number;speed:number;remaining:number;covered:number;supplied?:number;heads:Set<string>;gate?:{button:HTMLButtonElement;head:Turn;started:number}};
+  type HistoryMotion={region:El;last:number;wheelAt?:number;speed:number;remaining:number;covered:number;supplied?:number;heads:Set<string>;waitingRange?:boolean;gate?:{button:HTMLButtonElement;head:Turn;started:number}};
   let earlier:{head:string;control?:HTMLButtonElement;retry?:boolean;line?:HistoryLine;timer:number;touched?:boolean;started:number;motion?:HistoryMotion}|undefined;
   let historyMotion:HistoryMotion|undefined,historyLatency=110;
   let offscreen:{prompt:string;reply:string;question:string;place?:Place;mark?:TurndeckArchive.Mark}|undefined;
@@ -2256,7 +2256,7 @@
     const motion=origin==='saved'||origin==='button'?undefined:historyMotion;
     if(motion?.heads.has(head.promptId))return;
     motion?.heads.add(head.promptId);
-    if(motion)motion.remaining+=overrun;
+    if(motion){motion.waitingRange=false;motion.remaining+=overrun}
     railIntent=readerIntent=0;
     earlier={head:head.promptId,control:normal||undefined,retry:!!retry,line,motion,started:performance.now(),
       timer:window.setTimeout(idleEarlier,historyTimeout)};
@@ -2289,23 +2289,23 @@
     }
     return region.scrollTop;
   }
-  // Only accelerate a direct prepend at the outstanding native boundary.
-  // Keep the normal frame queued for partial mounts, replacements and
-  // cancellations. refresh() still verifies every identity and reply.
+  // A new press cancels further loading, not the layout of a page
+  // already on its way. Reconcile the native prefix before it can paint
+  // above the new selection. refresh() owns pair and overlap validation.
   function flushHistoryPrefix(records:MutationRecord[]){
-    const page=earlier,motion=page?.motion;
-    if(!page||!motion||motion!==historyMotion||motion.region!==nav||!refreshFrame||
-       viewportRepair||busy||pending||document.hidden||page.head!==turns[0]?.promptId)return;
-    const first=turns[0].user.closest('[data-virtualized-turn]');
-    if(!first?.isConnected||!records.some(r=>r.nextSibling===first&&r.addedNodes.length&&
-       [...r.addedNodes].every(n=>n instanceof Element&&n.isConnected&&n.matches('[data-virtualized-turn]')&&
-         n.querySelector('[data-message-author-role=user],[data-accepted-prompt-id]')&&
-         n.querySelector('[data-message-author-role=assistant],[data-chatgpt-assistant-response]'))))return;
-    queueMicrotask(()=>{
-      if(disposed||!refreshFrame||earlier!==page||motion!==historyMotion||
-         viewportRepair||busy||pending||document.hidden||!first.isConnected)return;
-      cancelAnimationFrame(refreshFrame);refresh();
-    });
+    if(!refreshFrame||viewportRepair||pending||document.hidden||earlier?.head!==turns[0]?.promptId)return;
+    const first=turns[0]?.user.closest('[data-virtualized-turn]');
+    if(first?.isConnected&&records.some(r=>r.nextSibling===first&&r.addedNodes.length&&
+       [...r.addedNodes].every(n=>n instanceof Element&&n.isConnected&&n.matches('[data-virtualized-turn]'))))
+      settleViewport();
+  }
+  function hasNativeHistory(head:Turn){
+    // The live app shell exposes an estimated leading spacer instead
+    // of a page flag. A zero estimate can be transient during hydration.
+    const flag=head.user.closest('[data-virtualized-turns-above]');
+    if(flag)return flag.getAttribute('data-virtualized-turns-above')==='true';
+    const margin=nativeRange()&&head.user.closest('[data-virtualized-turn]')?.parentElement?.style.marginTop;
+    return !!margin&&margin.endsWith('px')&&parseFloat(margin)>0;
   }
   function continueHistory(result:ReturnType<typeof settleEarlier>){
     if(!result)return;
@@ -2342,13 +2342,17 @@
         }
       }
     }
-    const head=turns[0];
+    const head=turns[0],more=rail&&hasNativeHistory(head);
     if(rail){
       historyOffset.set(region,region.scrollTop);
-      // One flick on an initially empty scroll range can move through
-      // the new rows. Only chain it if the host confirms more above.
-      if(!motion.speed&&motion.last<=page.started&&!head.user.closest('[data-virtualized-turns-above=true]'))
-        motion.remaining=0;
+      // While measuring a new batch the app shell reports zero leading
+      // space. Another probe here only reopens the same window. Wait for
+      // a verified range change, without holding the viewport or polling.
+      if(!more&&!page.control&&nativeRange()){
+        motion.waitingRange=motion.remaining+motion.covered>=1;
+        return;
+      }
+      if(!motion.speed&&motion.last<=page.started&&!more)motion.remaining=0;
     }
     // A page can arrive a frame before its own load button is unlocked.
     // Carry only unused input and only across that same disabled button.
@@ -2364,14 +2368,15 @@
     // The gesture may have spent most of this page while the host was
     // loading it. Compare the projection with what is still ahead.
     const projected=Math.min(region.clientHeight*3,motion.speed*(historyLatency+65));
-    if(rail&&motion.last>page.started&&performance.now()-motion.last<80&&
-       projected>0&&nativeDistance(region)<=projected&&
-       turns.slice(0,at).every(t=>t.promptId&&t.replyId&&t.assistant&&!t.shared&&!t.ambiguous)&&
-       !historyControl&&head.virtualized&&head.user.closest('[data-virtualized-turns-above=true]')){
+    const travel=motion.remaining+motion.covered;
+    if(more&&!historyControl&&head.virtualized&&
+       (travel>=1||motion.last>page.started&&performance.now()-motion.last<80&&
+        projected>0&&nativeDistance(region)<=projected)&&
+       turns.slice(0,at).every(t=>t.promptId&&t.replyId&&t.assistant&&!t.shared&&!t.ambiguous)){
       requestEarlier('rail');
       return;
     }
-    if(motion.remaining+motion.covered<1)return;
+    if(travel<1)return;
     // Let native size observers finish rebasing the old offset. Recheck
     // intent and identity immediately afterwards, before another probe.
     window.setTimeout(()=>{
@@ -2490,7 +2495,7 @@
     const ahead=Math.ceil(motion.speed*(historyLatency+50+Math.min(60,interval))/row)*row;
     // A confirmed virtual prefix can be smaller than a single flick.
     // Wait for fresh input, not for the preceding batch to be exhausted.
-    const explicit=rail&&turns[0]?.user.closest('[data-virtualized-turns-above=true]');
+    const explicit=rail&&!!turns[0]&&hasNativeHistory(turns[0]);
     const approach=!explicit&&motion.supplied&&distance+delta>=motion.supplied-1?0:ahead;
     // Reserve one packet on approach to a virtual boundary. Never count
     // predicted travel as actual movement or authorize another page.
@@ -2502,7 +2507,7 @@
       // A short rail cannot consume even the first wheel packet.
       // On a scrollable rail a single probe keeps the old line.
       if(distance+delta<=lead){
-        const carry=pixel&&(motion.speed||!historyControl&&(region.scrollHeight<=height||nativeRange()));
+        const carry=pixel&&(motion.speed||!historyControl&&(explicit||region.scrollHeight<=height||nativeRange()));
         requestEarlier('rail',false,carry?Math.max(0,-delta-y):0);
       }
     }else{
@@ -4333,15 +4338,15 @@
   type Card=TurndeckArchive.QuestionCard;
   // Only the original button owns a click. Scroll events move the rail,
   // never complete a cancelled press or turn blank space into a selection.
-  type Press={row:HTMLButtonElement;pointer?:number;turn?:Turn;cancelled?:boolean};
+  type Press={row:HTMLButtonElement;pointer?:number;at?:number;delta?:number;turn?:Turn;cancelled?:boolean};
   let press:Press|undefined,keyPress:Press|undefined;
   function pressedTurn(row:HTMLButtonElement){
     const card=rows.get(row.dataset.tdTurn||'');
     return card&&card.row===row?turns[card.index]:undefined;
   }
-  function beginPress(row:Element|null,pointer?:number){
+  function beginPress(row:Element|null,pointer?:number,at?:number){
     if(row instanceof HTMLButtonElement&&row.matches('.turn,.saved-question'))
-      return {row,pointer,turn:pressedTurn(row)};
+      return {row,pointer,at,turn:pressedTurn(row)};
   }
   function stalePress(row:HTMLButtonElement,held?:Press){
     if(held&&(held.cancelled||held.row!==row))return true;
@@ -4361,12 +4366,19 @@
     return event.target instanceof Element?event.target.closest<HTMLButtonElement>('button.turn,button.saved-question'):null;
   }
   nav.addEventListener('pointerdown',e=>{
-    if(e.isTrusted&&e.button===0)press=beginPress(ownedRow(e),e.pointerId);
+    if(e.isTrusted&&e.button===0)press=beginPress(ownedRow(e),e.pointerId,e.timeStamp);
   },true);
   nav.addEventListener('pointercancel',e=>{if(press?.pointer===e.pointerId)press.cancelled=true},true);
   window.addEventListener('pointerup',e=>{
     const held=press;
-    if(e.isTrusted&&held?.pointer===e.pointerId)window.setTimeout(()=>{if(press===held)press=undefined},0);
+    if(e.isTrusted&&held&&held.pointer===e.pointerId)window.setTimeout(()=>{
+      if(press!==held)return;
+      press=undefined;
+      if(held.delta&&!held.cancelled&&active&&panelOpen&&held.row.isConnected){
+        nav.scrollTop+=held.delta;
+        archive.ensureVisible();
+      }
+    },0);
   },{...listen,capture:true});
   window.addEventListener('keyup',e=>{
     const held=keyPress;
@@ -4376,7 +4388,7 @@
     if(!e.isTrusted)return;
     const row=ownedRow(e),held=e.detail?press:keyPress;
     if(!row)return;
-    if(e.detail){press=undefined;if(keyPress)keyPress.cancelled=true}
+    if(e.detail){if(!held?.delta)press=undefined;if(keyPress)keyPress.cancelled=true}
     else {keyPress=undefined;if(press)press.cancelled=true}
     if(stalePress(row,held)){e.preventDefault();e.stopPropagation()}
   },true);
@@ -4396,7 +4408,13 @@
     event.preventDefault();
     const top=nav.scrollTop;
     if(top!==wheelTop||lastWheel-previous>160||wheelFraction*event.deltaY<0)wheelFraction=0;
-    const target=Math.max(0,Math.min(max,top+event.deltaY+wheelFraction));
+    // A wheel sourced before pointerdown can be delivered during the
+    // press. Preserve its distance until the native click has hit-tested.
+    // A genuine new wheel still moves the rail and supersedes the old one.
+    const delayed=press?.at!==undefined&&!press.cancelled&&lastWheel<press.at?press:undefined;
+    const target=Math.max(0,Math.min(max,top+(delayed?.delta??0)+event.deltaY+wheelFraction));
+    if(press)press.delta=undefined;
+    if(delayed){delayed.delta=target-top;wheelFraction=0;return}
     nav.scrollTop=target;
     wheelTop=nav.scrollTop;wheelFraction=target-wheelTop;
     if(top!==wheelTop)archive.ensureVisible();
@@ -6124,6 +6142,7 @@
         browsingHistory=true;
       }
       const touched=earlier?.touched;
+      const railTop=paging&&panelOpen?nav.scrollTop:undefined;
       const loadedPage=settleEarlier(next),historyLine=loadedPage?.page.line;
       let returning=false;
       if(offscreen){
@@ -6209,11 +6228,16 @@
         restorePosition();
       }
       if(changes||stateChanged||archiveCheck){
-        archiveCheck=false;archive.refresh(turns,busy);
+        archiveCheck=false;archive.refresh(turns,busy,railTop);
       }
       resolveTarget();publishWhenReady();syncNative();
       continueHistory(loadedPage);
       if(historyMotion?.gate)resumeHistoryButton(historyMotion);
+      if(historyMotion?.waitingRange&&!loadedPage){
+        if(performance.now()-historyMotion.last>historyTimeout||!nativeRange()||shifted&&!paging)
+          cancelHistoryIntent();
+        else if(!earlier&&!historyControl&&hasNativeHistory(turns[0]))requestEarlier('rail');
+      }
       // A resize can suspend and reopen the reader with only a short
       // prefix. No previous tail is available for comparison in that case.
       // Each view gets one probe. A failed probe alone cannot trigger a retry.
@@ -6371,6 +6395,9 @@
       if((record.attributeName==='data-rate-limited'||record.attributeName==='data-loading')&&
          node!==main&&!node.matches(TurndeckComposer.historySelector))continue;
       const attr=record.attributeName;
+      // The leading estimate can arrive a frame after the overlap.
+      if(historyMotion?.waitingRange&&(attr==='data-virtualized-turns-above'||
+         attr==='style'&&node===turns[0]?.user.closest('[data-virtualized-turn]')?.parentElement))schedule();
       if(node===host&&attr){
         // Our own resize writes only change custom properties.
         if(attr!=='style'||/(?:^|;)\s*(?:display|visibility|opacity|content-visibility|pointer-events)\s*:/i.test(
@@ -6557,7 +6584,7 @@
     resume(){
       if(pendingTarget&&'bookmark' in pendingTarget&&rememberReading&&!linkedId()){
         const [prompt,reply,y,,offset,dy,inner]=pendingTarget.bookmark;
-        return {prompt,reply,y,inner,mark:{offset,dy}};
+        return {prompt,reply,y,inner,mark:{offset,dy},reveal:true};
       }
       if(offscreen)return {...offscreen,y:offscreen.place?.y??0,inner:offscreen.place?.inner};
     },
@@ -6577,7 +6604,7 @@
     observer.observe(watchedBody,{subtree:true,childList:true,characterData:true,attributes:true,attributeOldValue:true,
       attributeFilter:[...archiveKeys,'contenteditable','readonly','aria-readonly','inert','role','form','aria-modal','data-viewer-placement','data-artifact-panel','data-composer-navigation-target','data-accepted-prompt-id','data-selected-reasoning-effort','data-dictation-button','data-start-dictation','data-requires-user-action','data-response-for','data-model-selector','data-tool-mode','data-reasoning-selector','aria-busy','data-app-shell-active-page','aria-expanded','data-testid','data-message-complete','data-turn','data-message-role','data-is-streaming',
         'aria-label','disabled','aria-disabled','data-recording','data-dictating','data-composer-dictation','aria-pressed','data-streaming','data-message-status','data-stop-generating','data-turn-id','data-message-id','data-message-author-role','data-transcript-key','data-dil-message-id','data-final-response','data-chatgpt-assistant-response','data-composer-primary-action','data-composer-voice-start',
-        'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','data-virtualized-turns-below','data-talvt-turn-state','hidden','aria-hidden','style','class','data-conversation-id','data-conversation','data-load-earlier','data-rate-limited','data-loading']});
+        'data-user-id','data-workspace-id','data-logged-out','data-temporary-chat','data-virtualized-turns-above','data-virtualized-turns-below','data-talvt-turn-state','hidden','aria-hidden','style','class','data-conversation-id','data-conversation','data-load-earlier','data-rate-limited','data-loading']});
     if(document.head)observer.observe(document.head,{subtree:true,childList:true,attributes:true,attributeFilter:['content']});
     observer.observe(html,{childList:true,attributes:true,attributeOldValue:true,attributeFilter:[...archiveKeys,'class','data-theme','lang','data-theme-account-id','data-theme-user-id','data-user-id','data-workspace-id']});
   }

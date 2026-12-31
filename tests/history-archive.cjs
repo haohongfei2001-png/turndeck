@@ -749,7 +749,7 @@ async function resumeLine(dir,errors){
 }
 // A fixed-height history batch fills in place while the newest reply
 // is streaming. It leaves the virtual window before that stream ends.
-async function streamingHistory(dir,errors){
+async function streamingHistory(dir,errors,offset=0){
   const ctx=await launch(dir);
   try{
     const p=await ctx.newPage(),root=p.locator('#turndeck-root');
@@ -758,7 +758,7 @@ async function streamingHistory(dir,errors){
     await p.goto(url);
     await require('./enter.cjs')(root.locator('.entry'));
     await root.locator('.draft textarea').fill('留在这里');
-    await p.evaluate(async()=>{
+    await p.evaluate(async offset=>{
       const list=document.getElementById('thread-list'),rows=[];
       document.querySelector('[data-message-id=a528]').setAttribute('data-is-streaming','true');
       for(const n of [503,502,501,500]){
@@ -779,12 +779,14 @@ async function streamingHistory(dir,errors){
         if(n===502)a.removeAttribute('aria-busy');
         else a.insertAdjacentHTML('beforeend','<p>回答 '+n+'</p>');
       }
+      const rail=document.querySelector('#turndeck-root').shadowRoot.querySelector('nav');
+      rail.scrollTop=offset;
       await new Promise(done=>setTimeout(done,0));
       for(const {wrapper} of rows)wrapper.remove();
-    });
+    },offset);
     await p.waitForTimeout(360);
-    await root.locator('nav').evaluate(n=>n.scrollTop=0);
-    await p.waitForTimeout(80);
+    assert.equal(await root.locator('nav').evaluate(n=>n.scrollTop),offset,
+      'Switching the same first question to its saved copy moved the rail');
     for(const n of [500,501,502,503]){
       await root.locator('[data-saved-prompt=p'+n+']').click();
       assert.equal(await root.locator('.saved-answer[data-prompt=p'+n+'] p').innerText(),'回答 '+n);
@@ -798,7 +800,8 @@ async function streamingHistory(dir,errors){
 async function main(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'td-history-')),errors=[];
   try{
-    await streamingHistory(path.join(dir,'shells'),errors);
+    await streamingHistory(path.join(dir,'shells-top'),errors);
+    await streamingHistory(path.join(dir,'shells'),errors,108);
     await resumeLine(path.join(dir,'reading'),errors);
     await populate(dir,errors);
     await reopen(dir,errors);

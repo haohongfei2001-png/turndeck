@@ -20,7 +20,7 @@ namespace TurndeckArchive {
     access:()=>Access|undefined;send:(request:object)=>Promise<unknown>|undefined;
     live:(turn:Turn,place:Place)=>void;start:(side:'prev'|'next',origin:'card'|'find')=>void;changed:()=>void;
     label:(cn:string,en:string)=>string;cover:(on:boolean)=>void;remember:()=>void;
-    resume:()=>Position&{prompt:string;reply:string;question?:string}|undefined;
+    resume:()=>Position&{prompt:string;reply:string;question?:string;reveal?:boolean}|undefined;
     layout:()=>{box:DOMRect;scale:number;wide:boolean}|undefined;
   };
   // No source HTML, bindings, classes, arbitrary attributes or remote image
@@ -768,9 +768,9 @@ namespace TurndeckArchive {
       const pos=native.replyId===dest.reply?positions.get(dest.version):undefined;
       h.live(native,{y:pos?.y??0,left:0,inner:pos?.inner,anchor:anchorAt(native,pos?.mark)});
     }
-    function rebuild(){
+    function rebuild(previous=live,railTop?:number){
       if(!access)return;
-      const old=head.height;
+      const old=head.height,first=head.items[0]?.prompt??previous[0]?.promptId;
       const before=chain(live,index,'prev',head.items),after=chain(live,index,'next');
       head.set(before);tail.set(after);
       // Re-linking a neighbour can replace the metadata object without
@@ -780,7 +780,13 @@ namespace TurndeckArchive {
         return item?.version===target.version&&(before.includes(item)||after.includes(item));
       }
       const delta=head.height-old;
-      if(delta)nav.scrollTop+=delta;
+      // The browser may clamp the rail to zero between native removal
+      // and saved insertion. Reuse the pre-removal coordinate only when
+      // the two sources agree on the first question.
+      if(delta){
+        const same=first===(before[0]?.prompt??live[0]?.promptId);
+        nav.scrollTop=same&&railTop!==undefined?railTop:nav.scrollTop+delta;
+      }
       if(requested){
         const {target:dest,automatic}=requested,native=live.find(t=>t.promptId===dest.prompt);
         if(!stillWanted(dest,automatic)){
@@ -815,7 +821,10 @@ namespace TurndeckArchive {
             const rail=before.includes(m)?head:after.includes(m)?tail:undefined;
             if(rail){
               if(target.mark||!positions.has(m.version))positions.set(m.version,{y:target.y,inner:target.inner,mark:target.mark});
-              rail.reveal(m.prompt);select(m,rail===head?'prev':'next',target.y,'resume');
+              // Only an opening bookmark requests navigation. A virtual
+              // eviction must not scroll back to the selected answer.
+              if(target.reveal)rail.reveal(m.prompt);
+              select(m,rail===head?'prev':'next',target.y,'resume');
             }
           }
         }
@@ -928,7 +937,7 @@ namespace TurndeckArchive {
         queueMicrotask(()=>{if(work===-1)void collectChunk()});
       }else if(!work)work=window.setTimeout(()=>void collectChunk(),0);
     }
-    function refresh(turns:Turn[],generating:boolean){
+    function refresh(turns:Turn[],generating:boolean,railTop?:number){
       const now=h.access();
       if(!now){if(access)reset();return}
       if(!access||access.scope!==now.scope||access.branch!==now.branch){
@@ -981,7 +990,7 @@ namespace TurndeckArchive {
         if(!busy||i<turns.length-1)dirty.set(id,t);
       }
       for(const id of seen.keys())if(!next.has(id)){seen.delete(id);dirty.delete(id)}
-      if(prior.length&&(head.items.length||tail.items.length||index.size))rebuild();
+      if(prior.length&&(head.items.length||tail.items.length||index.size))rebuild(prior,railTop);
       queue(!!turns[0]?.virtualized&&!!prior.length&&turns[0].promptId!==prior[0].promptId);
     }
     function invalidate(el:Element){

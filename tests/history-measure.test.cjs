@@ -133,7 +133,21 @@ test('a rail release, mismatched press, missed release or replaced button cannot
     assert.deepEqual([burst.ok,burst.picks[0].readableMs],[false,null]);
     assert.equal(pace.observed[1].actual,change.id??1);
     assert.equal(burst.picks[0].actual,change.id??1);
+    assert.deepEqual([burst.picks[0].actualHit,burst.picks[0].actualFrames],[false,0]);
   }
+});
+test('a missing target cannot pass by showing the actual button, or hide a blank or wrong frame',()=>{
+  const steps=[wheel(0,-162),pick(92,1),pick(116,23)],state=replay(steps);
+  Object.assign(state.events[1],{id:13,pressed:13,released:13});
+  for(const f of state.frames)if(f.at<216)f.ready=13;
+  state.frames[4].readable=13;
+  state.frames.splice(5,0,{at:206,readable:0,ready:13},{at:210,readable:12,ready:13},{at:214,readable:13,ready:13});
+  const row=report(false,5,steps,state),p=row.picks[0];
+  assert.deepEqual([row.ok,row.peakMissing,p.actualHit,p.actual,p.readableMs],[false,12,true,13,null]);
+  assert.deepEqual([p.actualFrames,p.correctFrames,p.blankFrames,p.wrongFrames],[4,2,1,1]);
+  for(const f of state.frames)if(f.at>=192&&f.at<216)f.readable=13;
+  const clean=report(false,5,steps,state);
+  assert.deepEqual([clean.ok,clean.picks[0].correctFrames,clean.picks[0].readableMs],[false,4,null]);
 });
 
 const {scoreEdge}=require('./history-edge.cjs');
@@ -228,6 +242,8 @@ test('saved replay measures the source span even if either wheel arrives after t
     const row=saved.report(steps,state);
     assert.deepEqual([row.inputsMs,row.picks[0].receivedMs,row.picks[0].lateWheels],[36,36,1]);
     assert.deepEqual([row.inputsOK,row.ok],[false,false]);
+    const burst=report(false,5,steps,state);
+    assert.deepEqual([burst.inputsMs,burst.actualUpwardMs,burst.picks[0].received,burst.ok],[36,18,36,false]);
   }
 });
 

@@ -33,7 +33,8 @@ function trace({row,range,y,first}){
 const ms=x=>x==null?null:Math.round(x*10)/10;
 function report(prepared,factor,steps,state){
   const {events,frames,pages,overlap,draftKept,sent,errors}=state;
-  const start=events[0]?.source??frames[0].at;
+  const sources=events.map(e=>e.source);
+  const start=sources.length?Math.min(...sources):frames[0].at;
   const {byStep,diagnostics}=matchInputs(steps,events);
   const wheels=events.filter(e=>e.kind==='wheel');
   const stop=steps.findLast(s=>s.dy<0);
@@ -57,11 +58,18 @@ function report(prepared,factor,steps,state){
     const next=expected[i+1];
     const valid=hit(input,s.target);
     const until=next?Math.min(start+next.at,byStep.get(next)?.source??Infinity):Infinity;
+    // A missing page can put a different button under the pointer. Track
+    // its body separately, without crediting it toward the planned hit.
+    const actualHit=actual>0&&hit(input,actual);
+    const samples=actualHit?frames.filter(f=>f.at>=input.at&&f.at<until):[];
+    const correctFrames=samples.filter(f=>f.readable===actual).length;
+    const blankFrames=samples.filter(f=>!f.readable).length;
     const shown=valid?confirmed(frames,f=>f.readable===s.target,input.at,until):null;
     const visible=valid&&frames.find(f=>f.at>=input.at&&f.at<until&&f.readable===s.target);
     if(shown&&shown.at-input.source>50)slow++;
     if(!next)lastShown=shown;
     return {target:s.target,actual,superseded:!!(next&&valid&&visible&&!shown),scheduled:ms(s.at),received:ms(input&&input.source-start),
+      actualHit,actualFrames:samples.length,correctFrames,blankFrames,wrongFrames:samples.length-correctFrames-blankFrames,
       readableMs:ms(shown&&shown.at-input.source),fromStartMs:ms(shown&&shown.at-start)};
   });
   const last=picks.at(-1);
@@ -69,8 +77,9 @@ function report(prepared,factor,steps,state){
   const stable=frames.findLast(f=>f.readable!==end.target||f.ready>end.target);
   const restored=lastShown&&frames.find((f,j)=>j&&frames[j-1].at>=due&&
     (!stable||frames[j-1].at>stable.at)&&f.at>=lastShown.at);
-  const row={prepared,factor,plannedMs:ms(end.at),inputsMs:ms(events.at(-1)?.source-start),
-    upwardMs:ms(stop.at),actualUpwardMs:ms(wheels.findLast(e=>e.dy<0)?.source-start),events:events.length,...diagnostics,slow,
+  const upward=wheels.filter(e=>e.dy<0).map(e=>e.source);
+  const row={prepared,factor,plannedMs:ms(end.at),inputsMs:sources.length?ms(Math.max(...sources)-start):null,
+    upwardMs:ms(stop.at),actualUpwardMs:upward.length?ms(Math.max(...upward)-start):null,events:events.length,...diagnostics,slow,
     batches:pages.length,overlap,peakMissing,late,firstAtEnd:frames.at(-1)?.ready,
     stopToSupplyMs:reached?ms(Math.max(0,reached.at-start-stop.at)):null,
     lastClickToReadableMs:last.readableMs,recoveryMs:restored?ms(restored.at-due):null,
