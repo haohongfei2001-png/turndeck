@@ -567,10 +567,13 @@
   // time, a rerender or an unrelated mutation are not evidence of a new chat.
   type Binding=TurndeckPage.Binding & {message?:string};
   let binding:Binding|undefined;
+  function readingSurface(root:El,path:string){
+    if(!path||path!==route()||!root.isConnected)return false;
+    const page=root.closest(pageMarker),declared=root.closest('[data-conversation-id]')?.getAttribute('data-conversation-id');
+    return (!page||page.getAttribute('data-app-shell-active-page')==='true')&&(!declared||declared===path.split('/').at(-1));
+  }
   function surface(root:El,e:El|null,path:string,commit=false){
-    if(!path||path!==route()||!root.isConnected||e&&!e.isConnected)return false;
-    const page=root.closest(pageMarker);
-    if(e&&page!==e.closest(pageMarker)||(page&&page.getAttribute('data-app-shell-active-page')!=='true'))return false;
+    if(!readingSurface(root,path)||e&&(!e.isConnected||root.closest(pageMarker)!==e.closest(pageMarker)))return false;
     const target=path.split('/').at(-1)!;
     const owner=e?form(e):root;
     const declared=owner.closest('[data-conversation-id]')?.getAttribute('data-conversation-id');
@@ -601,6 +604,13 @@
     if(!TurndeckPage.coherent(binding,path,ownerKey,declared??null,first,prompt,text))return false;
     if(commit)binding={path,prompt,text,owner:ownerKey,first:new WeakRef(first),message};
     return true;
+  }
+  // Opening a known transcript must not depend on the readiness of a
+  // different native composer. Only an explicit matching transcript owner
+  // permits the independent initial binding; actual action uses surface().
+  function bindReading(root:El,e:El|null,path:string){
+    return surface(root,e,path,true)||!pending&&!voice&&!nativeOpen&&
+      !!root.closest('[data-conversation-id]')&&surface(root,null,path,true);
   }
   function boundComposer(e:El){
     return identity(key)===account&&!!main&&!!composer?.contains(e)&&editor()===e&&surface(main,e,key);
@@ -2095,12 +2105,13 @@
     b.matches('[aria-haspopup]:not([aria-haspopup="false"]),[data-octane-web-search-toggle],[data-octane-web-search-pill]')&&
     !b.matches('[data-octane-composer-auth-tool],:disabled,[aria-disabled="true"],[aria-busy="true"],[data-loading="true"],[aria-expanded="true"],[data-composer-primary-action],[data-composer-submit],[data-testid="send-button"]')&&
     !otherAction(b)&&!isStop(b);
-  function syncConfig(){
+  function syncConfig(bound?:boolean){
     if(deliveryReview&&deliveryReview.configuration!==configState())dismissReview();
     const controls=configControls().filter(configName);
-    const e=editor();
+    const e=editor(),badBinding=!!e&&!(bound??boundComposer(e));
     nativeTools.hidden=!nativeOpen&&(!e||!contextButton(e));
-    disabled(nativeTools,!!pending||!!voice);
+    nativeTools.toggleAttribute('data-unavailable',badBinding);
+    disabled(nativeTools,!!pending||!!voice||badBinding);
     nativeTools.setAttribute('aria-expanded',String(nativeOpen));
     nativeTools.setAttribute('aria-pressed',String(nativeOpen));
     const toolsLabel=nativeOpen?t('收起 ChatGPT 输入框','Hide ChatGPT composer'):t('ChatGPT 输入框','ChatGPT composer');
@@ -2115,13 +2126,14 @@
       let control=config.children[index] as HTMLButtonElement|undefined;
       if(!control){control=create('button','settings');config.append(control)}
       if(control.textContent!==name)control.textContent=name;
-      control.toggleAttribute('data-unavailable',!canOpenSetting(target));
+      control.toggleAttribute('data-unavailable',badBinding||!canOpenSetting(target));
       control.disabled=!!pending||control.hasAttribute('data-unavailable');
       const pressed=target.getAttribute('aria-pressed');
       if(pressed===null)control.removeAttribute('aria-pressed');else control.setAttribute('aria-pressed',pressed);
       control.title=name+t(' · 所有草稿共用',' · Shared by all drafts');
       control.onclick=event=>{
-        if(!event.isTrusted||key!==route()||pending||!configControls().includes(target)||configName(target)!==name)return;
+        const field=editor();
+        if(!event.isTrusted||key!==route()||pending||field&&!boundComposer(field)||!configControls().includes(target)||configName(target)!==name)return;
         if(canOpenSetting(target)){
           // Position the native menu's anchor at its visible counterpart.
           // Leave the site's editor mounted and its tab order untouched.
@@ -2527,17 +2539,18 @@
     if(need.parentElement!==parent)parent.insertBefore(need,parent===aside?nav:null);
     if(stop.parentElement&&stop.parentElement!==parent)parent.insertBefore(stop,parent===aside?write:null);
   }
-  function syncStop(locked:boolean){
+  function syncStop(locked:boolean,bound?:boolean){
     const e=editor();
-    stopTarget=locked&&e&&!populated(e)&&!hasAttachments(e)&&!nativeQuote(e)?stopButton():null;
+    stopTarget=locked&&e&&(bound??boundComposer(e))&&!populated(e)&&!hasAttachments(e)&&!nativeQuote(e)?stopButton():null;
     if(stopTarget){if(!stop.parentElement)dock.append(stop);placeNeed()}else stop.remove();
   }
   function syncNative(){
     if(!active)return;
-    if(!pending)syncComposer();
-    syncStop(busy||!!pending||waitingForAnswer);
+    const e=editor(),bound=!!e&&boundComposer(e);
+    if(!pending)syncComposer(bound);
+    syncStop(busy||!!pending||waitingForAnswer,bound);
     if(!config.isConnected)dock.append(config);
-    syncConfig();
+    syncConfig(bound);
     syncHistoryControl();
     const notice=nativeNotice(needs)||nativeNotice(failure);
     const turn=notice&&turns.find(t=>t.answers.some(a=>a.contains(notice)));
@@ -2729,7 +2742,7 @@
     syncStop(locked);
     if(!locked||waitingForAnswer&&!busy&&!awaiting.hidden)note.remove();
     if(!pending||!abortUpload&&!cancelText)cancelUpload.remove();
-    disabled(nativeTools,!!pending||!!voice);
+    disabled(nativeTools,!!pending||!!voice||nativeTools.hasAttribute('data-unavailable'));
     if(active)for(const control of config.children)disabled(control as HTMLButtonElement,!!pending||control.hasAttribute('data-unavailable'));
   }
 
@@ -3192,9 +3205,9 @@
     target.style.removeProperty('--td-mic-x');target.style.removeProperty('--td-mic-y');
     slot.classList.remove('native-mic');
   }
-  function syncMics(){
+  function syncMics(bound?:boolean){
     const e=editor(),start=e&&voiceButton(e,'start');
-    const ready=e&&start&&!nativeOpen&&!voice&&!pending&&!switching&&!occupied(e)&&!nativeQuote(e);
+    const ready=e&&(bound??boundComposer(e))&&start&&!nativeOpen&&!voice&&!pending&&!switching&&!occupied(e)&&!nativeQuote(e);
     for(const d of drafts){
       const mic=$<HTMLButtonElement>('.mic',d.row)!;
       mic.hidden=!start||!!voice||!!d.originalOnly||needsReview(d);
@@ -3405,13 +3418,13 @@
     }
   };
   const nativeContainer=(e:El)=>e.closest<El>("[data-thread-composer-backdrop],footer[data-ds-composer],#thread-bottom-container")||form(e);
-  function syncComposer(){
-    const e=editor();
-    syncMics();
+  function syncComposer(verified?:boolean){
+    const e=editor(),bound=verified??(!!e&&boundComposer(e));
+    syncMics(bound);
     // Menu interaction suspends submission but owns no draft content.
     const watch=!!(e&&composer&&!nativeOpen&&!voice&&!pending);
     const incomplete=!!watch&&below(turns);
-    const ambiguous=!!(watch&&e&&!TurndeckPage.soleEditor(e));
+    const ambiguous=!!(watch&&e&&(!bound||!TurndeckPage.soleEditor(e)));
     const inUse=!!(watch&&e&&(incomplete||ambiguous||occupied(e)||nativeQuote(e)));
     const menuOpen=watch&&nativeMenu();
     const held=inUse||menuOpen;
@@ -5485,7 +5498,7 @@
     if(active||disposed||!readerAvailable())return;
     const e=editor();
     main=conversation();
-    if(!main||e&&dictating(e)||!account||identity(key)!==account||!surface(main,e,key,true)){entry.hidden=true;return}
+    if(!main||e&&dictating(e)||!account||identity(key)!==account||!bindReading(main,e,key)){entry.hidden=true;return}
     // Only the synchronous automatic path has just read this same native root.
     // A manual open or a replaced transcript always needs a fresh scan.
     const next=automatic?.root===main?automatic.snapshot:collect(main);
@@ -5911,9 +5924,15 @@
           reflowColumns();
         }
       }
-      const rebuilding=active&&!e&&!!m&&main===m&&!!account&&account===user&&binding?.path===key&&
-        scroller?.isConnected&&turns.some(turn=>turn.id===selected&&m.contains(turn.user));
-      if(!key||!user||!m||(!rebuilding&&!surface(m,e,key,true))||innerWidth<310||innerHeight<340) {
+      const verified=!!key&&!!user&&!!m&&bindReading(m,e,key);
+      // A composer can lose its route marker or be replaced independently.
+      // A coherent, already bound native reading surface still belongs to
+      // this chat. Keep it; the composer retains its own strict action gate.
+      const prior=turns[rows.get(selected)?.index??-1];
+      const retained=!verified&&active&&!!m&&m===main&&!!account&&account===user&&binding?.path===key&&
+        scroller?.isConnected&&(!e||!pending&&!voice&&!nativeOpen)&&readingSurface(m,key)&&
+        !!prior&&m.contains(prior.user)&&TurndeckTranscript.currentPrompt(prior);
+      if(!key||!user||!m||(!verified&&!retained)||innerWidth<310||innerHeight<340) {
         if(!m||innerWidth<310||innerHeight<340||!scroller?.isConnected)suspendReader();
         else closeReader(false);
         entry.hidden=true;return;

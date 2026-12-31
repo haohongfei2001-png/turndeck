@@ -76,6 +76,67 @@ module.exports=check=>{
     await d.press('Enter');await wait(()=>fixture.pending);
     assert.deepEqual(await sent(),['当前输入框']);assert.equal(await p.evaluate(()=>cached.value),'');
   });
+  // Losing the composer's route marker must not tear down the independently
+  // verified question/answer or draft. Actual delivery remains blocked.
+  for(const kind of ['foreign','missing'])check('I158-composer-binding-'+kind,async({p,r,d,open,sent,wait})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelector('form').dataset.conversationId=location.pathname.split('/').at(-1);
+    },{once:true}));
+    await open();
+    const rows=r.locator('.turn');
+    await rows.first().click();
+    await d.fill('甲稿');await r.locator('[data-td-add]').click();
+    const a=d.first(),b=d.nth(1);await b.fill('乙稿');
+    await p.evaluate(kind=>{
+      fixture.modes=[];
+      new MutationObserver(rs=>fixture.modes.push(...rs.map(m=>m.oldValue)))
+        .observe(document.documentElement,{attributes:true,attributeOldValue:true,attributeFilter:['data-td-active']});
+      if(kind==='foreign')editor.closest('form').dataset.conversationId='another-conversation';
+      else delete editor.closest('form').dataset.conversationId;
+    },kind);
+    await frame(p);
+    assert.ok(await a.isVisible(),'A composer marker must not close the verified reader');
+    assert.equal(await rows.first().getAttribute('aria-current'),'true');
+    assert.ok(await p.locator('[data-td-answer]:visible').count());
+    await rows.last().click();assert.equal(await rows.last().getAttribute('aria-current'),'true');
+    await b.press('End');await p.keyboard.insertText('继续');
+    assert.equal(await b.inputValue(),'乙稿继续');
+    assert.ok(await r.locator('.send').nth(1).isDisabled());
+    await b.press('Enter');await frame(p);assert.deepEqual(await sent(),[]);
+    await p.evaluate(()=>{editor.closest('form').dataset.conversationId=location.pathname.split('/').at(-1)});
+    await r.locator('.send:enabled').nth(1).waitFor();
+    assert.deepEqual(await p.evaluate(()=>fixture.modes),[],'no native/split churn');
+    assert.deepEqual(await sent(),[]);
+    await b.press('Enter');await wait(()=>fixture.pending);
+    assert.deepEqual(await sent(),['乙稿继续']);assert.equal(await a.inputValue(),'甲稿');
+  });
+  check('I158-composer-binding-initial',async({p,r,d,open,sent,wait})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelector('main').dataset.conversationId=location.pathname.split('/').at(-1);
+      document.querySelector('form').dataset.conversationId='another-conversation';
+    },{once:true}));
+    await open();await r.locator('.turn').first().click();
+    assert.ok(await p.locator('[data-td-answer]:visible').count());
+    await d.fill('先读再写');assert.ok(await r.locator('.send').isDisabled());
+    await d.press('Enter');assert.deepEqual(await sent(),[]);
+    await p.evaluate(()=>{editor.closest('form').dataset.conversationId=location.pathname.split('/').at(-1)});
+    await r.locator('.send:enabled').waitFor();assert.deepEqual(await sent(),[]);
+    await d.press('Enter');await wait(()=>fixture.pending);
+    assert.deepEqual(await sent(),['先读再写']);
+  });
+  check('I158-composer-binding-foreign-reading',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelector('form').dataset.conversationId=location.pathname.split('/').at(-1);
+    },{once:true}));
+    await open();await d.fill('这里不能发');
+    await p.evaluate(()=>document.querySelector('main').dataset.conversationId='another-conversation');
+    await frame(p);assert.ok(!await d.isVisible(),'A conflicting transcript owner cannot retain the reader');
+    assert.deepEqual(await sent(),[]);
+    await p.evaluate(()=>delete document.querySelector('main').dataset.conversationId);
+    await r.locator('.entry').waitFor();
+    await r.locator('.entry').click();await d.waitFor();
+    assert.equal(await d.inputValue(),'这里不能发');assert.deepEqual(await sent(),[]);
+  });
   check('I158-hidden-file-control',async({p,d,open,sent,wait})=>{
     await open();await p.evaluate(()=>{
       const upload=document.createElement('input');upload.type='file';upload.disabled=true;
