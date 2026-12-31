@@ -9,7 +9,7 @@ namespace TurndeckReading {
     const group=continuous&&wrapper?.parentElement!==scroll?wrapper?.parentElement:wrapper;
     // The selected answer can be outside a verified sliding range. There
     // is then no answer on screen to translate. Only a gesture may probe it.
-    if(!turn&&(!gesture||continuous))return;
+    if(!turn&&!gesture)return;
     if(turn&&(!group||!scroll.contains(group)||!group.offsetHeight||group.style.translate||
        getComputedStyle(group).translate!=='none'||!turn.answers.every(a=>group.contains(a))))return;
     const y=scroll.scrollTop;
@@ -58,6 +58,51 @@ namespace TurndeckReading {
     const timer=window.setTimeout(restore,250);
     let frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(restore)});
     return restore;
+  }
+  // Native groups may briefly contain only the answer shell when just
+  // outside the viewport. Keep the measured extent of the same reply at
+  // the current width until its natural content can be measured again.
+  export class NativeSlots {
+    private width=0;
+    private heights=new Map<string,number>();
+    private marked=new Set<HTMLElement>();
+    clear(){
+      for(const el of this.marked)el.removeAttribute('data-td-slot');
+      this.marked.clear();this.heights.clear();this.width=0;
+    }
+    sync(turns:TurndeckTranscript.Turn[],width:number){
+      if(width!==this.width){this.clear();this.width=width}
+      const groups=new Map<HTMLElement,TurndeckTranscript.Turn|undefined>();
+      for(const turn of turns){
+        if(!turn.virtualized||!turn.user.isConnected)continue;
+        const group=turn.user.closest<HTMLElement>('[data-virtualized-turn]');
+        if(!group||!group.querySelector('[data-turn-transcript]'))continue;
+        if(groups.has(group)){groups.set(group,undefined);continue}
+        groups.set(group,turn);
+      }
+      for(const el of this.marked)if(!groups.get(el)){
+        el.removeAttribute('data-td-slot');this.marked.delete(el);
+      }
+      for(const [el,turn] of groups){
+        if(!turn?.promptId||!turn.replyId||turn.ambiguous||turn.shared||!turn.assistant||
+           !el.contains(turn.assistant)||el.children.length!==1) {
+          if(this.marked.delete(el))el.removeAttribute('data-td-slot');
+          continue;
+        }
+        const version=JSON.stringify([turn.promptId,turn.replyId]);
+        // Measure the native inner box, not the outer minimum we set.
+        // A real smaller answer must be able to shrink at the same width.
+        if(turn.assistant.offsetHeight>0){
+          const extent=(el.firstElementChild as HTMLElement).offsetHeight;
+          if(extent>0)this.heights.set(version,extent);
+        }
+        const height=this.heights.get(version);
+        if(height){
+          if(el.getAttribute('data-td-slot')!==String(height))el.setAttribute('data-td-slot',String(height));
+          this.marked.add(el);
+        }else if(this.marked.delete(el))el.removeAttribute('data-td-slot');
+      }
+    }
   }
   export type InnerOffset=[number,number,number,number];
   export type Place = {inner?:InnerOffset[];y:number; left:number; anchor?:{node:Text; index:number; dy:number;path?:number[]}};

@@ -404,6 +404,155 @@ module.exports=check=>{
         chrome.storage.local.set(before):chrome.storage.local.remove('readerOptions'),saved);
     }
   }
+  check('I157-continuous-selection-window',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      list.replaceChildren();
+      for(let i=1;i<=6;i++){append('user','继续');append('assistant','回答 '+i)}
+      const nodes=[...list.children];
+      fixture.groups=[0,2,4,6,8,10].map(i=>{
+        const g=document.createElement('div');g.dataset.virtualizedTurn='';
+        g.append(nodes[i],nodes[i+1]);return g;
+      });
+      list.append(...fixture.groups.slice(2));
+    },{once:true}));
+    await openContinuous(p,open,4);
+    const current=r.locator('nav .turn[aria-current=true]');
+    await r.locator('[data-td-turn="turn-11"]').click();await d.fill('保留草稿');
+    await d.evaluate(el=>{
+      fixture.field=el;fixture.transitions=0;
+      new MutationObserver(rs=>fixture.transitions+=rs.length)
+        .observe(document.documentElement,{attributeFilter:['data-td-active']});
+      // Native history can slide without a rail gesture or a change of URL.
+      list.replaceChildren(...fixture.groups.slice(0,4));
+    });
+    await frame(p);
+    assert.equal(await p.evaluate(()=>fixture.transitions),0,'Native history closed the reader');
+    assert.ok(await d.evaluate(el=>el===fixture.field&&el.getRootNode().activeElement===el));
+    assert.ok(await r.locator('.send').isDisabled());
+    await d.press('Enter');assert.deepEqual(await sent(),[]);
+    await r.locator('[data-td-turn="turn-5"]').click();
+    assert.equal(await current.getAttribute('data-td-turn'),'turn-5');
+    assert.equal(await p.evaluate(()=>fixture.transitions),0);
+    // Explicit return while the site still holds a partial range should
+    // not hide the only way back. The missing tail still prevents sending.
+    await require('./enter.cjs').leave(r);await frame(p);
+    await r.locator('.entry').click();await frame(p);
+    assert.equal(await current.getAttribute('data-td-turn'),'turn-5');
+    assert.equal(await p.evaluate(()=>fixture.transitions),2);
+    assert.ok(await r.locator('.send').isDisabled());
+    await p.evaluate(()=>list.append(...fixture.groups.slice(4)));
+    await r.locator('.send:enabled').waitFor();await frame(p);
+    assert.equal(await current.getAttribute('data-td-turn'),'turn-5');
+    assert.equal(await p.evaluate(()=>fixture.transitions),2);
+    assert.equal(await d.inputValue(),'保留草稿');assert.deepEqual(await sent(),[]);
+  });
+  check('I157-continuous-native-slot',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelector('main').dataset.appShellMainSurface='';
+      list.replaceChildren();
+      const outer=document.createElement('div'),native=document.createElement('div');
+      outer.append(native);list.append(outer);
+      for(let i=1;i<=4;i++){
+        const box=document.createElement('div');
+        box.dataset.virtualizedTurn='';box.style='height:360px;contain:size;overflow:clip;margin-top:12px';
+        box.innerHTML='<div data-turn-transcript><div data-transcript-key="user-'+i+'"><div data-accepted-prompt-id="accepted-'+i+'"><div data-user-message-bubble>问题 '+i+'</div></div></div>'+
+          '<div data-transcript-key="assistant-'+i+'"><div data-chatgpt-assistant-response><div data-dil-response style="height:360px">回答 '+i+'</div></div></div></div>';
+        native.append(box);
+      }
+      fixture.row=native.children[0];fixture.body=fixture.row.querySelector('[data-dil-response]');
+      fixture.native=native;
+      outer.style.height='1500px';
+    },{once:true}));
+    await openContinuous(p,open,4);
+    const cards=r.locator('nav .turn'),box=p.locator('#scroll');
+    await cards.nth(1).click();await d.fill('保留这一稿');await frame(p);
+    const original=await box.evaluate(el=>[el.scrollTop,el.querySelectorAll('[data-td-answer]')[1].getBoundingClientRect().top]);
+    const samples=await box.evaluate(async el=>{
+      const out=[];
+      for(let i=0;i<4;i++){
+        fixture.body.remove();fixture.row.style.height='1px';
+        await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
+        out.push([el.scrollTop,el.querySelectorAll('[data-td-answer]')[1].getBoundingClientRect().top]);
+        fixture.row.querySelector('[data-chatgpt-assistant-response]').append(fixture.body);fixture.row.style.height='360px';
+        await new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
+        out.push([el.scrollTop,el.querySelectorAll('[data-td-answer]')[1].getBoundingClientRect().top]);
+      }
+      return out;
+    });
+    assert.ok(samples.every(([y,top])=>Math.abs(y-original[0])<2&&Math.abs(top-original[1])<2),'Unloading a measured native slot changed the resting scroll position');
+    await p.evaluate(()=>{fixture.body.style.height='240px';fixture.row.style.height='240px'});await frame(p);
+    assert.equal(await p.locator('[data-virtualized-turn]').first().evaluate(el=>el.offsetHeight),240,'A real smaller response must shrink');
+    await cards.first().click();await frame(p);
+    assert.equal(await r.locator('.turn[aria-current=true]').getAttribute('data-td-turn'),await cards.first().getAttribute('data-td-turn'));
+    assert.equal(await d.inputValue(),'保留这一稿');assert.deepEqual(await sent(),[]);
+    await require('./enter.cjs').leave(r);
+    assert.equal(await p.locator('[data-td-slot]').count(),0,'Native geometry was left behind after return');
+  });
+  check('I157-continuous-short-return',async({p,r,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      document.querySelectorAll('.markdown')[0].querySelectorAll('p').forEach((el,i)=>{if(i>=4)el.remove()});
+      const nodes=[...list.children];
+      for(let i=0;i<nodes.length;i+=2){
+        const group=document.createElement('div');group.dataset.virtualizedTurn='';
+        group.append(nodes[i],nodes[i+1]);list.append(group);
+      }
+    },{once:true}));
+    await openContinuous(p,open,3);
+    const cards=r.locator('nav .turn'),box=p.locator('#scroll'),rect=await box.boundingBox();
+    await cards.first().click();
+    await p.mouse.move(rect.x+rect.width*.5,rect.y+rect.height*.4);await p.mouse.wheel(0,138);
+    await p.waitForFunction(()=>document.querySelector('#scroll').scrollTop>100);
+    await frame(p);
+    await cards.nth(1).click();await frame(p);
+    const shift=await box.evaluate(async el=>{
+      const [previous,chosen]=el.querySelectorAll('[data-td-answer]');
+      const top=chosen.getBoundingClientRect().top;
+      const extra=document.createElement('div');extra.style.height='236px';
+      previous.querySelector('.markdown').append(extra);
+      await new Promise(done=>requestAnimationFrame(done));
+      return chosen.getBoundingClientRect().top-top;
+    });
+    assert.ok(Math.abs(shift)<2,'Late content above the current answer displaced it');
+    await cards.first().click();await frame(p);
+    const fits=await box.evaluate(el=>{
+      const a=el.querySelector('[data-td-answer]').getBoundingClientRect(),b=el.getBoundingClientRect();
+      return a.top>=b.top-1&&a.bottom<=b.bottom+1;
+    });
+    assert.ok(fits,'A short answer should fit as a whole after reselection');
+    await require('./enter.cjs').leave(r);await frame(p);
+    await box.evaluate(el=>el.scrollTop=el.scrollHeight);await frame(p);
+    await r.locator('.entry').click();await frame(p);
+    assert.equal(await r.locator('nav .turn[aria-current=true]').getAttribute('data-td-turn'),'turn-1');
+    assert.deepEqual(await sent(),[]);
+  });
+  check('I157-continuous-selection-rebase',async({p,r,d,open,sent})=>{
+    await openContinuous(p,open,3);
+    const cards=r.locator('nav .turn'),current=r.locator('nav .turn[aria-current=true]');
+    const box=p.locator('#scroll'),rect=await box.boundingBox();
+    await cards.nth(1).click();await cards.first().click();
+    await p.mouse.move(rect.x+rect.width*.5,rect.y+rect.height*.4);await p.mouse.wheel(0,230);
+    await p.waitForFunction(()=>document.querySelector('#scroll').scrollTop>200);
+    await frame(p);
+    const line=await box.evaluate(el=>el.scrollTop);
+    await cards.nth(1).click();await cards.first().click();
+    await p.waitForTimeout(420);
+    assert.ok(Math.abs(await box.evaluate(el=>el.scrollTop)-line)<2);
+    await box.evaluate(el=>el.scrollTop+=47);await frame(p);
+    assert.ok(Math.abs(await box.evaluate(el=>el.scrollTop)-line)<2,'A partial rebase displaced the passage');
+    // The host rebases after all initial paints. Only actual reader input
+    // should authorize the ensuing scroll event to select another answer.
+    const delta=await box.evaluate(el=>{
+      const dy=el.querySelectorAll('[data-td-answer]')[1].getBoundingClientRect().top-el.getBoundingClientRect().top+120;
+      el.scrollTop+=dy;return dy;
+    });
+    await frame(p);
+    assert.equal(await current.getAttribute('data-td-turn'),'turn-1');
+    assert.ok(Math.abs(await box.evaluate(el=>el.scrollTop)-line)<2,'The site displaced the selected passage');
+    await p.mouse.move(rect.x+rect.width*.5,rect.y+rect.height*.4);await p.mouse.wheel(0,delta);
+    await r.locator('[data-td-turn="turn-3"][aria-current=true]').waitFor();
+    assert.ok(Math.abs(await box.evaluate(el=>el.scrollTop)-line-delta)<2);
+    assert.equal(await d.inputValue(),'');assert.deepEqual(await sent(),[]);
+  });
   check('I157-continuous-quote-visible-neighbour',async({p,r,d,open,sent,wait})=>{
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
       document.querySelectorAll('.markdown p').forEach(el=>el.remove());

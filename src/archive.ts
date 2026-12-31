@@ -575,7 +575,17 @@ namespace TurndeckArchive {
     }
     function scrolled(){if(nav.scrollTop!==lastScroll)redraw()}
     nav.addEventListener('scroll',scrolled,{passive:true});
-    const sizes=new ResizeObserver(()=>{head.resize();tail.resize();layout();redraw()});sizes.observe(nav);
+    let mounting:HTMLElement|undefined;
+    const sizes=new ResizeObserver(entries=>{
+      if(mounting?.offsetHeight&&entries.some(e=>e.target===mounting)&&allowed())rebuild();
+      if(entries.some(e=>e.target===nav)){head.resize();tail.resize();layout();redraw()}
+    });sizes.observe(nav);
+    function watchMount(body?:HTMLElement){
+      if(mounting===body)return;
+      if(mounting)sizes.unobserve(mounting);
+      mounting=body;
+      if(body)sizes.observe(body);
+    }
     function dismiss(){
       choice++;requested=undefined;releaseDisplay();
     }
@@ -596,7 +606,7 @@ namespace TurndeckArchive {
       }
     }
     function releaseDisplay(){
-      keepPosition();
+      watchMount();keepPosition();
       if(chosen)h.cover(false);
       chosen=undefined;pane.hidden=true;pane.replaceChildren();
       if(!requested)pane.removeAttribute('aria-busy');
@@ -677,7 +687,7 @@ namespace TurndeckArchive {
             // Publish selection and body together. Until verification completes
             // the old selection keeps its own label, contents and position.
             const body=renderBody(row),previous=chosen;
-            keepPosition();requested=undefined;chosen=m;
+            watchMount();keepPosition();requested=undefined;chosen=m;
             pane.removeAttribute('aria-busy');h.cover(true);
             if(!previous)host.setAttribute('data-saved-answer','');
             display(body,row,y);
@@ -730,7 +740,13 @@ namespace TurndeckArchive {
       }
       if(chosen){
         const native=live.find(t=>t.promptId===chosen!.prompt);
-        if(native){
+        // An empty mounted shell cannot replace a readable copy. Wait
+        // only while the same version is still being laid out in the list.
+        const body=native?.assistant;
+        if(native?.virtualized&&!native.ambiguous&&native.question===chosen.question&&
+           native.replyId===chosen.reply&&body?.closest('[data-td-answer]')&&!body.offsetHeight){
+          watchMount(body);
+        }else if(native){
           const dest=chosen;
           // A native refresh of A can arrive while B is being read. The
           // automatic handoff of A is not a third selection cancelling B.
@@ -962,7 +978,7 @@ namespace TurndeckArchive {
     // break frame coalescing when the visible span has outrun real buttons.
     function ensureVisible(){if(head.uncovered()||tail.uncovered())paint()}
     return {refresh,invalidate,dismiss,reset,pause,hits,find,highlight,layout,place,ensureVisible,
-      get showing(){return !!chosen},get selecting(){return !!requested},get prefix(){return head.box.isConnected?1:0},
+      get showing(){return !!chosen},get prompt(){return chosen?.prompt},get selecting(){return !!requested},get prefix(){return head.box.isConnected?1:0},
       get end(){return tail.box.isConnected?tail.box:null},
       dispose(){reset();sizes.disconnect();nav.removeEventListener('scroll',scrolled)}};
   }

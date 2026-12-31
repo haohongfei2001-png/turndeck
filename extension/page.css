@@ -130,22 +130,30 @@
   }
 }
 
-/* In the app shell the website measures a whole turn (question + reply)
-   before the reader opens. Release only those fixed measurements while
-   reading. Keep its source nodes, citations and reply controls in place. */
+:scope[data-td-active][data-td-continuous] [data-td-scroll] [data-td-slot] {
+  min-height: attr(data-td-slot px, 0px) !important;
+}
+/* Continuous reading uses the site's measured range. An unclassified
+   group keeps its geometry during mount so it cannot collapse the next
+   native window. Only single-answer reading removes other groups. */
+:scope[data-td-active][data-td-continuous] [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]):not(:has([data-td-answer])) {
+  visibility: hidden !important;
+}
 :scope[data-td-active] [data-td-classic][data-app-shell-main-surface] {
   width: 100% !important;
 }
-:scope[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]),
-:scope[data-td-active] [data-td-scroll] div:has(> div > [data-virtualized-turn]) {
+:scope[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript] [data-td-answer]),
+:scope[data-td-active][data-td-continuous] [data-td-scroll] div:not([data-virtualized-turns-below=true]):has(> div > [data-virtualized-turn]:only-child [data-td-answer]),
+:scope[data-td-active]:not([data-td-continuous]) [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]),
+:scope[data-td-active]:not([data-td-continuous]) [data-td-scroll] div:has(> div > [data-virtualized-turn]) {
   height: auto !important;
   contain: none !important;
   overflow: visible !important;
 }
-:scope[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]):not(:has([data-td-answer])) {
+:scope[data-td-active]:not([data-td-continuous]) [data-td-scroll] [data-virtualized-turn]:has([data-turn-transcript]):not(:has([data-td-answer])) {
   display: none !important;
 }
-:scope[data-td-active] [data-td-scroll] [data-virtualized-turn]:has([data-td-answer]) {
+:scope[data-td-active]:not([data-td-continuous]) [data-td-scroll] [data-virtualized-turn]:has([data-td-answer]) {
   margin-top: 0 !important;
 }
 :scope[data-td-active] [data-td-answer] ::highlight(turndeck-results) { background-color: rgb(232 179 47 / 22%); }

@@ -8,8 +8,9 @@
   }
   if(document.documentElement.hasAttribute('data-td-active')) {
     document.documentElement.removeAttribute('data-td-active');
+    document.documentElement.removeAttribute('data-td-continuous');
     document.documentElement.removeAttribute('data-td-wide');document.documentElement.style.removeProperty('--td-zoom');
-    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper','archive']){
+    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper','archive','slot']){
       const attr='data-td-'+name;
       document.querySelectorAll('['+attr+']').forEach(el=>el.removeAttribute(attr));
     }
@@ -123,6 +124,7 @@
   }
   function paintReading(){
     if(!active)return;
+    html.toggleAttribute('data-td-continuous',continuous());
     html.toggleAttribute('data-td-wide',appearance.width==='wide');
     if(appearance.scale===100)html.style.removeProperty('--td-zoom');
     else html.style.setProperty('--td-zoom',String(appearance.scale/100));
@@ -151,7 +153,7 @@
         rememberFor(view,point);
       }
     }
-    appearance=next;
+    nativeSlots.clear();appearance=next;
     if(active){paintReading();show();restorePosition();keepLine();archive.layout()}
   }
   let editing:Draft|undefined;
@@ -691,6 +693,9 @@
   const {bookmarkPlace,markAt}=TurndeckArchive;
   const positions = new Map<string,Place>();
   let appliedScroll=-1;
+  // The native scroll host also moves when the site mounts earlier answers.
+  // Only a gesture in the reading pane may transfer selection to a neighbour.
+  let readerScroll=false;
   // The shell adjusts its offset on open and may repeatedly move the
   // scroll host to either end when a question arrives. Preserve the old reply only through that
   // layout change. A real gesture takes priority in the very same frame.
@@ -829,6 +834,7 @@
   // The trailing timer can be throttled or the renderer can exit before it
   // fires. Commit a settled reading gesture once, never every scroll tick.
   function finishReading(){
+    readerScroll=false;
     if(active&&placeTimer&&!following&&scroller&&scroller.scrollTop===appliedScroll)storePlace();
   }
   function flushReading(){
@@ -869,8 +875,7 @@
     if(archive.showing||viewportRepair||resuming)return;
     // Detached / emptied scroll hosts report zero during a site remount.
     if(!main?.isConnected||!scroller?.isConnected||!selected||!active)return;
-    if(continuous()&&appliedScroll!==scroller.scrollTop&&(!settling||settling.intent!==readingIntent||
-        !settling.painting&&performance.now()>=settling.until)){
+    if(continuous()&&readerScroll&&appliedScroll!==scroller.scrollTop){
       // Derive the visible question from a native answer under the reading
       // line, without rescanning layout for every turn on every scroll.
       const rect=scroller.getBoundingClientRect();
@@ -885,6 +890,12 @@
     }
     const selectedTurn=turns[rows.get(selected)?.index??-1];
     if(selectedTurn?.id===selected&&!selectedTurn.user.isConnected)return;
+    // A native rebase can leave a sliver of the right reply in view.
+    // Preserve the passage even then. Never record the rebase as a read.
+    if(continuous()&&!readerScroll&&appliedScroll>=0&&scroller.scrollTop!==appliedScroll&&!following&&
+       (selectedTurn?.virtualized||positions.get(selected)?.anchor)){
+      restorePosition();return;
+    }
     trackEnd();
     const saved=positions.get(selected);
     if(scroller.scrollTop===appliedScroll&&(saved?.left??0)===scroller.scrollLeft)return;
@@ -903,9 +914,10 @@
     }
     const y=scroller.scrollTop, box=scroller.getBoundingClientRect();
     const place:Place={y,left:scroller.scrollLeft,inner:saved?.inner};
-    if(y>0)place.anchor=textAnchor(box,node=>!!node.parentElement?.closest('[data-td-answer]'));
-    const current=turns[rows.get(selected)?.index??-1];
-    if(current?.id===selected)rememberFor(current,place);
+    if(selectedTurn?.id===selected){
+      if(y>0)place.anchor=textAnchor(box,node=>selectedTurn.answers.some(answer=>answer.contains(node)));
+      rememberFor(selectedTurn,place);
+    }
     saveLater();
     appliedScroll=y;
   }
@@ -963,16 +975,23 @@
       const turn=turns[rows.get(selected)?.index??-1];
       if(turn?.id===selected)TurndeckReading.reconnect(place,turn);
     }
-    const anchor=place?.anchor;
+    const view=turns[rows.get(selected)?.index??-1];
+    const savedAnchor=place?.anchor;
+    let anchor=savedAnchor&&view?.answers.some(a=>a.contains(savedAnchor.node))?savedAnchor:undefined;
+    const first=view?.answers[0],last=view?.answers.at(-1);
+    // A caret inside a short answer is not a reason to crop its beginning.
+    // Keep the reading line when the whole reply cannot fit in the pane.
+    if(continuous()&&anchor&&first&&last&&guard?.lineOffset===undefined&&
+       last.getBoundingClientRect().bottom-first.getBoundingClientRect().top<=scroller.clientHeight-20)
+      anchor=undefined;
     let y=place?.y??0;
     if(continuous()&&!anchor){
-      const first=turns[rows.get(selected)?.index??-1]?.answers[0];
       // At the top there may be no text caret to save. A late native
       // rebase must preserve the measured line, not the entry inset.
       if(first)y=Math.max(0,scroller.scrollTop+first.getBoundingClientRect().top-
         scroller.getBoundingClientRect().top-(guard?.lineOffset??10));
     }
-    if(anchor&&anchor.node.parentElement?.closest('[data-td-answer]')){
+    if(anchor&&place){
       const line=lineTop(anchor);
       if(line!==undefined){
         y=scroller.scrollTop+line-scroller.getBoundingClientRect().top-anchor.dy;
@@ -992,10 +1011,16 @@
   }
   // Images, web fonts and equations can change a paragraph's position without
   // changing the column width. Never rewind a scroll the user has just made.
+  const nativeSlots=new TurndeckReading.NativeSlots();
+  const nativeRange=()=>continuous()&&main?.hasAttribute('data-app-shell-main-surface')&&turns[0]?.virtualized;
+  function syncSlots(){
+    if(active&&scroller&&nativeRange())nativeSlots.sync(turns,scroller.clientWidth);
+  }
   const answerSize=new ResizeObserver(()=>{
+    syncSlots();
     if(viewportRepair||followEnd())return;
     if(resuming){publishWhenReady();return}
-    if(!active||!scroller||(!positions.get(selected)?.anchor&&!settling?.bookmark))return;
+    if(!active||!scroller||archive.showing||(!positions.get(selected)?.anchor&&!settling?.bookmark))return;
     if(scroller.scrollTop===appliedScroll||clampedByLayout(scroller))restorePosition();
   });
   const unseen = new Set<string>();
@@ -4596,9 +4621,9 @@
       if(batch&&turns.length>near*3&&i>=near&&Math.abs(i-origin)>near){
         card.classList.add('deferred');deferredCards.add(card);
       }
-      const current=String(id===selected&&!resuming&&!archive.showing);
-      if(row.getAttribute('aria-current')!==current)row.setAttribute('aria-current',current);
-      card.classList.toggle('selected',id===selected&&!resuming);
+      const current=!resuming&&(archive.showing?turns[i].promptId===archive.prompt:id===selected);
+      if(row.getAttribute('aria-current')!==String(current))row.setAttribute('aria-current',String(current));
+      card.classList.toggle('selected',current);
       if(id===selected&&source.parentElement!==card)card.append(source);
       const unread=unseen.has(id),generating=(busy||waitingForAnswer)&&turns[i].answers===turns.at(-1)?.answers;
       row.classList.toggle('new',unread);
@@ -4638,7 +4663,7 @@
         tag(answer,'answer',continuous()||turn.answers===showing);
       }
     }
-    if(!prefix)updateReadingState();
+    syncSlots();if(!prefix)updateReadingState();
   }
   let sharedLabel:El|undefined;
   function updateReadingState(view=turns.find(x=>x.id===selected)){
@@ -4651,6 +4676,12 @@
     }
     answerSize.disconnect();
     for(const answer of view?.answers??[])answerSize.observe(answer);
+    if(nativeRange()){
+      for(const turn of turns){
+        const inner=turn.user.closest('[data-virtualized-turn]')?.firstElementChild;
+        if(inner?.querySelector('[data-turn-transcript]')||inner?.matches('[data-turn-transcript]'))answerSize.observe(inner);
+      }
+    }
     if(offscreen&&!view){
       awaiting.hidden=false;
       awaiting.textContent=browsingHistory?t('向下滚动可返回刚才的回答','Scroll down to return to your answer'):
@@ -4887,9 +4918,10 @@
     if(!active||!scroller)return;
     pauseFollow();queueSeen();
     const previous=selected;
-    // A different answer has its own native range even at the same window
-    // size. Allow one fresh materialization for that explicit selection.
-    if(previous&&previous!==id){
+    readerScroll=false;
+    // A continuous reader already scrolls the live list. Moving to its
+    // end here would evict the answer that was just selected.
+    if(!continuous()&&previous&&previous!==id){
       probedViewport=undefined;attemptedTail=undefined;
       if(below(turns))schedule();
     }
@@ -4934,7 +4966,7 @@
       restorePosition(atOrigin);
       // After a switch the shell may shift the text by a partial viewport
       // or follow the bottom. Yield immediately on the next real gesture.
-      if(previous!==id&&appliedScroll>0&&appliedScroll+scroller.clientHeight<scroller.scrollHeight-1){
+      if(!continuous()&&previous!==id&&appliedScroll>0&&appliedScroll+scroller.clientHeight<scroller.scrollHeight-1){
         // A throttled window may not paint even once within 160 ms. Cover
         // the first two paints as well, always yielding to a real gesture.
         const guard={id,intent:readingIntent,restored:main?.hasAttribute('data-app-shell-main-surface'),
@@ -5332,10 +5364,21 @@
   let readingIntent=0;
   for(const event of ['pointerdown','keydown','wheel','touchstart']){
     document.addEventListener(event,e=>{
-      if(!e.isTrusted||(!active&&!pendingTarget&&!resuming))return;
+      if(!e.isTrusted)return;
+      const keyScroll=event==='keydown'&&['Home','End','ArrowDown','ArrowUp','PageDown','PageUp',' '].includes((e as KeyboardEvent).key);
+      if(!active&&!pendingTarget&&!resuming){
+        if(followOriginal&&(event==='wheel'||event==='touchstart'||keyScroll||event==='pointerdown')&&
+           !e.composedPath().includes(host)&&(keyScroll||e.target instanceof Element&&e.target.closest('main')))originalGesture=true;
+        return;
+      }
       if(event!=='wheel')inputBoundary=Math.max(inputBoundary,e.timeStamp);
       else if(e.timeStamp<inputBoundary)return;
       const path=e.composedPath(),rail=path.includes(nav);
+      if(active&&continuous()){
+        if(event==='wheel')readerScroll=path.includes(scroller!)&&!(e as WheelEvent).ctrlKey&&!!(e as WheelEvent).deltaY;
+        else if(event==='keydown')readerScroll=!path.includes(host)&&keyScroll;
+        else readerScroll=path.includes(scroller!)&&(event==='touchstart'||e.target===scroller);
+      }
       if(event==='pointerdown')cancelHistoryIntent();
       if(!rail||(!earlier&&!tailProbe)||event==='pointerdown')viewportRepair?.();
       if(earlier&&!rail&&scroller&&path.includes(scroller)&&
@@ -5493,7 +5536,7 @@
 
   // Opening the same untouched page should not quantize a text anchor
   // again. Only re-sample after the native reading position has moved.
-  let followOriginal=false,originalOffset=0,originalWindow=0;
+  let followOriginal=false,originalGesture=false,originalOffset=0,originalWindow=0;
   function open(automatic?:{root:El;snapshot:Turn[]}){
     if(active||disposed||!readerAvailable())return;
     const e=editor();
@@ -5510,6 +5553,9 @@
     const prior=automatic&&lostTail?turns.find(t=>t.id===selected):undefined;
     const movedTurn=prior?.promptId&&prior.replyId&&middleRange(next,true)?
       next.find(t=>t.promptId===prior.promptId&&t.replyId===prior.replyId&&t.question===prior.question):undefined;
+    // Automatic restoration needs the same answer. A deliberate open can
+    // read the current verified range, with delivery still gated by lostTail.
+    if(automatic&&lostTail&&!movedTurn){mayResume=true;return}
     const priorPlace=movedTurn&&positions.get(selected);
     reconcile(next);
     applyLayout(defaults);
@@ -5526,7 +5572,8 @@
     originalDocY=window.scrollY;
     beforeScroll=scroller.scrollTop;
     beforeLeft=scroller.scrollLeft;
-    const moved=followOriginal&&(Math.abs(beforeScroll-originalOffset)>1||Math.abs(window.scrollY-originalWindow)>1);
+    const moved=followOriginal&&(!continuous()||!turns[0]?.virtualized||originalGesture)&&
+      (Math.abs(beforeScroll-originalOffset)>1||Math.abs(window.scrollY-originalWindow)>1);
     const direct=linkedId();
     const explicit=direct&&linkedTurn(direct);
     const last=startLatest?undefined:bookmarks[0];
@@ -5655,16 +5702,16 @@
     // sender anyway so its finally block can check actual generation now.
     wakeSubmission?.();
     unbindViewport();
-    appliedScroll=-1;settling=undefined;
-    followOriginal=explicitReturn;
+    appliedScroll=-1;settling=undefined;readerScroll=false;
+    followOriginal=explicitReturn;originalGesture=false;
     for(const card of deferredCards)resumeCard(card);
-    active=false;streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
+    active=false;nativeSlots.clear();streamObserver.disconnect();answerSize.disconnect();sidebarSize.disconnect();
     watchedSidebar?.removeAttribute('data-td-edge');watchedSidebar=null;
     clearTimeout(answerTimer);waitingForAnswer=false;waitingId='';awaiting.hidden=true;
-    delete html.dataset.tdActive;delete html.dataset.tdWide;html.style.removeProperty('--td-zoom');
+    delete html.dataset.tdActive;delete html.dataset.tdContinuous;delete html.dataset.tdWide;html.style.removeProperty('--td-zoom');
     for(const el of tagged) for(const name of ['document','classic','scroll','form','native','hidden','answer','shared'])el.removeAttribute('data-td-'+name);
     tagged.clear();
-    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper','archive']){
+    for(const name of ['document','classic','scroll','form','native','hidden','answer','shared','resuming','paper','archive','slot']){
       const attr='data-td-'+name;
       for(const el of all('['+attr+']'))el.removeAttribute(attr);
     }
@@ -5950,13 +5997,8 @@
         snapshot??=collect(m);
         observeReplies(snapshot);
         if(!snapshot.length){entry.hidden=true;return}
-        if(lostTail&&!snapshot.some(t=>t.promptId===lostTail&&!t.ambiguous)){
-          const prior=turns.find(t=>t.id===selected);
-          if(!mayResume||!prior?.promptId||!prior.replyId||!middleRange(snapshot,true)||
-             !snapshot.some(t=>t.promptId===prior.promptId&&t.replyId===prior.replyId&&t.question===prior.question)){
-            entry.hidden=true;return;
-          }
-        }else lostTail=undefined;
+        // The last live prompt gates delivery, not entry into earlier answers.
+        if(lostTail&&snapshot.some(t=>t.promptId===lostTail&&!t.ambiguous))lostTail=undefined;
         if(mayResume&&preferSplit){
           const focused=document.activeElement;
           const writing=focused instanceof HTMLElement && (focused.isContentEditable ||
@@ -5992,8 +6034,10 @@
       if(viewportRepair)return;
       const next=snapshot??collect(m);
       const middle=middleRange(next);
-      const paging=!pending&&!resuming&&!continuous()&&
-        (middle||!!(earlier||browsingHistory)&&overlappingRange(next));
+      // Range identity comes from overlapping verified pairs. A native
+      // virtualizer can slide independently of our own pagination requests.
+      const shifted=turns[0]?.promptId!==next[0]?.promptId||turns.at(-1)?.promptId!==next.at(-1)?.promptId;
+      const paging=!pending&&(middle||shifted&&!!turns[0]?.virtualized&&overlappingRange(next));
       if(lostTail&&next.some(x=>x.promptId===lostTail&&!x.ambiguous)){
         lostTail=tailProbe=undefined;browsingHistory=false;updateControls();
       }
@@ -6003,7 +6047,7 @@
         browsingHistory=paging;
         lostTail=turns.at(-1)?.promptId;updateControls();
       }
-      if(isEvictedTail(next)&&!(paging&&browsingHistory)){
+      if(isEvictedTail(next)&&!(paging&&(continuous()||earlier||historyMotion))){
         // A background window may receive an incomplete virtual range.
         // Reconcile on visibilitychange, without scrolling an invisible tab.
         if(document.hidden)return;
@@ -6045,7 +6089,7 @@
       const sameTail=oldTail&&newTail&&oldTail.user===newTail.user&&oldTail.promptId===newTail.promptId&&
         oldTail.replyId===newTail.replyId&&oldTail.question===newTail.question&&!newTail.ambiguous;
       if(!offscreen&&priorSelection?.promptId&&!next.some(t=>t.promptId===priorSelection.promptId)&&
-         (paging&&lostTail&&(middle||!priorSelection.user.isConnected)||sameTail&&!priorSelection.user.isConnected))
+         (paging||sameTail&&!priorSelection.user.isConnected))
         parkReading(priorSelection);
       if(priorSelection?.promptId&&priorSelection.id===selected){
         const moved=next.find(t=>t.promptId===priorSelection.promptId&&!t.ambiguous);
@@ -6110,6 +6154,10 @@
       }
       restoreHistoryLine(historyLine);
       if(returning||rebound){restorePosition();keepLine()}
+      else if(changes&&continuous()&&!readerScroll&&!historyLine&&!archive.showing&&selected&&
+              priorSelection?.virtualized&&priorSelection.id===selected){
+        restorePosition();
+      }
       if(changes||stateChanged||archiveCheck){
         archiveCheck=false;archive.refresh(turns,busy);
       }
@@ -6119,7 +6167,7 @@
       // A resize can suspend and reopen the reader with only a short
       // prefix. No previous tail is available for comparison in that case.
       // Each view gets one probe. A failed probe alone cannot trigger a retry.
-      if(below(turns)&&!pending&&!document.hidden&&
+      if(!continuous()&&below(turns)&&!pending&&!document.hidden&&
          (probedViewport?.width!==innerWidth||probedViewport?.height!==innerHeight)){
         probedViewport={width:innerWidth,height:innerHeight};
         requestBoundary(turns);
@@ -6377,6 +6425,20 @@
       schedule();
     }
     if(earlier)flushHistoryPrefix(records);
+    if(active&&nativeRange()&&records.some(r=>scroller?.contains(r.target)&&
+       (r.target instanceof Element?r.target:r.target.parentElement)?.closest('[data-virtualized-turn]')))
+      syncSlots();
+    // The app shell can mount an empty response, then fill it without
+    // changing any turn identity. Reconcile the line in this same delivery,
+    // before the site measures the new heights and emits a later scroll.
+    if(active&&continuous()&&!readerScroll&&!following&&!earlier&&!viewportRepair&&!resuming&&!archive.showing){
+      const view=turns[rows.get(selected)?.index??-1];
+      const line=view?.virtualized&&view.answers[0];
+      const list=line&&line.closest('[data-virtualized-turn]')?.parentElement;
+      if(list&&line.isConnected&&records.some(r=>list.contains(r.target)&&
+          (r.target===list||!!(r.target.compareDocumentPosition(line)&Node.DOCUMENT_POSITION_FOLLOWING))))
+        restorePosition();
+    }
     // An Enter or click can arrive after native completion but before the
     // next paint. Reconcile both controls together, never replay a busy key.
     // Only inspect the transcript on an end signal, not on each token.
