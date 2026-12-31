@@ -1,4 +1,4 @@
-// Build first, then node tests/history-burst.cjs [--raw] [--fast-site].
+// Build first, then node tests/history-burst.cjs [--raw] [--fast-site] [--initial=60] [--visible].
 // Disposable Chromium profile, synthetic chat only. Two matching animation
 // frames establish readable layout, not physical screen presentation.
 'use strict';
@@ -6,9 +6,13 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const ext=path.resolve(__dirname,'../extension');
 const source=fs.readFileSync(path.join(__dirname,'fixture.html'),'utf8')
   .replace('data-logged-out','').replace('<html lang="zh-CN">','<html lang="zh-CN" data-user-id="td-burst">');
-const config={total:120,initial:24,batch:12,delay:process.argv.includes('--fast-site')?30:80,period:92,clickPeriod:120,observe:1500};
+// Change only the amount already present. Calibration, deadlines, input
+// distances and the default cold run remain identical.
+const initial=Number(process.argv.find(a=>a.startsWith('--initial='))?.slice(10)??24);
+assert.ok(Number.isSafeInteger(initial)&&initial>=24&&initial<120);
+const config={total:120,initial,batch:12,delay:process.argv.includes('--fast-site')?30:80,period:92,clickPeriod:120,observe:1500};
 const raw=process.argv.includes('--raw');
-const {install,calibrateTargets,matchInputs,confirmed,hit}=require('./history-pace.cjs');
+const {install,calibrateTargets,matchInputs,confirmed,hit,calibrateWheel}=require('./history-pace.cjs');
 // Record distances and exact hit points once on the fully mounted rail.
 // A missing page is never a reason to postpone, retarget or retry a click.
 function trace({row,range,y,first}){
@@ -116,7 +120,7 @@ async function run(ctx,prepared,factor,profile){
     await Promise.all(steps.map(async s=>{
       await new Promise(done=>setTimeout(done,Math.max(0,start+s.at-performance.now())));
       const point={x:profile.x,y:s.y};
-      if(s.kind==='wheel')return client.send('Input.dispatchMouseEvent',{...point,type:'mouseWheel',deltaX:0,deltaY:s.dy});
+      if(s.kind==='wheel')return client.send('Input.dispatchMouseEvent',{...point,type:'mouseWheel',deltaX:0,deltaY:s.dy/(profile.calibration?.ratio??1)});
       const click={...point,button:'left',clickCount:1};
       await Promise.all(['mousePressed','mouseReleased'].map(type=>client.send('Input.dispatchMouseEvent',{...click,type})));
     }));
@@ -139,13 +143,15 @@ async function run(ctx,prepared,factor,profile){
 }
 async function main(){
   const {chromium}=require('playwright');
-  const ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,
+  const visible=process.argv.includes('--visible');
+  const ctx=await require('./test-window.cjs').launch(chromium,'',{channel:'chromium',headless:!visible,
     executablePath:require('../scripts/browser-path.cjs')(),locale:'zh-CN',viewport:{width:1360,height:840},
     ignoreDefaultArgs:['--disable-extensions'],args:['--host-resolver-rules=MAP * ~NOTFOUND','--disable-extensions-except='+ext,'--load-extension='+ext]});
   try{
     await ctx.route('**/*',r=>r.request().isNavigationRequest()&&r.request().url().startsWith('https://chatgpt.com/c/burst-')
       ?r.fulfill({contentType:'text/html;charset=utf-8',body:source}):r.abort());
     const profile={},results=[];
+    if(visible)profile.calibration=await calibrateWheel(ctx);
     replay:for(const factor of [1,2,5])for(const prepared of [true,false]){
       const row=await run(ctx,prepared,factor,profile);
       results.push(row);

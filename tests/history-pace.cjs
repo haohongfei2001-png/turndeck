@@ -96,6 +96,50 @@ function install({total,initial,batch,delay}){
     };
   },{once:true});
 }
+// The browser can report DOM wheel deltas at a different scale from the
+// automation command. Calibrate on a plain native scroller, before the chat
+// loads, never from the tested rail or its outcome.
+function wheelScale(samples){
+  const inputs=[84,420,-91.5,-420];
+  assert.equal(samples.length,inputs.length,'Incomplete wheel calibration');
+  const ratio=samples[0].actual/inputs[0];
+  assert.ok(Number.isFinite(ratio)&&ratio>0,'Invalid wheel scale');
+  for(const [i,s] of samples.entries()){
+    assert.equal(s.input,inputs[i]);
+    assert.equal(s.count,1,'Calibration must deliver exactly one event');
+    assert.equal(s.mode,0,'Expected pixel wheel events');
+    assert.ok(Math.abs(s.actual-s.input*ratio)<0.1,'Inconsistent wheel scale');
+    assert.ok(Math.abs(s.moved-s.input)<0.5,'Native control did not scroll the command distance');
+  }
+  return ratio;
+}
+async function calibrateWheel(ctx){
+  const p=await ctx.newPage();
+  const client=await ctx.newCDPSession(p);
+  try{
+    await p.setContent('<div id="rail" style="width:340px;height:700px;overflow:auto"><div style="height:50000px"></div></div>');
+    const info=await p.evaluate(async()=>{
+      if(document.querySelector('#turndeck-root'))throw Error('Calibration must be outside the extension page');
+      const rail=document.getElementById('rail');rail.scrollTop=20000;
+      window.deltas=[];rail.addEventListener('wheel',e=>{
+        if(e.isTrusted)deltas.push({actual:e.deltaY,mode:e.deltaMode});
+      },{passive:true});
+      const times=[];
+      for(let i=0;i<22;i++)times.push(await new Promise(requestAnimationFrame));
+      return {dpr:devicePixelRatio,frameMedian:times.slice(1).map((t,i)=>t-times[i]).sort((a,b)=>a-b)[10]};
+    });
+    const samples=[];
+    for(const input of [84,420,-91.5,-420]){
+      const before=await p.evaluate(()=>{deltas.length=0;return rail.scrollTop});
+      await client.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:160,y:230,deltaX:0,deltaY:input});
+      await p.waitForTimeout(200);
+      const end=await p.evaluate(()=>({top:rail.scrollTop,count:deltas.length,...deltas.at(-1)}));
+      samples.push({input,actual:end.actual,mode:end.mode,count:end.count,moved:end.top-before});
+    }
+    return {...info,samples,ratio:wheelScale(samples)};
+  }finally{await client.detach();await p.close()}
+}
+
 function hit(input,target){
   return !!input?.sameButton&&input.id===target&&input.pressed===target&&input.released===target;
 }
@@ -303,5 +347,5 @@ async function main(){
     if(!profile.calibrated||results.some(r=>r.factor<=2&&!r.ok))process.exitCode=1;
   }finally{await ctx.close()}
 }
-module.exports={install,calibrateTargets,matchInputs,confirmed,measure,hit};
+module.exports={install,calibrateTargets,matchInputs,confirmed,measure,hit,calibrateWheel,wheelScale};
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});

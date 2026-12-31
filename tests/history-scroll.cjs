@@ -315,6 +315,37 @@ module.exports=check=>{
     assert.equal(await nav.locator('.turn[aria-current=true]').innerText(),'问题 17');
     assert.equal(await d.inputValue(),'保留原稿');assert.deepEqual(await sent(),[]);
   });
+  check('I157-history-reverse-delivery',async({p,r,d,open,sent})=>{
+    await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
+      list.replaceChildren();
+      for(let n=1;n<=40;n++){append('user','问题 '+n);append('assistant','回答 '+n)}
+    },{once:true}));
+    await open();
+    const nav=r.locator('nav'),cards=nav.locator('.turn'),client=await p.context().newCDPSession(p);
+    await cards.last().click();await d.fill('保留草稿');
+    const b=await nav.boundingBox(),x=b.x+b.width/2,y=b.y+100;
+    for(const [top,count] of [[39,1],[0,1],[360,1],[39,2]]){
+      await nav.evaluate((n,t)=>n.scrollTop=t,top);await frame(p);
+      const timestamp=await p.evaluate(()=>Date.now()/1000);
+      const point=await nav.evaluate(n=>{
+        const edge=n.getBoundingClientRect().top;
+        const item=[...n.querySelectorAll('.turn')].find(b=>b.getBoundingClientRect().top>edge+40);
+        const r=item.getBoundingClientRect();
+        return {x:r.right-22,y:r.top+r.height/2,chosen:item.innerText};
+      });
+      const {chosen}=point;
+      await p.mouse.click(point.x,point.y);
+      await p.mouse.move(x,y);
+      for(let i=0;i<count;i++){await p.mouse.wheel(0,162);await frame(p)}
+      assert.equal(await nav.evaluate(n=>n.scrollTop),top+162*count);
+      await client.send('Input.dispatchMouseEvent',{type:'mouseWheel',x,y,deltaX:0,deltaY:-162,timestamp});
+      await frame(p);
+      assert.equal(await nav.evaluate(n=>n.scrollTop),Math.max(0,top-162)+162*count,'Late delta undid the reversal');
+      assert.equal(await nav.locator('.turn[aria-current=true]').innerText(),chosen);
+      assert.equal(await p.locator('[data-td-answer] .markdown').innerText(),chosen.replace('问题','回答'));
+    }
+    assert.equal(await d.inputValue(),'保留草稿');assert.deepEqual(await sent(),[]);
+  });
   check('I157-history-wheel-during-press',async({p,r,d,open,sent})=>{
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
       list.replaceChildren();
@@ -337,6 +368,12 @@ module.exports=check=>{
     assert.equal(await nav.locator('.turn[aria-current=true]').innerText(),'问题 17');
     assert.equal(await p.locator('[data-td-answer] .markdown').innerText(),'回答 17');
     assert.equal(await nav.evaluate(n=>n.scrollTop),626,'The late movement must be consumed exactly once');
+    const old=await p.evaluate(()=>Date.now()/1000);
+    await p.mouse.down();
+    await client.send('Input.dispatchMouseEvent',{type:'mouseWheel',x,y,deltaX:0,deltaY:-54,timestamp:old});
+    await frame(p);await p.mouse.wheel(0,162);await frame(p);await p.mouse.up();await frame(p);
+    assert.equal(await nav.evaluate(n=>n.scrollTop),734,'A new movement discarded the preceding packet');
+    assert.equal(await nav.locator('.turn[aria-current=true]').innerText(),'问题 17');
     assert.equal(await d.inputValue(),'保留草稿');assert.deepEqual(await sent(),[]);
   });
   check('I157-history-stationary-release',async({p,r,d,open,sent})=>{
@@ -570,7 +607,7 @@ module.exports=check=>{
     await require('./enter.cjs').leave(r);
     assert.equal(await p.locator('[data-td-room]').count(),0,'Reader range left behind after exit');
   });
-  for(const mode of ['prefix','supply','rebase','rebase-late','rebase-cancel'])check('I157-continuous-native-'+mode,async({p,r,d,open,sent})=>{
+  for(const mode of ['prefix','supply','question','media','segment','rebase','rebase-late','rebase-cancel'])check('I157-continuous-native-'+mode,async({p,r,d,open,sent})=>{
     await p.addInitScript(()=>document.addEventListener('DOMContentLoaded',()=>{
       document.querySelector('main').dataset.appShellMainSurface='';
       list.replaceChildren();
@@ -592,7 +629,7 @@ module.exports=check=>{
     if(mode!=='prefix'){
       // A windowed host mounts two shells. Leave the second empty until
       // the next frame. Returning immediately would evict both replies.
-      await box.evaluate(el=>{
+      await box.evaluate((el,mode)=>{
         const anchor=el.querySelectorAll('[data-td-answer]')[2],start=anchor.getBoundingClientRect().top;
         fixture.shifts=[];fixture.height=el.clientHeight;fixture.probes=0;
         const record=()=>fixture.shifts.push(anchor.getBoundingClientRect().top-start);
@@ -605,16 +642,25 @@ module.exports=check=>{
               for(const k of n.getAttributeNames())if(k.startsWith('data-td-'))n.removeAttribute(k);
             const question=g.querySelector('[data-accepted-prompt-id]');
             question.dataset.acceptedPromptId='earlier-'+id;
+            if(mode==='question')question.firstElementChild.classList.add('markdown');
             question.firstElementChild.textContent='更早的问题 '+id;
             g.querySelectorAll('[data-transcript-key]').forEach(x=>x.dataset.transcriptKey+=id);
-            g.querySelector('[data-dil-response]').textContent='';
+            if(mode==='segment'){
+              const last=g.querySelector('[data-chatgpt-assistant-response]').parentElement;
+              const part=last.cloneNode(true);
+              part.dataset.transcriptKey+='-part';
+              last.before(part);
+            }
+            g.querySelectorAll('[data-dil-response]')[mode==='segment'?1:0].textContent='';
             return g;
           });
           fixture.native.prepend(...older);
           const fill=i=>requestAnimationFrame(()=>{
             record();
             if(el.scrollTop===0){
-              older[i].querySelector('[data-dil-response]').textContent='更早的回答 '+i;
+              const content=older[i].querySelectorAll('[data-dil-response]')[mode==='segment'?1:0];
+              if(mode==='media')content.append(document.createElement('canvas'));
+              else content.textContent='更早的回答 '+i;
               if(!i)return fill(1);
               fixture.filled=true;
             }else older.forEach(n=>n.remove());
@@ -622,7 +668,7 @@ module.exports=check=>{
           });
           fill(0);
         });
-      });
+      },mode);
       await up(p,r.locator('nav'));await p.waitForFunction(()=>fixture.finished);await frame(p);
       const result=await box.evaluate(el=>({filled:!!fixture.filled,shifts:fixture.shifts,height:el.clientHeight-fixture.height}));
       assert.ok(result.filled,'The virtualizer evicted a partially filled batch');
@@ -776,9 +822,9 @@ module.exports=check=>{
     assert.deepEqual(await p.evaluate(()=>fixture.quote),['光穿过大气的距离','message-4']);
     assert.equal(await d.first().inputValue(),'保留');
   });
-  for(const mode of ['burst','held','held-wheel','held-dual','held-late','held-idle','held-edit','held-rate','held-replace','short','flick','throw','throw-end','flick-reverse','reverse','leave','edit','horizontal','first','carry','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
+  for(const mode of ['burst','held','held-wheel','held-dual','held-late','held-idle','held-edit','held-rate','held-replace','short','flick','flick-press','throw','throw-end','flick-reverse','reverse','leave','edit','horizontal','first','opening','runway','carry','cross','pick','limit','pace','reader','reader-limit','reader-exact'])check('I157-history-demand-'+mode,async({p,r,d,open,sent,wait})=>{
     const flick=mode.startsWith('flick');
-    const initial=mode==='short'||flick?2:45,reader=mode.startsWith('reader');
+    const initial=mode==='short'||flick?2:mode==='runway'?90:45,reader=mode.startsWith('reader');
     const several=['burst','held','held-wheel','held-dual','held-late','short','flick','throw','reader'].includes(mode),exact=mode==='reader-exact';
     await p.addInitScript(({initial,mode})=>document.addEventListener('DOMContentLoaded',()=>{
       const host=document.querySelector('#scroll'),older=[];
@@ -824,11 +870,12 @@ module.exports=check=>{
     await (reader?cards.first():cards.last()).click();await d.fill('翻阅不影响编辑');
     if(reader)await frame(p);
     const region=reader?p.locator('#scroll'):nav;
-    if(flick||mode.startsWith('throw')||mode==='carry')await p.evaluate(()=>document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true');
-    if(mode==='first')await region.evaluate(n=>{
+    if(flick||mode.startsWith('throw')||mode==='carry'||mode==='runway')await p.evaluate(()=>document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true');
+    if(mode==='runway')await region.evaluate(n=>n.scrollTop=n.clientHeight*4.4);
+    else if(mode==='first'||mode==='opening')await region.evaluate((n,opening)=>{
       document.querySelector('#thread-list').dataset.virtualizedTurnsAbove='true';
-      n.scrollTop=Math.round(Math.min(n.clientHeight*1.05,600)+n.clientHeight*.65);
-    });
+      n.scrollTop=Math.round(opening?n.clientHeight*3.1:Math.min(n.clientHeight*1.05,600)+n.clientHeight*.65);
+    },mode==='opening');
     else await region.evaluate((n,pace)=>n.scrollTop=pace?n.clientHeight*1.65:0,mode==='pace'||mode==='cross');
     await frame(p);
     const box=await region.boundingBox();await p.mouse.move(box.x+box.width*.5,box.y+box.height*.4);
@@ -842,10 +889,51 @@ module.exports=check=>{
       const stride=await cards.evaluateAll(rows=>rows[1].getBoundingClientRect().top-rows[0].getBoundingClientRect().top);
       await p.mouse.wheel(0,-Math.round(7*stride));
       await wait(()=>!!fixture.release);
+      if(mode==='flick-press'){
+        // Both windows fit in the rail. Clamping scrollTop to zero
+        // cannot absorb the prepend without moving the pressed button.
+        const original=await cards.first().elementHandle(),before=await original.boundingBox();
+        await p.mouse.move(before.x+before.width/2,before.y+before.height/2);
+        await p.mouse.down();
+        await p.evaluate(()=>fixture.release());await frame(p);
+        const after=await original.boundingBox();
+        await p.mouse.up();await frame(p);
+        assert.ok(Math.abs(after.y-before.y)<1,'Prepend moved a pressed question by '+(after.y-before.y));
+        assert.equal(await original.getAttribute('aria-current'),'true');
+        assert.equal(await p.locator('[data-td-answer] .markdown').innerText(),'回答 31');
+        assert.equal(await cards.count(),5);
+        assert.equal(await nav.evaluate(n=>n.scrollHeight-n.clientHeight),0);
+        assert.equal(await p.evaluate(()=>fixture.requests),1);
+        assert.equal(await d.inputValue(),'翻阅不影响编辑');assert.deepEqual(await sent(),[]);
+        return;
+      }
       if(mode==='flick-reverse'){
         await nav.evaluate(n=>n.addEventListener('wheel',e=>{if(e.deltaY>0)fixture.down=true},{once:true}));
         await p.mouse.wheel(0,80);await wait(()=>fixture.down);
       }
+    }else if(mode==='runway'){
+      // At this speed one page will be spent before it can arrive.
+      // A reversal must still cancel the lead without moving the list.
+      const client=await p.context().newCDPSession(p);
+      const stamp=await p.evaluate(()=>Date.now()/1000-.05);
+      for(const timestamp of [stamp,stamp+.0184]){
+        await client.send('Input.dispatchMouseEvent',{type:'mouseWheel',timestamp,
+          x:box.x+box.width/2,y:box.y+box.height*.4,deltaX:0,deltaY:-Math.round(box.height*.52)});
+        await frame(p);
+      }
+      assert.ok(await nav.evaluate(n=>n.scrollTop>n.clientHeight*3));
+      assert.equal(await p.evaluate(()=>fixture.requests),1,'Fast approach failed to reserve the following batch');
+      await p.mouse.wheel(0,90);await frame(p);
+    }else if(mode==='opening'){
+      // A small motion at this distance should not start a probe. One
+      // sizeable packet may prepare a page, never a chain of requests.
+      await p.mouse.wheel(0,-8);await frame(p);
+      assert.equal(await p.evaluate(()=>fixture.requests),0);
+      await p.mouse.wheel(0,8);await frame(p);
+      const stride=await cards.evaluateAll(rows=>rows[1].getBoundingClientRect().top-rows[0].getBoundingClientRect().top);
+      await p.mouse.wheel(0,-3*stride);await frame(p);
+      assert.equal(await p.evaluate(()=>fixture.requests),1,'A large first packet waited for a second event');
+      assert.ok(await nav.evaluate(n=>n.scrollTop>n.clientHeight*2.5));
     }else if(mode==='first'){
       // A second packet this size would already reach the normal lead.
       // The first should prepare one page, without waiting for a second.

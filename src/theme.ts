@@ -74,6 +74,7 @@ namespace TurndeckTheme {
     .empty { font-size:13px; padding:10px 12px 0; color:var(--muted); text-align:center }
     nav,.drafts { overflow:auto; overscroll-behavior:contain; scroll-padding-block:6px }
     nav { --question-gap:12px; --vertical:9px; --question-line:24px; padding:var(--pad); flex:1; overflow-anchor:none; min-height:48px; scrollbar-width:none }
+    nav.held::after { content:""; display:block; height:100% }
     /* Follow the site's message colors, including its user-selected accent.
        Short questions hug the text. Long ones can use the full reading width. */
     .card { position:relative; --card:var(--bubble); background-color:var(--card);

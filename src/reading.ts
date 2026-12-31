@@ -44,8 +44,14 @@ namespace TurndeckReading {
         }
         let row=prefix!.previousElementSibling;
         if(!row)return;
-        while(row?.hasAttribute('data-virtualized-turn')&&
-              row.querySelector('.markdown,[data-dil-response]')?.textContent?.trim())row=row.previousElementSibling;
+        while(row?.hasAttribute('data-virtualized-turn')){
+          // A tool call or a partial reply can precede the final answer.
+          const parts=row.querySelectorAll<HTMLElement>('[data-chatgpt-assistant-response],[data-message-author-role=assistant]');
+          let answer:HTMLElement|undefined;
+          for(const part of parts)if(!part.closest(TurndeckTranscript.inactive))answer=part;
+          if(!answer||!TurndeckTranscript.answerReady(answer))return;
+          row=row.previousElementSibling;
+        }
         if(!row)restore();
       }
       return Object.assign(restore,{sync});

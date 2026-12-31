@@ -90,15 +90,17 @@ namespace TurndeckTranscript {
     if(!turn.assistant&&cancelled(turn))return 'failed';
     if(turn.answers.some(el=>el.matches(failure)||all(failure,el).some(node=>!node.closest(inactive))))return 'failed';
     if(!turn.assistant)return 'waiting';
-    const bodies=all('.markdown,[data-dil-response]',turn.assistant);
-    if(turn.assistant.matches('[data-chatgpt-assistant-response]')&&!bodies.length){
+    return answerReady(turn.assistant)?'ready':'waiting';
+  }
+  export function answerReady(assistant:El){
+    const bodies=all('.markdown,[data-dil-response]',assistant);
+    if(assistant.matches('[data-chatgpt-assistant-response]')&&!bodies.length){
       // Some signed-in final replies have neither a markdown nor a DIL body.
       // Progress messages and bare action bars cannot acknowledge a submission.
-      if(!turn.assistant.matches('[data-final-response][data-chatgpt-search-message-ids]')||
-         !turn.assistant.closest('[data-turn-response][data-transcript-key]'))return 'waiting';
+      if(!assistant.matches('[data-final-response][data-chatgpt-search-message-ids]')||
+         !assistant.closest('[data-turn-response][data-transcript-key]'))return false;
     }
-    const ready=bodies.length?bodies.some(el=>!el.closest(inactive)&&hasResult(el)):hasResult(turn.assistant);
-    return ready?'ready':'waiting';
+    return bodies.length?bodies.some(el=>!el.closest(inactive)&&hasResult(el)):hasResult(assistant);
   }
   export function collect(main:El):Turn[] {
     const turns:Turn[] = [];

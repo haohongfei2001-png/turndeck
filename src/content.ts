@@ -2307,6 +2307,20 @@
     const margin=nativeRange()&&head.user.closest('[data-virtualized-turn]')?.parentElement?.style.marginTop;
     return !!margin&&margin.endsWith('px')&&parseFloat(margin)>0;
   }
+  // One horizon for both a wheel packet and a completed page. When the
+  // user consumes more than the site can deliver in one round trip, leave
+  // room for the next serial batch too. Prediction never authorizes travel.
+  function historyLead(motion:HistoryMotion,more:boolean,interval=15,packet=0){
+    const height=motion.region.clientHeight;
+    // Estimate one packet per frame until we have a measured interval.
+    // Only measured velocity may extend the lead across a second page.
+    const cadence=motion.speed?Math.min(60,interval):15;
+    const speed=motion.speed||packet/cadence;
+    const travel=speed*historyLatency;
+    const fast=more&&!historyControl&&motion.speed>0&&travel>(motion.supplied??height);
+    const lead=travel*(fast?2:1)+speed*(50+cadence);
+    return Math.min(height*(fast?5:3),lead);
+  }
   function continueHistory(result:ReturnType<typeof settleEarlier>){
     if(!result)return;
     const {page,at}=result,motion=page.motion;
@@ -2361,13 +2375,8 @@
       motion.gate={button:page.control,head,started:page.started};
       return;
     }
-    // A new upward input during the request can consume the supplied
-    // batch before the next one arrives. Reuse that input once, only
-    // while the gesture is live and the site confirms another page.
-    // Prediction never changes the rail offset or creates scroll debt.
-    // The gesture may have spent most of this page while the host was
-    // loading it. Compare the projection with what is still ahead.
-    const projected=Math.min(region.clientHeight*3,motion.speed*(historyLatency+65));
+    // Only fresh input or real unspent movement can start another batch.
+    const projected=historyLead(motion,more);
     const travel=motion.remaining+motion.covered;
     if(more&&!historyControl&&head.virtualized&&
        (travel>=1||motion.last>page.started&&performance.now()-motion.last<80&&
@@ -2488,20 +2497,12 @@
       motion.remaining+=Math.max(0,-delta-y);
       return;
     }
-    const row=rail?Math.max(1,region.scrollHeight/Math.max(1,region.childElementCount)):1;
-    // The measured host delay starts at the request. Also allow the
-    // next input interval and up to three paints for passive delivery,
-    // native scroll dispatch and mounting a readable pair.
-    const ahead=Math.ceil(motion.speed*(historyLatency+50+Math.min(60,interval))/row)*row;
-    // A confirmed virtual prefix can be smaller than a single flick.
-    // Wait for fresh input, not for the preceding batch to be exhausted.
     const explicit=rail&&!!turns[0]&&hasNativeHistory(turns[0]);
-    const approach=!explicit&&motion.supplied&&distance+delta>=motion.supplied-1?0:ahead;
-    // Reserve one packet on approach to a virtual boundary. Never count
-    // predicted travel as actual movement or authorize another page.
+    const packet=rail&&!historyControl&&pixel&&!motion.supplied?-delta:0;
+    const approach=!explicit&&motion.supplied&&distance+delta>=motion.supplied-1?
+      0:historyLead(motion,explicit,interval,explicit?packet:0);
     const base=Math.min(height*1.05,600);
-    const packet=rail&&!historyControl&&pixel&&!motion.supplied?base+Math.min(height,-delta):0;
-    const lead=Math.max(base,Math.min(height*3,Math.max(packet,approach)));
+    const lead=Math.max(base+Math.min(height,packet),approach);
     if(rail){
       railIntent=now+350;
       // A short rail cannot consume even the first wheel packet.
@@ -4366,14 +4367,19 @@
     return event.target instanceof Element?event.target.closest<HTMLButtonElement>('button.turn,button.saved-question'):null;
   }
   nav.addEventListener('pointerdown',e=>{
-    if(e.isTrusted&&e.button===0)press=beginPress(ownedRow(e),e.pointerId,e.timeStamp);
+    if(e.isTrusted&&e.button===0){
+      nav.classList.remove('held');
+      press=beginPress(ownedRow(e),e.pointerId,e.timeStamp);
+    }
   },true);
-  nav.addEventListener('pointercancel',e=>{if(press?.pointer===e.pointerId)press.cancelled=true},true);
+  nav.addEventListener('pointercancel',e=>{
+    if(press?.pointer===e.pointerId){press.cancelled=true;nav.classList.remove('held')}
+  },true);
   window.addEventListener('pointerup',e=>{
     const held=press;
     if(e.isTrusted&&held&&held.pointer===e.pointerId)window.setTimeout(()=>{
       if(press!==held)return;
-      press=undefined;
+      press=undefined;nav.classList.remove('held');
       if(held.delta&&!held.cancelled&&active&&panelOpen&&held.row.isConnected){
         nav.scrollTop+=held.delta;
         archive.ensureVisible();
@@ -4388,16 +4394,16 @@
     if(!e.isTrusted)return;
     const row=ownedRow(e),held=e.detail?press:keyPress;
     if(!row)return;
-    if(e.detail){if(!held?.delta)press=undefined;if(keyPress)keyPress.cancelled=true}
+    if(e.detail){if(keyPress)keyPress.cancelled=true}
     else {keyPress=undefined;if(press)press.cancelled=true}
     if(stalePress(row,held)){e.preventDefault();e.stopPropagation()}
   },true);
-  let lastWheel=-Infinity,wheelFraction=0,wheelTop=-1,inputBoundary=-Infinity;
+  let wheel:{at:number;from:number;delta:number;top:number;max:number;fraction:number}|undefined;
+  let inputBoundary=-Infinity;
   nav.addEventListener('wheel',event=>{
     if(!event.isTrusted||!active)return;
     const region=wheelIntent(event);
     if(region!==nav)return;
-    const previous=lastWheel;lastWheel=event.timeStamp;
     // The compositor can otherwise hit-test a click before applying the
     // last two wheel steps. Apply only this rail's pixel deltas in order.
     // Preserve platform momentum, fractional motion and nested scrollers.
@@ -4406,18 +4412,35 @@
     const max=nav.scrollHeight-nav.clientHeight;
     if(max<=0)return;
     event.preventDefault();
-    const top=nav.scrollTop;
-    if(top!==wheelTop||lastWheel-previous>160||wheelFraction*event.deltaY<0)wheelFraction=0;
-    // A wheel sourced before pointerdown can be delivered during the
-    // press. Preserve its distance until the native click has hit-tested.
-    // A genuine new wheel still moves the rail and supersedes the old one.
-    const delayed=press?.at!==undefined&&!press.cancelled&&lastWheel<press.at?press:undefined;
-    const target=Math.max(0,Math.min(max,top+(delayed?.delta??0)+event.deltaY+wheelFraction));
-    if(press)press.delta=undefined;
-    if(delayed){delayed.delta=target-top;wheelFraction=0;return}
-    nav.scrollTop=target;
-    wheelTop=nav.scrollTop;wheelFraction=target-wheelTop;
-    if(top!==wheelTop)archive.ensureVisible();
+    const top=nav.scrollTop,at=event.timeStamp,delta=event.deltaY;
+    const limit=(y:number)=>Math.max(0,Math.min(max,y));
+    // Input from before the press can arrive after a reversal. Clip it
+    // against the original boundary before applying the newer movement.
+    const prior=wheel?.top===top&&wheel.max===max?wheel:undefined;
+    if(prior&&at<inputBoundary&&inputBoundary<=prior.at&&at<prior.at){
+      prior.from=limit(prior.from+delta);
+      const target=limit(prior.from+prior.delta);
+      nav.scrollTop=target;prior.top=nav.scrollTop;prior.fraction=target-prior.top;
+    }else{
+      const same=prior&&at>=prior.at&&at-prior.at<=160&&prior.delta*delta>0;
+      const fraction=same?prior.fraction:0;
+      // Preserve a delayed packet across the native down/up hit test.
+      if(press?.at!==undefined&&!press.cancelled&&at<press.at){
+        press.delta=limit(top+(press.delta??0)+delta+fraction)-top;
+        wheel=undefined;return;
+      }
+      // Consecutive packets in one direction form one displacement.
+      // Clip after summing, so a late pre-press packet still precedes
+      // the whole reversal, even if the rail reached its limit.
+      const run=same&&prior.at>=inputBoundary?prior:undefined;
+      const from=run?.from??limit(top+(press?.delta??0));
+      const distance=delta+(run?.delta??fraction);
+      if(press)press.delta=undefined;
+      const target=limit(from+distance);
+      nav.scrollTop=target;
+      wheel={at,from,max,delta:distance,top:nav.scrollTop,fraction:target-nav.scrollTop};
+    }
+    if(top!==nav.scrollTop)archive.ensureVisible();
   },{passive:false});
   function createCard(id:string,index:number,saved?:{select:()=>void;resize:()=>void}):Card {
     const card=create('div','card');
@@ -4686,7 +4709,13 @@
     if(query.value.trim())updateSearch();
     if(anchor && !anchor.card.hidden){
       const top=anchor.top??nav.firstElementChild!.getBoundingClientRect().top;
-      nav.scrollTop+=anchor.card.getBoundingClientRect().top-top;
+      const target=nav.scrollTop+anchor.card.getBoundingClientRect().top-top;
+      nav.scrollTop=target;
+      // Short lists clamp the adjustment to zero. Keep the same real
+      // button under the pointer until native hit testing has finished.
+      if(press&&!press.cancelled&&press.row.isConnected&&target-nav.scrollTop>1){
+        nav.classList.add('held');nav.scrollTop=target;
+      }
       // Removing a native load affordance also changes the top of the rail.
       if(!older.hidden&&!query.value.trim()&&nav.scrollTop>older.offsetHeight+2){
         syncHistory();nav.scrollTop+=anchor.card.getBoundingClientRect().top-top;
@@ -5733,7 +5762,7 @@
 
   function closeReader(explicitReturn:boolean) {
     if(archive.showing&&placeTimer)storePlace();
-    archive.reset();press=keyPress=undefined;lastWheel=-Infinity;
+    archive.reset();press=keyPress=undefined;nav.classList.remove('held');wheel=undefined;
     stopResize?.();
     lastUp=0;lastRetry=-Infinity;retryControl=false;
     endEarlier();cancelHistoryIntent();historyLatency=110;offscreen=tailProbe=undefined;browsingHistory=false;
