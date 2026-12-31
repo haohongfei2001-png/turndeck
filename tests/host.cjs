@@ -76,6 +76,34 @@ module.exports=check=>{
     await d.press('Enter');await wait(()=>fixture.pending);
     assert.deepEqual(await sent(),['当前输入框']);assert.equal(await p.evaluate(()=>cached.value),'');
   });
+  // Host CSS hiding is not a second editable destination. Read/write must
+  // remain usable, while an actually visible competing form still vetoes
+  // submission until it leaves. The first new gesture after recovery wins.
+  for(const kind of ['css','inert'])check('I158-maturity-'+kind+'-editor',async({p,r,d,open,sent,wait})=>{
+    await open();await d.fill('甲稿');await r.locator('[data-td-add]').click();
+    const a=d.first(),b=d.nth(1);await b.fill('乙稿');
+    await p.evaluate(kind=>{
+      const f=document.createElement('form');
+      if(kind==='css')f.style.visibility='hidden';else f.inert=true;
+      const t=document.createElement('textarea');t.id='prompt-textarea';f.append(t);
+      document.body.prepend(f);window.cachedForm=f;window.cached=t;
+    },kind);
+    await frame(p);
+    await r.locator('.turn').first().click();
+    assert.ok(await p.locator('[data-td-answer]:visible').count());
+    assert.equal(await a.inputValue(),'甲稿');assert.equal(await b.inputValue(),'乙稿');
+    assert.ok(!await r.locator('.send').nth(1).isDisabled(),'Hidden or inert cache must not block active composer');
+    await p.evaluate(()=>{cachedForm.style.visibility='visible';cachedForm.inert=false});await frame(p);
+    assert.ok(await r.locator('.send').nth(1).isDisabled(),'actually competing editor must block submission');
+    await b.press('Enter');assert.deepEqual(await sent(),[]);
+    assert.equal(await a.inputValue(),'甲稿');assert.equal(await b.inputValue(),'乙稿');
+    await p.evaluate(kind=>{if(kind==='css')cachedForm.style.visibility='hidden';else cachedForm.inert=true},kind);await frame(p);
+    await r.locator('.send:enabled').nth(1).waitFor();
+    assert.deepEqual(await sent(),[]);
+    await b.press('Enter');await wait(()=>fixture.pending);
+    assert.deepEqual(await sent(),['乙稿']);assert.equal(await a.inputValue(),'甲稿');
+    assert.equal(await p.evaluate(()=>cached.value),'');
+  });
   // Losing the composer's route marker must not tear down the independently
   // verified question/answer or draft. Actual delivery remains blocked.
   for(const kind of ['foreign','missing'])check('I158-composer-binding-'+kind,async({p,r,d,open,sent,wait})=>{

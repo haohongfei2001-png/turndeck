@@ -3,8 +3,8 @@
 namespace TurndeckComposer {
   type El=HTMLElement;
   const {$,all}=TurndeckPage;
-  const {editor,form,visible,withoutSuggestion}=TurndeckPage;
-  const {selector,inactive,promptText}=TurndeckTranscript;
+  const {editor,form,visible,shown,actionVisible,withoutSuggestion}=TurndeckPage;
+  const {selector,promptText}=TurndeckTranscript;
   export const configSelector='button[data-composer-navigation-target="reasoning"],button[data-octane-web-search-toggle],button[data-octane-web-search-pill]:not([data-octane-web-search-placeholder]),button[data-testid="model-switcher-dropdown-button"],button[data-model-selector],button[data-reasoning-selector],button[data-tool-mode],button[aria-label="选择 ChatGPT 模型"],button[aria-label="Choose ChatGPT model"]';
   export function configControls(){
     const e=editor();
@@ -22,7 +22,7 @@ namespace TurndeckComposer {
     if(candidates.length>1)candidates.sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
     return candidates.filter((b):b is HTMLButtonElement=>b instanceof HTMLButtonElement&&
       !b.closest('[data-app-shell-active-page="false"],#ds-sidebar')&&!b.closest(selector)&&
-      (b===toggle||visible(b)&&!(toggle&&b.hasAttribute('data-octane-web-search-pill')))&&
+      (b===toggle||shown(b)&&!(toggle&&b.hasAttribute('data-octane-web-search-pill')))&&
       (owner.contains(b)||!!b.closest('header')));
   }
   export const configName=(b:HTMLButtonElement)=>b.innerText.trim()||b.dataset.modelSelector||
@@ -30,7 +30,7 @@ namespace TurndeckComposer {
   export const configState=()=>JSON.stringify(configControls().map(b=>[configName(b),b.dataset.modelSelector,
     b.dataset.reasoningSelector,b.dataset.selectedReasoningEffort,b.dataset.toolMode,b.getAttribute('aria-pressed')]));
   export function voiceButton(e:El,action:'start'|'cancel'|'submit'){
-    const found=all(action==='start'?'button[data-start-dictation],button[data-dictation-button="idle"]':'button[data-'+action+'-dictation]',form(e)).filter(b=>visible(b)&&!b.closest(inactive));
+    const found=all(action==='start'?'button[data-start-dictation],button[data-dictation-button="idle"]':'button[data-'+action+'-dictation]',form(e)).filter(actionVisible);
     const b=found[0];
     if(found.length!==1||!(b instanceof HTMLButtonElement)||b.type!=='button'||
       b.matches('[data-send-dictation],[data-composer-submit],[data-testid="send-button"],[data-composer-primary-action],#composer-submit-button,[aria-disabled=true],:disabled')||
@@ -105,8 +105,7 @@ namespace TurndeckComposer {
   export function historyButton(root:El|undefined|null){
     if(!root)return null;
     const buttons=all(historySelector,root)
-      .filter(el=>visible(el)&&el.closest('main')===root&&!el.closest('form,[inert],[hidden],[aria-hidden=true],'+selector)&&
-        getComputedStyle(el).visibility==='visible');
+      .filter(el=>actionVisible(el)&&el.closest('main')===root&&!el.closest('form,'+selector));
     const b=buttons[0];
     if(buttons.length!==1||!safeHistoryAction(b)||b.matches('[data-testid]:not([data-testid="load-more-messages"])'))return null;
     return b;
@@ -123,11 +122,11 @@ namespace TurndeckComposer {
     for(let branch:El|null=first;branch&&branch!==host;branch=branch.parentElement){
       for(let row=branch.previousElementSibling;row;row=row.previousElementSibling){
         if(!(row instanceof HTMLElement)||!historyError.test(row.textContent?.trim().replace(/\s+/g,' ')??'')||
-           row.closest(inactive)||!visible(row)||getComputedStyle(row).visibility!=='visible')continue;
+           !shown(row))continue;
         const text=row.innerText.trim().replace(/\s+/g,' '),error=historyError.exec(text);
         if(!error)continue;
         const buttons=all('button',row),b=buttons[0];
-        if(retry||buttons.length!==1||!safeHistoryAction(b)||getComputedStyle(b).visibility!=='visible'||
+        if(retry||buttons.length!==1||!safeHistoryAction(b)||
            getComputedStyle(b).pointerEvents==='none'||b.checkVisibility?.({checkOpacity:true})===false||
            b.closest(selector+',[data-message-author-role],[data-message-role],[data-virtualized-turn],'+
              'a,header,nav,aside,dialog,[role=dialog],[role=toolbar],article,.markdown,blockquote,pre,code,'+
@@ -145,7 +144,7 @@ namespace TurndeckComposer {
     return retry;
   }
   export function actionable(b:HTMLButtonElement){
-    return !TurndeckPage.isStop(b)&&visible(b)&&
+    return !TurndeckPage.isStop(b)&&actionVisible(b)&&
       !b.matches(':disabled,[aria-disabled=true],[data-visually-disabled=true],[aria-busy=true],[data-loading=true]');
   }
 }

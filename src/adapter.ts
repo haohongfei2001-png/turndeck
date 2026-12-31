@@ -104,19 +104,27 @@ namespace TurndeckPage {
   // The app shell retains previous pages, including their forms and
   // duplicate ids. Never bind a new URL to the first cached conversation.
   export const pageMarker='[data-app-shell-active-page]';
+  const inactivePage='[data-app-shell-active-page="false"]';
+  const hiddenSurface=inactivePage+',[hidden],[aria-hidden=true],.hidden';
   export function currentElement(selector:string){
     const first=$(selector);
-    if(!first||!first.closest('[data-app-shell-active-page="false"]'))return first;
-    return all(selector).find(el=>!el.closest('[data-app-shell-active-page="false"]'))??null;
+    if(!first||!first.closest(inactivePage))return first;
+    return all(selector).find(el=>!el.closest(inactivePage))??null;
   }
   export const conversation=()=>currentElement('main[data-slot="conversation"],main#main,main');
   export const editorSelector=shellEditor+', #mobile-composer-prompt, #prompt-textarea[contenteditable=true], textarea#prompt-textarea, form[data-type="unified-composer"] [contenteditable="true"]';
+  // A single definition of a live native surface. Off-screen positioning
+  // and the reader's opacity are intentional; a host-hidden surface is not.
+  export const visible = (el: El | null) => !!el && !!el.getClientRects().length && !el.hidden;
+  export const shown=(el:El)=>!el.closest(hiddenSurface)&&visible(el)&&getComputedStyle(el).visibility==='visible';
+  export const actionVisible=(el:El)=>shown(el)&&!el.closest('[inert]');
   export function editor(){
-    const first=currentElement(editorSelector);
-    if(!first||!first.closest('[hidden],[aria-hidden=true],.hidden'))return first;
-    // A cached mobile/desktop form can precede the current one in the same
-    // page. Do not confuse the reader's own off-screen position with hiding.
-    return all(editorSelector).find(e=>!e.closest('[data-app-shell-active-page=false],[hidden],[aria-hidden=true],.hidden'))??null;
+    const first=$(editorSelector);
+    if(!first||actionVisible(first))return first;
+    const candidates=all(editorSelector);
+    // Retain a read-only view of the real composer when the site suspends
+    // it, but never prefer that view over an actionable editor.
+    return candidates.find(actionVisible)??candidates.find(shown)??null;
   }
   // A non-editable suggestion can still be in the editor during the
   // input event. Ignore only that widget, without touching the native DOM.
@@ -133,23 +141,24 @@ namespace TurndeckPage {
   }
   export const content = (e:El) => onlySuggestion(e)?'': (e instanceof HTMLTextAreaElement ? e.value : e.innerText).replace(/\r\n/g,'\n').trim();
   export const form = (e:El) => e.closest('form') || e.closest('#thread-bottom-container') || e.parentElement!;
-  export const visible = (el: El | null) => !!el && !!el.getClientRects().length && !el.hidden;
   // An old submit ID can survive a control changing to recording or voice mode.
   const audioControl=(b:El)=>b.matches('[data-dictation-button],[data-composer-voice-start],[data-composer-dictation],[data-start-dictation],[data-submit-dictation],[data-cancel-dictation],[data-send-dictation],[data-recording="true"]')||
     /voice|dictat|microphone|record|audio|语音|語音|听写|聽寫|麦克风|麥克風|录音|錄音/i
       .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
   export const otherAction=(b:HTMLButtonElement)=>audioControl(b)||/stop|停止|中止/i
     .test([b.ariaLabel,b.title,b.innerText,b.dataset.testid].join(' '));
+  // Ownership is a fact, not a readiness check: a disabled native submit
+  // may still be the right control while the editor is settling.
+  export const ownedButton=(b:HTMLButtonElement,owner:El)=>
+    b.form===(owner instanceof HTMLFormElement?owner:null)&&b.type!=='reset'&&!b.hasAttribute('formaction');
   // A stable test id alone is not an authorization to click. A second
   // live target, a conflicting label or a foreign form cancels the handoff.
   export function nativeSubmit(e:El) {
     const owner=form(e);
     const buttons=all('button[data-testid="send-button"],button[data-composer-submit],button[data-composer-primary-action],button#composer-submit-button',owner)
-      .filter((b):b is HTMLButtonElement=>b instanceof HTMLButtonElement&&visible(b)&&
-        !b.closest('[inert],[hidden],[aria-hidden=true]')&&getComputedStyle(b).visibility==='visible'&&!otherAction(b));
-    if(buttons.length!==1)return null;
+      .filter((b):b is HTMLButtonElement=>b instanceof HTMLButtonElement&&actionVisible(b)&&!otherAction(b));
     const b=buttons[0];
-    if(b.form!==(owner instanceof HTMLFormElement?owner:null)||b.type==='reset'||b.hasAttribute('formaction'))return null;
+    if(buttons.length!==1||!ownedButton(b,owner))return null;
     const label=(b.ariaLabel||b.innerText||b.title||'').trim();
     const declared=b.dataset.sendLabel?.trim();
     if(declared&&label!==declared)return null;
@@ -164,8 +173,7 @@ namespace TurndeckPage {
   // authority to click Stop, especially while the primary button is reused.
   function stopCandidates(e:El){
     return all('button',form(e)).filter((b):b is HTMLButtonElement=>
-      b instanceof HTMLButtonElement&&isStop(b)&&visible(b)&&!b.closest('[hidden],[aria-hidden=true]')&&
-      getComputedStyle(b).visibility==='visible');
+      b instanceof HTMLButtonElement&&isStop(b)&&shown(b));
   }
   export function generationControl(){
     const e=editor();
@@ -177,8 +185,7 @@ namespace TurndeckPage {
     const candidates=stopCandidates(e),owner=form(e);
     if(candidates.length!==1)return null;
     const b=candidates[0];
-    if(b.form!==(owner instanceof HTMLFormElement?owner:null)||b.type==='reset'||
-       b.matches(':disabled,[aria-disabled=true],[formaction],[data-testid="send-button"]')||
+    if(!ownedButton(b,owner)||b.matches(':disabled,[aria-disabled=true],[data-testid="send-button"]')||
        b.closest('[inert]')||nativeSubmit(e))return null;
     const labels=[b.ariaLabel,b.innerText,b.title].map(s=>s?.trim()).filter((s):s is string=>!!s);
     const stop=/^(?:stop(?: generating| streaming| response)?|停止(?:生成|回答|回覆|回复|输出|輸出)?|中止(?:生成)?)$/i;
@@ -191,7 +198,6 @@ namespace TurndeckPage {
   export function soleEditor(e:HTMLElement){
     const scope=e.closest(pageMarker)??document;
     return !all(editorSelector,scope).some(other=>other!==e&&!e.contains(other)&&!other.contains(e)&&
-      !other.closest('[data-app-shell-active-page="false"],[hidden],[inert],[aria-hidden=true]')&&
-      visible(other)&&getComputedStyle(other).visibility==='visible');
+      actionVisible(other));
   }
 }
